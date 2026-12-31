@@ -12,6 +12,7 @@
 //! - [`geometry`]: points, sizes and rectangles in DIPs,
 //! - [`growth()`]: how much larger everything is in a large window,
 //! - [`hsv`]: colors as hue, saturation and value,
+//! - [`path`]: closed shapes with curves,
 //! - [`canvas`]: the drawing API and the recording canvas for tests,
 //! - [`element`]: the element tree, layout and hit testing,
 //! - [`program`]: the Elm-style loop (model, update, view) and input,
@@ -53,6 +54,7 @@ pub mod geometry;
 pub mod growth;
 pub mod held_key;
 pub mod hsv;
+pub mod path;
 pub mod program;
 pub mod raw_key;
 pub mod shell;
@@ -65,6 +67,7 @@ pub use geometry::{Point, Rect, Size};
 pub use growth::growth;
 pub use held_key::{HeldKey, ScanCode};
 pub use hsv::Hsv;
+pub use path::{Placing, Step};
 pub use program::{Cursor, DoubleClick, InputEvent, Key, Program, Proxy};
 pub use raw_key::{RawKey, RawKeyChange};
 pub use theme::{Color, Glyph, Space, TextRole, Theme};

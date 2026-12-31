@@ -178,7 +178,7 @@ impl Drop for ComApartment {
 }
 
 /// Creates a Direct2D target that draws into `bitmap` at `dpi`.
-fn bitmap_target(
+pub(crate) fn bitmap_target(
     factory: &ID2D1Factory,
     bitmap: &IWICBitmap,
     dpi: f32,

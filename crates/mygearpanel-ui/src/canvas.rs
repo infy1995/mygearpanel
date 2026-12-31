@@ -1,13 +1,14 @@
 //! The drawing API: the only way widgets put pixels on the screen.
 //!
 //! [`Canvas`] is a small set of vector operations (rounded rectangles,
-//! lines, arcs, text, icons). The Windows backend implements it with
+//! lines, arcs, closed shapes, text, icons). The Windows backend implements it with
 //! Direct2D and DirectWrite; [`RecordingCanvas`] implements it by recording
 //! every call, so tests can check what a widget draws without a window.
 //!
 //! All coordinates are in DIPs (see [`crate::geometry`]).
 
 use crate::geometry::{Point, Rect, Size};
+use crate::path::{Placing, Step, is_shape};
 use crate::theme::{Color, Glyph};
 
 /// How heavy text is drawn.
@@ -199,6 +200,20 @@ pub trait Canvas: TextMeasure {
         stroke: Stroke,
     );
 
+    /// Fills the closed shape of `steps` with `fill` and draws its outline with `stroke`,
+    /// where `placing` puts it. What two outlines share is a hole, as in
+    /// [`contains`](crate::path::contains). `placing` moves only the steps: the width of the
+    /// line and the ends of a gradient are in DIPs of the window.
+    ///
+    /// Steps that do not begin with a [`Step::Move`] paint nothing.
+    fn path(
+        &mut self,
+        steps: &[Step],
+        placing: Placing,
+        fill: Option<Fill>,
+        stroke: Option<Stroke>,
+    );
+
     /// Draws `text` inside `rect`, wrapped at its width and centred
     /// vertically.
     fn text(&mut self, text: &str, rect: Rect, style: &TextStyle);
@@ -287,6 +302,15 @@ pub enum DrawCall {
         sweep_degrees: f32,
         /// Line.
         stroke: Stroke,
+    },
+    /// [`Canvas::path`].
+    Path {
+        /// The steps where they were placed.
+        steps: Vec<Step>,
+        /// Paint.
+        fill: Option<Fill>,
+        /// Line.
+        stroke: Option<Stroke>,
     },
     /// [`Canvas::text`].
     Text {
@@ -441,6 +465,22 @@ impl Canvas for RecordingCanvas {
         });
     }
 
+    fn path(
+        &mut self,
+        steps: &[Step],
+        placing: Placing,
+        fill: Option<Fill>,
+        stroke: Option<Stroke>,
+    ) {
+        if is_shape(steps) {
+            self.calls.push(DrawCall::Path {
+                steps: steps.iter().map(|step| step.placed(placing)).collect(),
+                fill,
+                stroke,
+            });
+        }
+    }
+
     fn text(&mut self, text: &str, rect: Rect, style: &TextStyle) {
         self.calls.push(DrawCall::Text {
             text: text.to_owned(),
@@ -521,6 +561,35 @@ mod tests {
         assert_eq!(canvas.calls().len(), 2);
         assert_eq!(canvas.fill_colors(), vec![Color::TRANSPARENT]);
         assert_eq!(canvas.texts(), vec!["hi"]);
+    }
+
+    #[test]
+    fn recording_canvas_keeps_a_path_where_it_was_placed() {
+        let mut canvas = RecordingCanvas::new();
+        let placing = Placing {
+            origin: Point::new(100.0, 50.0),
+            scale: 2.0,
+            mirrored: true,
+        };
+        let curve = Step::Curve([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let steps = [Step::Move(10.0, 0.0), Step::Line(0.0, 10.0), curve];
+        let fill = Some(Fill::Solid(Color::TRANSPARENT));
+
+        canvas.path(&steps, placing, fill, None);
+        canvas.path(&steps[1..], placing, fill, None);
+        canvas.path(&[], placing, fill, None);
+
+        let placed = vec![
+            Step::Move(80.0, 50.0),
+            Step::Line(100.0, 70.0),
+            Step::Curve([98.0, 54.0, 94.0, 58.0, 90.0, 62.0]),
+        ];
+        let expected = DrawCall::Path {
+            steps: placed,
+            fill,
+            stroke: None,
+        };
+        assert_eq!(canvas.calls(), [expected]);
     }
 
     #[test]
