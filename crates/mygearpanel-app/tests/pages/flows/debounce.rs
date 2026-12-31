@@ -151,10 +151,11 @@ fn is_last(app: &TestApp) -> bool {
 #[test]
 fn debounce_stands_last_with_the_keys_whatever_is_open_there() {
     for state in SampleState::ALL {
-        let keyboard = &devices_in(state)[0];
-        if keyboard.capabilities.debounce_levels.is_none() {
+        let devices = devices_in(state);
+        let has_levels = |view: &&DeviceView| view.capabilities.debounce_levels.is_some();
+        let Some(keyboard) = devices.first().filter(has_levels) else {
             continue;
-        }
+        };
         let mut app = app_with(keyboard);
         for step in steps_in(state) {
             app.worker(step);

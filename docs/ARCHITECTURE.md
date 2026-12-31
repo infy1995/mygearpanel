@@ -211,7 +211,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `--screenshot <path>` renders the page to a PNG file instead of opening a
     window (with `--sample-devices [state]`, the main page with
     sample devices instead of the connected ones; states:
-    `connected`, `low-battery`, `charging`, `not-connected`, `several`, `failure`,
+    `connected`, `no-devices` (the page without a device), `low-battery`, `charging`, `not-connected`, `several`, `failure`,
     `start-blocked`,
     `headset`, `headset-attention`, `headset-spare-battery`, `headset-no-spare-battery`, `headset-off`, `headset-simple`, `headset-simple-off`,
     `keyboard`, `keyboard-controlled`,
