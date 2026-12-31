@@ -31,7 +31,7 @@ fn frame(root: &Element<Msg>) -> Option<Frame> {
 /// Returns every tab of every sample device, by the name of the sample and the tab.
 pub(super) fn device_pages() -> impl Iterator<Item = (String, Model)> {
     let pages = sample_pages(Language::Polish).into_iter();
-    pages.filter(|(_, model)| model.page == Page::Main)
+    pages.filter(|(_, model)| model.page == Page::Main && !model.device_views.is_empty())
 }
 
 pub(super) fn shown_in(model: Model, window: Size) -> Program<Model, Msg> {

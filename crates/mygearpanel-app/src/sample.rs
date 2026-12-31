@@ -118,6 +118,8 @@ pub enum SampleState {
     /// The sample mouse on its receiver with 85 %.
     #[default]
     Connected,
+    /// No device: the page that is there then, without looking for real ones.
+    NoDevices,
     /// The sample mouse with 15 %, not charging.
     LowBattery,
     /// The sample mouse with 60 %, charging.
@@ -275,8 +277,9 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 113] = [
+    pub const ALL: [Self; 114] = [
         Self::Connected,
+        Self::NoDevices,
         Self::LowBattery,
         Self::Charging,
         Self::NotConnected,
@@ -396,6 +399,7 @@ impl SampleState {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Connected => "connected",
+            Self::NoDevices => "no-devices",
             Self::LowBattery => "low-battery",
             Self::Charging => "charging",
             Self::NotConnected => "not-connected",
@@ -581,6 +585,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
     let mut mouse = sample_mouse();
     match state {
         SampleState::Connected | SampleState::StartBlocked => {}
+        SampleState::NoDevices => return Vec::new(),
         SampleState::LowBattery => mouse.battery = Battery::new(15, false).ok(),
         SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
         SampleState::NotConnected => mouse.connection = None,
@@ -1785,8 +1790,10 @@ mod tests {
 
     #[test]
     fn keyboards_that_compute_their_light_have_one() {
-        for state in SampleState::ALL {
-            let keyboard = devices_in(state).remove(0);
+        for (state, keyboard) in SampleState::ALL
+            .into_iter()
+            .filter_map(|state| Some((state, devices_in(state).into_iter().next()?)))
+        {
             if keyboard.supported.contains(&SettingKind::StoredLight) {
                 let mut kinds = keyboard.settings.iter().map(Setting::kind);
                 assert!(kinds.any(|kind| kind == SettingKind::StoredLight));
