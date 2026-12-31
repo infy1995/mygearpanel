@@ -394,7 +394,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   rests there; a click keeps it open. Never put a grey sentence under a control.
 - **Warnings** show only while they apply: one line with an icon under the
   control (`warning` in `setting_rows.rs`) that says what the choice costs,
-  e.g. while a high polling rate is chosen.
+  e.g. while a high polling rate is chosen. The sign of a warning or notice, a banner's
+  too, belongs to the first line of its text.
 - **The Battery tab** of every device with a battery holds all about it, also
   what the app does with the level (when it is low, when it is charged, the taskbar). It works the
   same while the device is not connected. It stands last, only before the "Device"

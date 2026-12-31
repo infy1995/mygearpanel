@@ -172,7 +172,8 @@ fn sleep_card(
     };
     let options = |time: SleepTime| match time.minutes() {
         Some(minutes) => sleep_control(view.key, minutes, enabled, strings),
-        None => warning(strings.sleep_never_hint),
+        // A row centres it in the higher place of the slider.
+        None => Element::row(vec![warning(strings.sleep_never_hint)]),
     };
     let options = options(state.time).room_for(vec![options(other)]);
     let card = Card::new().switch(switch).child(options);
