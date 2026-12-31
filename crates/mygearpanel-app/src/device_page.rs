@@ -14,7 +14,7 @@ use mygearpanel_ui::{Element, Glyph, Length, Replay};
 
 use crate::app::{
     DeviceSummary, DeviceTab, Model, Msg, ShownFailure, asked_of_headset, bar_number,
-    controlled_lights, device_line, failure_message, has_low_battery, has_running_app, is_in_use,
+    controlled_lights, device_line, failure_message, has_low_battery, is_in_use, is_left_alone,
     last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs, shown_keys,
     shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep, shown_stored_light,
     shown_works, vendor_app_texts,
@@ -94,7 +94,7 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         if let Some(&active) = tabs.get(model.selected_tab) {
             let profiles = profiles_of(model, view);
             let control = profiles.as_ref().map(ControlProfiles::current);
-            let why = notice(view, active, has_running_app(model, view), strings);
+            let why = notice(view, active, is_left_alone(model, view), strings);
             let mut content = tab_content(model, view, control, active, why.is_some());
             content.notice = why.or(content.notice);
             let own = content.drawing.take();
@@ -207,14 +207,13 @@ fn failure_banners(model: &Model) -> impl Iterator<Item = (DeviceKey, Banner<Msg
 
 /// Returns what `tab` of the device `view` says above its groups about the device: why its
 /// settings cannot be changed now, or what is not known on its connection. While the
-/// application of its vendor runs (`app_runs`), the banner about that says why a device that
-/// stores its settings itself is away.
+/// application of its vendor keeps it away (`left_alone`), the banner about that says why.
 ///
 /// No other place decides it. What it says, and on which tab, differs by kind.
 fn notice(
     view: &DeviceView,
     tab: DeviceTab,
-    app_runs: bool,
+    left_alone: bool,
     strings: &Strings,
 ) -> Option<Banner<Msg>> {
     let is_battery = tab == DeviceTab::Battery;
@@ -226,12 +225,12 @@ fn notice(
             is_away.then(|| Banner::warning(strings.not_connected_hint))
         }
         DeviceKind::Keyboard => match view.connection {
-            None => keyboard_away(view, app_runs, strings),
+            None => keyboard_away(view, left_alone, strings),
             Some(connection) if is_battery => (connection == Connection::Bluetooth)
                 .then(|| Banner::note(strings.charging_not_told)),
             Some(_) => (!view.takes_settings).then(|| Banner::note(strings.keyboard_on_bluetooth)),
         },
-        DeviceKind::Headset if view.connection.is_some() || app_runs => None,
+        DeviceKind::Headset if view.connection.is_some() || left_alone => None,
         // It may be on though it seems off. That is no warning where nothing needs it.
         DeviceKind::Headset if view.answers_one_computer && is_battery => {
             Some(Banner::note(strings.headset_silent))
@@ -245,9 +244,9 @@ fn notice(
 }
 
 /// Returns why the keyboard `view`, which is away, is.
-fn keyboard_away(view: &DeviceView, app_runs: bool, strings: &Strings) -> Option<Banner<Msg>> {
+fn keyboard_away(view: &DeviceView, left_alone: bool, strings: &Strings) -> Option<Banner<Msg>> {
     match view.keeps_settings {
-        true if app_runs => None,
+        true if left_alone => None,
         true if view.restarts => Some(Banner::warning(strings.keyboard_restarts)),
         // One with a battery sleeps many times a day, so this is no warning.
         _ if view.capabilities.battery => Some(Banner::note(strings.keyboard_asleep)),
