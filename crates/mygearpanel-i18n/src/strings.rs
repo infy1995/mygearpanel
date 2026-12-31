@@ -1377,7 +1377,8 @@ pub struct Strings {
     pub whole_keyboard: &'static str,
     /// How many keys and lights are picked: "Selected: 4".
     pub parts_selected: fn(usize) -> String,
-    /// The keys the color is for have not all the same one: "several colors".
+    /// The keys the color is for have not all the same one: "Several colors". It may be
+    /// followed by how many they are.
     pub several_colors: &'static str,
     /// Name of the buttons with the lighting effects: "Effect".
     pub effect: &'static str,
@@ -1580,7 +1581,7 @@ pub struct Strings {
     pub themes: &'static str,
     /// Button that takes the color of a key which the user then clicks: "From a key".
     pub take_color: &'static str,
-    /// What the user does after [`Self::take_color`].
+    /// What the user does after [`Self::take_color`]: "Click a key". It has to stay short.
     pub take_color_hint: &'static str,
     /// A fill of several colors that pass into each other, beside [`Self::stored_one_color`]. Not "Gradient", which is an effect.
     pub blend: &'static str,

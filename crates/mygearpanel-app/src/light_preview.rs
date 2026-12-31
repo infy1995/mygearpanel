@@ -14,7 +14,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, Place, StoredEffect,
+    KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, Place, RgbColor, StoredEffect,
+    StoredLight,
 };
 use mygearpanel_ui::geometry::Size;
 use mygearpanel_ui::theme::Color;
@@ -55,6 +56,10 @@ const SAMPLE_STEP: usize = 37;
 /// How many moments of the time the still picture of an effect shows side by side.
 const STILL_COLUMNS: u32 = 16;
 
+/// How bright a light is at least on a still drawing: the face of a darker key looks grey, as
+/// if it were off.
+const STILL_LIGHT: u8 = 0xA0;
+
 /// The pressed keys, or the sound, that an effect on the drawing answers.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Presses<'a> {
@@ -79,40 +84,104 @@ pub(crate) fn preview(
     cover: impl Fn(&mut LightFrame),
     has_samples: bool,
 ) -> impl Fn(Duration) -> MapLights {
+    move |shown| {
+        let mut picture = sample_picture(scene, &own, shown, has_samples);
+        cover(&mut picture.frame);
+        map_lights(scene.layout, &picture)
+    }
+}
+
+/// Returns the picture of [`preview`] after it is `shown` for this time, without what lies
+/// over the lights.
+fn sample_picture(
+    scene: Scene<'static>,
+    own: &LightFrame,
+    shown: Duration,
+    has_samples: bool,
+) -> Picture {
     let Scene { layout, effect, .. } = scene;
     let has_example = has_samples && effect.kind.follows_sound();
     let has_samples = has_samples && effect.kind.follows_keys();
-    move |shown| {
-        let (time, presses) = match effect.kind {
-            _ if !has_samples => (shown + PREVIEW_START, Vec::new()),
-            EffectKind::HeatMap => {
-                let time = shown + WARM_START;
-                (time, sample_typing(effect, time))
-            }
-            _ => {
-                let time = shown + PREVIEW_START;
-                (time, sample_presses(layout, effect, time))
-            }
-        };
-        let bars = if has_example {
-            Bars::example(layout, time)
-        } else {
-            Bars::default()
-        };
-        let elapsed = Elapsed {
-            effect: time,
-            edge: shown,
-        };
-        let mut picture = scene.picture_with(&own, elapsed, &presses, &bars);
-        cover(&mut picture.frame);
-        picture.next_in = if has_example {
-            Some(effect.frame_time())
-        } else {
-            let next_press = has_samples.then(|| until_next_press(time));
-            picture.next_in.or(next_press)
-        };
-        map_lights(layout, &picture)
+    let (time, presses) = match effect.kind {
+        _ if !has_samples => (shown + PREVIEW_START, Vec::new()),
+        EffectKind::HeatMap => {
+            let time = shown + WARM_START;
+            (time, sample_typing(effect, time))
+        }
+        _ => {
+            let time = shown + PREVIEW_START;
+            (time, sample_presses(layout, effect, time))
+        }
+    };
+    let bars = if has_example {
+        Bars::example(layout, time)
+    } else {
+        Bars::default()
+    };
+    let elapsed = Elapsed {
+        effect: time,
+        edge: shown,
+    };
+    let mut picture = scene.picture_with(own, elapsed, &presses, &bars);
+    picture.next_in = if has_example {
+        Some(effect.frame_time())
+    } else {
+        let next_press = has_samples.then(|| until_next_press(time));
+        picture.next_in.or(next_press)
+    };
+    picture
+}
+
+/// Returns the lights of `scene` standing still, for a drawing beside something else than the
+/// lights: always the same moment, whatever the user presses. A light that looks off then is
+/// brighter.
+pub(crate) fn still_lights(scene: Scene<'static>, own: &LightFrame) -> LightFrame {
+    let picture = sample_picture(scene, own, Duration::ZERO, true);
+    never_dark(scene.layout, picture.frame, own)
+}
+
+/// Returns the same for the light of `scene`, which the keyboard computes itself.
+pub(crate) fn still_stored_lights(scene: StoredScene<'static>) -> LightFrame {
+    let own = StoredScene {
+        light: StoredLight {
+            is_on: true,
+            effect: Some(StoredEffect::Static),
+            ..scene.light
+        },
+        ..scene
+    };
+    let [picture, own] = [scene, own].map(|scene| stored_picture(scene, Duration::ZERO).frame);
+    if scene.light.is_on {
+        never_dark(scene.layout, picture, &own)
+    } else {
+        own
     }
+}
+
+/// Returns `frame` with every part of `layout` at least [`STILL_LIGHT`] bright, or as bright as
+/// in `own` if that is less. Each keeps its color; one without any has that of `own`.
+fn never_dark(layout: &KeyboardLayout, mut frame: LightFrame, own: &LightFrame) -> LightFrame {
+    for part in layout.parts() {
+        let (shown, own) = (frame.color(part.id), own.color(part.id));
+        let least = STILL_LIGHT.min(brightest(own));
+        if brightest(shown) >= least {
+            continue;
+        }
+        // So near to black, what is left of its color is chance.
+        let color = if brightest(shown) < 0x10 { own } else { shown };
+        let brightest = u16::from(brightest(color));
+        let lift = |channel| {
+            let channel = u16::from(channel) * u16::from(least) / brightest;
+            u8::try_from(channel).unwrap_or(least)
+        };
+        let color = RgbColor::new(lift(color.r), lift(color.g), lift(color.b));
+        frame.set(part.id, color);
+    }
+    frame
+}
+
+fn brightest(color: RgbColor) -> u8 {
+    color.r.max(color.g).max(color.b)
 }
 
 /// Returns the picture of `scene` that the drawing has after it is `shown` for
@@ -288,8 +357,8 @@ const fn letter_key(letter: u8) -> PartId {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::RgbColor;
-    use mygearpanel_devices::{ALU104_LAYOUT, K100_LAYOUT};
+    use mygearpanel_core::{Brightness, LightSpeed, StoredColor};
+    use mygearpanel_devices::{ALU104_LAYOUT, K100_LAYOUT, ONIONITE_LIGHT};
     use mygearpanel_ui::Color;
 
     use super::*;
@@ -611,5 +680,73 @@ mod tests {
             .collect();
 
         assert!(parts.len() > 100, "{}", parts.len());
+    }
+
+    #[test]
+    fn still_lights_are_brighter_but_keep_the_colors_of_the_effect() {
+        let cyan = LightFrame::filled(RgbColor::new(0, 0xCC, 0xFF));
+        let frame = |effect: &str| {
+            let scene = scene(effect.parse().unwrap(), EdgeLight::LikeKeys);
+            still_lights(scene, &cyan)
+        };
+        let colors = |effect| {
+            let frame = frame(effect);
+            let parts = K100_LAYOUT.parts();
+            parts.map(|part| frame.color(part.id)).collect::<Vec<_>>()
+        };
+
+        let fire = colors("fire two #ff6600 #ffcc00 2");
+        assert!(fire.iter().all(|color| color.b < color.r), "{fire:?}");
+        // The bars stand out from the keys that wait for the sound.
+        let music = colors("music two #00cc44 #ffcc00");
+        let bars = music.iter().filter(|color| color.b < color.g / 2);
+        let bright = bars.clone().filter(|bar| brightest(**bar) > 0xC0).count();
+        assert!(bright > 20, "{music:?}");
+        assert!(bars.count() < music.len() / 4 * 3, "{music:?}");
+    }
+
+    #[test]
+    fn still_lights_of_every_effect_have_no_dark_part() {
+        let color = RgbColor::new(0, 0xCC, 0xFF);
+        let is_lit = |layout: &KeyboardLayout, frame: &LightFrame| {
+            let mut parts = layout.parts();
+            // Darker ones look grey, as if they were off.
+            parts.all(|part| brightest(frame.color(part.id)) > 0x90)
+        };
+        for kind in EffectKind::ALL {
+            let effect = LightEffect {
+                kind,
+                ..LightEffect::default()
+            };
+            let scene = scene(effect, EdgeLight::LikeKeys);
+            let frame = still_lights(scene, &LightFrame::filled(color));
+            assert!(is_lit(&K100_LAYOUT, &frame), "{kind:?}");
+        }
+        for options in ONIONITE_LIGHT.effects {
+            for (is_on, color) in [
+                (true, StoredColor::One(color)),
+                (true, StoredColor::Unknown),
+                (false, StoredColor::Rainbow),
+            ] {
+                let light = StoredLight {
+                    is_on,
+                    effect: Some(options.effect),
+                    brightness: Brightness::FULL,
+                    speed: LightSpeed::DEFAULT,
+                    direction: options.directions.first().copied(),
+                    color,
+                };
+                let layout = &ALU104_LAYOUT;
+                let frame = still_stored_lights(StoredScene { layout, light });
+                assert!(is_lit(layout, &frame), "{light:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn still_lights_keep_a_light_that_the_user_switched_off() {
+        let black = LightFrame::filled(RgbColor::new(0, 0, 0));
+        let scene = scene(LightEffect::default(), EdgeLight::Own);
+        assert_eq!(still_lights(scene, &black), black);
     }
 }

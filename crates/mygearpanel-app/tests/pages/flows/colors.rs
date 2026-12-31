@@ -775,7 +775,8 @@ fn rings_have_room_around_the_field_and_the_strip() {
                     "{place:?}, {window:?}: {other:?} at {around:?}"
                 );
             }
-            assert!(field.width >= 260.0, "{place:?}, {window:?}: {field:?}");
+            // Beside the drawing the options have 452 or 512 inside.
+            assert!(field.width >= 216.0, "{place:?}, {window:?}: {field:?}");
         }
     }
 }
@@ -1067,7 +1068,7 @@ fn color_of_an_effect_is_in_view_at_2560x1400_and_a_ready_one_after_scrolling() 
         app.click(app.strings().effect);
         app.effects();
         // Above the fade of what goes on below.
-        let bottom = view(&app).bottom() - app.program.theme().spacing.xl + DRAWING_ON_PANEL;
+        let bottom = view(&app).bottom() - app.program.theme().spacing.xl;
         let field = app.program.root().find(field(&app)).unwrap().rect();
         assert!(field.bottom() <= bottom, "{language:?}: {field:?}");
         let numbers = numbers(&app);

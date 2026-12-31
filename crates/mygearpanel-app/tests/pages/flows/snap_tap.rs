@@ -120,9 +120,12 @@ fn chosen(app: &TestApp, first: &str, second: &str) -> Option<String> {
     first
 }
 
-/// Tells whether the drawing of the keyboard is on the page.
-fn has_drawing(app: &TestApp) -> bool {
-    app.shows("Caps") && app.shows("PgDn")
+/// Tells whether keys can be picked on the drawing of the keyboard, which is always there.
+fn takes_picks(app: &TestApp) -> bool {
+    assert!(app.shows("Caps") && app.shows("PgDn"));
+    let root = app.program.root();
+    let mut ids = root.clickable_ids().into_iter();
+    ids.any(|id| root.is_pickable(id))
 }
 
 /// Tells whether the pair of the keys with these labels is there as a button.
@@ -157,10 +160,10 @@ fn pairs_look_like_choices_and_not_like_actions() {
 fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    assert!(!has_drawing(&app), "only for a new pair");
+    assert!(!takes_picks(&app), "only for a new pair");
 
     app.click(strings.new_pair);
-    assert!(has_drawing(&app) && app.shows(strings.pick_two_keys));
+    assert!(takes_picks(&app) && app.shows(strings.pick_two_keys));
     assert!(!app.shows(strings.separate_keys) && !app.shows(strings.pair_latest));
     click_key(&mut app, "B");
     assert!(app.shows(strings.pick_second_key) && !app.shows(strings.pair_latest));
@@ -175,7 +178,7 @@ fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
     let new = PairChange::Set(pair(B, F, PairRule::Second));
     assert_eq!(asked(&mut app), [new]);
     // It is shown before the keyboard answers.
-    assert!(!has_drawing(&app));
+    assert!(!takes_picks(&app));
     let always_f = Some((strings.pair_always)("F"));
     assert_eq!(chosen(&app, "B", "F"), always_f);
     assert!(has_button(&app, "B", "F") && app.shows(strings.separate_keys));
@@ -207,7 +210,7 @@ fn new_pair_can_be_given_up_everywhere() {
 
         give_up(&mut app);
 
-        assert!(!has_drawing(&app) && app.shows(strings.separate_keys));
+        assert!(!takes_picks(&app) && app.shows(strings.separate_keys));
         assert_eq!(chosen(&app, "A", "D").as_deref(), Some(strings.pair_latest));
         assert_eq!(asked(&mut app), []);
         app.click(strings.new_pair);
@@ -280,7 +283,7 @@ fn new_pair_that_was_refused_stays_picked_and_is_not_stored() {
     refuse(&mut app, new);
 
     assert!(!has_button(&app, "B", "F") && !app.shows(strings.separate_keys));
-    assert!(has_drawing(&app));
+    assert!(takes_picks(&app));
     assert_eq!(chosen(&app, "B", "F"), None);
     // At most the ball goes back to the middle.
     app.program.advance(Duration::from_millis(150));
@@ -370,27 +373,13 @@ fn double_click_on_separate_separates_one_pair() {
 fn double_click_on_a_rule_of_a_new_pair_stores_that_rule() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();
-    // So high that the shorter page after the choice has its tiles one row higher.
-    let small = Size {
-        height: 540.0,
-        ..WINDOWS[0]
-    };
-    app.program.resize(small, &mut app.canvas);
     app.click(strings.new_pair);
     click_key(&mut app, "B");
     click_key(&mut app, "F");
-    app.event(InputEvent::PointerMoved(Point::new(
-        small.width / 2.0,
-        small.height / 2.0,
-    )));
-    app.event(InputEvent::Wheel { notches: -100.0 });
     // The name is in the lower part of the tile.
     let (_, at) = app.clickables(strings.pair_latest)[0];
 
     app.click_at(at);
-    let below = app.program.root().hit_test(at);
-    let always_f = app.clickables(&(strings.pair_always)("F"))[0].0;
-    assert_eq!(below, Some(always_f), "another tile is there now");
     app.click_at(at);
 
     let latest = PairChange::Set(pair(B, F, PairRule::Latest));
@@ -587,7 +576,7 @@ fn state_of_the_switch_is_a_sign_with_the_key_that_changes_it() {
         refuse(&mut app, change);
         assert!(is_told(&app));
         app.click(strings.new_pair);
-        assert!(is_told(&app) && has_drawing(&app));
+        assert!(is_told(&app) && takes_picks(&app));
         // It sleeps.
         app.worker(Msg::DevicesChanged(vec![DeviceView {
             connection: None,
@@ -680,7 +669,7 @@ fn pairs_that_were_not_read_are_not_called_none() {
     // The page cannot tell a read that failed from one that goes on.
     assert!(app.shows(strings.pairs_not_read_open_again) && !app.shows(strings.no_key_pairs));
     assert!(!app.can_send(&Msg::Pairs(PairsMsg::PickPair([A, D]))));
-    assert!(!app.can_send(&Msg::Pairs(PairsMsg::New)) && !has_drawing(&app));
+    assert!(!app.can_send(&Msg::Pairs(PairsMsg::New)) && !takes_picks(&app));
     assert_eq!(app.model().pair_pick, PairPick::default());
 
     // They cannot be read there, however often the tab is opened.
@@ -695,9 +684,9 @@ fn pairs_that_were_not_read_are_not_called_none() {
     let none = keyboard_with(|stored| stored.pairs.clear());
     app.worker(Msg::DevicesChanged(vec![none]));
     assert!(app.shows(strings.no_key_pairs) && app.shows(strings.new_pair));
-    assert!(!app.shows(strings.separate_keys) && !has_drawing(&app));
+    assert!(!app.shows(strings.separate_keys) && !takes_picks(&app));
     app.click(strings.new_pair);
-    assert!(has_drawing(&app));
+    assert!(takes_picks(&app));
 }
 
 #[test]
@@ -807,7 +796,7 @@ fn pair_can_be_made_and_separated_with_the_keyboard_alone() {
     let map = drawing(&app);
     app.focus_element(map);
     app.key(Key::Escape);
-    assert!(!has_drawing(&app));
+    assert!(!takes_picks(&app));
 }
 
 #[test]
@@ -879,13 +868,12 @@ fn drawing_stays_in_its_place_while_a_pair_is_chosen() {
             app.worker(Msg::SetLanguage(language));
             app.worker(Msg::Pairs(PairsMsg::New));
             let place = |app: &TestApp| app.program.root().find(drawing(app)).unwrap().rect();
-            let (before, height) = (place(&app), app.page_height());
+            let before = place(&app);
             let is_there = |app: &TestApp| (place(app).y - before.y).abs() < 0.01;
 
             for msg in [&q, &pause, &q, &pause, &q] {
                 app.worker(msg.clone());
                 assert!(is_there(&app), "{window:?} {language:?}");
-                assert!((app.page_height() - height).abs() < 0.01, "{window:?}");
             }
             app.worker(r.clone());
             assert!(is_there(&app), "{window:?} {language:?}");
@@ -1144,6 +1132,8 @@ fn example_ends_with_a_key_and_with_what_it_is_about() {
         assert!(app.program.next_picture().is_some());
 
         end(&mut app);
+        // Or it would be on a tile of the other tab, which moves then.
+        app.event(InputEvent::PointerLeft);
 
         if index == 0 {
             assert_eq!(seen(&app), SECOND_ARRIVES, "what is held now");
@@ -1425,4 +1415,43 @@ fn sentences_about_a_pair_of_arrows_show_the_arrows() {
     app.click(app.strings().pair_latest);
     app.program.advance(Duration::from_millis(100));
     assert!(app.shows("Gra dostaje ←"));
+}
+
+#[test]
+fn drawing_marks_the_keys_in_a_pair_and_fills_the_pair_in_view() {
+    let mut app = app_with(&keyboard());
+    let accent = Fill::Solid(app.program.theme().colors.accent);
+    let filled = |app: &TestApp| {
+        let page = app.program.root().children().last().expect("the page");
+        let mut canvas = RecordingCanvas::new();
+        let theme = app.program.theme();
+        page.children()[1].paint(&mut canvas, theme, &Interaction::default());
+        let calls = canvas.calls();
+        let faces: Vec<Rect> = calls
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. } if *fill == accent => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        let on_them = calls.iter().filter_map(|call| match call {
+            DrawCall::Text { text, rect, .. } => {
+                let is_filled = faces.iter().any(|face| face.contains(rect.center()));
+                is_filled.then(|| text.clone())
+            }
+            _ => None,
+        });
+        on_them.collect::<Vec<_>>()
+    };
+    assert_eq!(filled(&app), ["A", "D"]);
+
+    app.click(&(app.strings().key_pair)("W", "S"));
+    assert_eq!(filled(&app), ["W", "S"]);
+
+    app.click(app.strings().new_pair);
+    assert_eq!(filled(&app), [""; 0]);
+    click_key(&mut app, "B");
+    app.event(InputEvent::PointerLeft);
+    app.program.advance(Duration::from_secs(1));
+    assert_eq!(filled(&app), ["B"]);
 }

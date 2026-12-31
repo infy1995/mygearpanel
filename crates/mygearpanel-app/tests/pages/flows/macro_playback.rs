@@ -48,7 +48,7 @@ fn macro_is_chosen_to_hold_its_keys_by_mouse_and_keyboard() {
 }
 
 #[test]
-fn macro_modes_take_at_most_two_lines_that_never_move() {
+fn macro_modes_take_few_lines_that_never_move() {
     for language in Language::ALL {
         for size in WINDOWS {
             let (mut app, _) = app_with_macro();
@@ -58,7 +58,10 @@ fn macro_modes_take_at_most_two_lines_that_never_move() {
             let (before, height) = (places(&app), app.page_height());
             let mut lines: Vec<f32> = before.iter().map(|rect| rect.y).collect();
             lines.dedup();
-            assert!(lines.len() <= 2, "{lines:?}, {language:?}, {size:?}");
+            // Beside the drawing the column of the names leaves too little for two lines.
+            let options = app.program.root().regions().pop().expect("the options");
+            let most = if options.rect().width < 600.0 { 4 } else { 2 };
+            assert!(lines.len() <= most, "{lines:?}, {language:?}, {size:?}");
 
             for mode in PlayMode::ALL {
                 app.worker(choose(mode));

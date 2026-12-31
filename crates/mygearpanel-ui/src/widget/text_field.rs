@@ -7,8 +7,8 @@ use crate::theme::{Glyph, Space, TextRole, Theme};
 use crate::widget::HelpButton;
 use crate::widget::number_field::paint_box;
 
-/// The least room for the text and the hint, in DIPs.
-const MIN_TEXT_WIDTH: f32 = 72.0;
+/// The least width of a field, in DIPs.
+const MIN_WIDTH: f32 = 120.0;
 
 /// A box for a short text that works while it is typed.
 ///
@@ -52,7 +52,12 @@ impl<Msg: 'static> From<TextField<Msg>> for Element<Msg> {
     fn from(field: TextField<Msg>) -> Self {
         let TextField { face, on_type } = field;
         let is_empty = face.text.is_empty();
-        let mut parts = vec![Self::leaf(Room).width(Length::Fill)];
+        let mut parts = vec![
+            Self::leaf(Room {
+                has_cross: !is_empty,
+            })
+            .width(Length::Fill),
+        ];
         if !is_empty {
             let clear = HelpButton::new("", false, on_type(Typing::Clear)).sign(Glyph::CROSS);
             // Escape does the same.
@@ -68,11 +73,20 @@ impl<Msg: 'static> From<TextField<Msg>> for Element<Msg> {
 
 /// The place that the [`Face`] paints the text on.
 #[derive(Debug, Clone, Copy)]
-struct Room;
+struct Room {
+    /// Whether the cross stands beside it. It changes nothing about the width of the field.
+    has_cross: bool,
+}
 
 impl Draw for Room {
     fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        Size::new(MIN_TEXT_WIDTH, theme.metrics.control_height)
+        let (metrics, padding) = (&theme.metrics, 2.0 * theme.spacing.xs);
+        let cross = if self.has_cross {
+            metrics.icon_size + padding
+        } else {
+            0.0
+        };
+        Size::new(MIN_WIDTH - padding - cross, metrics.control_height)
     }
 
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
@@ -162,6 +176,16 @@ mod tests {
         let mut page = Program::new((text.to_owned(), 0), update, view, Theme::dark());
         page.resize(Size::new(200.0, 100.0), &mut canvas);
         (page, canvas)
+    }
+
+    #[test]
+    fn least_width_is_the_same_with_and_without_the_cross() {
+        let theme = Theme::dark();
+        for text in ["", "a", "a long text to search for"] {
+            let field = Element::from(TextField::new(text, "Find", Some).sign(Glyph::SEARCH));
+            let size = field.measure(Size::new(900.0, 900.0), &mut RecordingCanvas::new(), &theme);
+            assert_eq!(size.width, MIN_WIDTH, "{text}");
+        }
     }
 
     const IN_FIELD: Point = Point::new(60.0, 10.0);

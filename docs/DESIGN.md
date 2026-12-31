@@ -277,8 +277,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   `drawing_width_beside`). Above them the drawing takes at most `drawing_height_share` of the
   height of the window, but is never narrower than `drawing_min_width`. Without a drawing the
   panel stands alone in the middle, at most `options_max_width` wide, at one place for all
-  tabs and all such devices. A keyboard still hands over its drawing as the first group on the
-  panel. Without tabs the panel
+  tabs and all such devices. Without tabs the panel
   begins where they would, so no empty row is left. The name, the drawing
   and the tabs below it begin in one line, `spacing.m` from the left edge; beside the drawing
   the tabs begin as far from the edge of the panel. The panel is `surface` without a radius
@@ -328,11 +327,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   open explanation outlive a resize.
 - **Only what applies**: a group shows the controls that belong to what is
   chosen now, never greyed out ones for something else (the options of a
-  lighting effect, the kinds of work of a key). Its height is that of its
-  tallest content at the current width (`Element::room_for`), so nothing moves
-  when something else is chosen. A choice between whole views, like the colors, the
-  effect and the indicators of a keyboard, keeps no room for the others. The
-  last group of a page may end below its last row instead, with that room kept under it. A button that can do
+  lighting effect, the kinds of work of a key). It is as high as what it shows and
+  keeps no room for another choice: the drawing and the tabs stand still whatever the
+  options do, and what is chosen changes only what is below it. The room of the tallest
+  content is kept only where a few rows change in place: the kinds of work on "Keys", a pair
+  on "Snap Tap", the sleep time. Inside one row the place is kept
+  (`Element::room_for`, `Element::only_place`), so a text or a button that comes moves
+  nothing. A button that can do
   nothing now is not shown, except as an item of a menu; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
@@ -359,11 +360,31 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   inside the drawing. It is painted by the drawing itself, not a popup, and is gone
   while a frame is drawn. A name that already stands on the part is not shown, and
   a drawing without choices shows no names.
+- **The drawing of a keyboard** with a known layout is on every tab, so nothing jumps when
+  another tab is chosen. The tab says what it shows:
+
+  | Tab | Drawing | A click on a key |
+  | --- | ------- | ---------------- |
+  | Lighting | the lights, with a moving effect | picks it where each key has a color |
+  | Keys | what the keys do; with Fn that layer | picks it |
+  | Snap Tap | a dot on the keys in a pair, the pair in view filled | picks it only while a new pair is chosen |
+  | every other tab, and Keys while the keyboard is in its own control | the lights, standing still | nothing |
+
+  A tab that is not about the drawing hands over none, and `device_page.rs` puts the still
+  lights there. They are the same at any time, and none follows what the user types; a light
+  that would look off at that moment is brighter, in the color it has then, and a light that
+  is off shows its color. One color at brightness 0 looks as at the least one. While the device is away the drawing
+  shows the last values.
+- **The first group of the lights of a keyboard** begins with the switch between the
+  colors, the effect and the indicators, so it is in view in the smallest window. At the
+  right end of that row stand "Deselect", "Undo" and the help, each at its own place also while
+  another one is not shown. With the colors the groups of keys follow, and last in their
+  row what a color is for, in at most two or three words, so it needs no line of its own.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
-  wheel or the lock on the drawing, and the one group below it belongs to the
+  wheel or the lock on the drawing, and the options belong to the
   picked part: names in a column on the left, controls beside them. A part with
   a common sign (play, mute, a padlock) shows the glyph instead of its word; the
-  word stands in the group below and is its accessible name. On a lit drawing
+  word stands in the options and is its accessible name. On a lit drawing
   what is on a key shines in the color of the key over a dark face, lightened
   as far as it needs to be read; a picked part has an outline (see [States](#states)), so its color
   stays visible. The glow round a light stays inside the drawing.
@@ -375,18 +396,19 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   as a cap (`KeyCaps`), with an arrow to the sign and the name of what it does. The Fn key stays plain with its own label: it is
   held, and has no function of its own. The sign is a glyph
   that says it at a glance, or two or three characters where there is none ("B1").
-  The group below says it in words, together with the real name of the key.
-- **A drawing without choices**: a keyboard with one color for all keys has the same
-  drawing in that color, as bright as it looks at the chosen brightness. Nothing on
-  it can be picked, so it is no stop for the Tab key. It is not lit while the
+  The options say it in words, together with the real name of the key.
+- **A drawing without choices** has the same tones as any other, not those of a disabled
+  control. Nothing on it can be picked, so it is no stop for the Tab key. A keyboard with one
+  color for all keys is drawn in that color, as bright as it looks at the chosen brightness.
+  A drawing is not lit while the
   keyboard shows lighting of its own, which the app does not know. A keyboard whose
   layout is not known has no drawing; the groups stay in their order.
 - **A small screen** on a device is a dark shape with its name on the drawing of the
   device, where its picture would be too small to read. Its own tab starts with
   the picture that the app drew last, and is dark when the app draws nothing on it.
 - **Movement** is for what moves on the device too (a lighting effect on the
-  drawing), and for a short answer to what the user just did: at most 400 ms,
-  a replay the user asked for at most 1.5 s, and no timer runs afterwards.
+  drawing, only on the tab "Lighting"), and for a short answer to what the user just did:
+  at most 400 ms, a replay the user asked for at most 1.5 s, and no timer runs afterwards.
   A small preview, such as that of a lighting effect on its tile, may move as long as the
   mouse is on it or the ring of the focus around it.
   A key of a drawing to pick on sinks for a moment when it is clicked or picked

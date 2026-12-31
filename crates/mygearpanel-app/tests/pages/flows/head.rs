@@ -20,11 +20,18 @@ const KINDS: [SampleState; 4] = [
     SampleState::HeadsetAttention,
 ];
 
-/// Starts the app with the devices of `state` in a window so low that every page scrolls.
+/// Starts the app with the devices of `state` in a window so low that every page scrolls. A
+/// drawing needs the height of the smallest window.
 fn small(state: SampleState) -> TestApp {
     let mut app = app_with_wireless_keyboard(state, Language::Polish);
-    let low = Size::new(WINDOW_MIN_SIZE.width, 300.0);
-    app.program.resize(low, &mut app.canvas);
+    let has_drawing = app.model().device_views[0].layout.is_some();
+    let height = if has_drawing {
+        WINDOW_MIN_SIZE.height
+    } else {
+        300.0
+    };
+    app.program
+        .resize(Size::new(WINDOW_MIN_SIZE.width, height), &mut app.canvas);
     app
 }
 
@@ -110,10 +117,22 @@ fn head_and_tabs_stay_while_the_options_scroll_and_when_a_message_comes() {
 #[test]
 fn page_begins_right_below_the_head() {
     let tabs = |app: &TestApp| sender(app, &Msg::SelectTab(0)).y;
+    let drawing = |app: &TestApp| {
+        let page = app.program.root().children().last().expect("a page");
+        page.children()[1].rect()
+    };
     for state in KINDS {
         let mut app = small(state);
         // The badges of the headset change nothing.
-        assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 94.0), "{state:?}");
+        let below = drawing(&app);
+        let tabs_at = if below.height > 0.0 {
+            assert_eq!(below.y, HEAD, "{state:?}");
+            below.bottom() + app.program.theme().metrics.drawing_gap_below
+        } else {
+            HEAD
+        };
+        assert!((tabs(&app) - tabs_at).abs() < 1.0, "{state:?}");
+        assert_eq!(first_card(&app).y, tabs(&app) + 38.0, "{state:?}");
         app.program.resize(LARGE_WINDOW, &mut app.canvas);
         assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 94.0), "{state:?}");
         app.worker(Msg::ShowPage(Page::Settings));
@@ -173,7 +192,7 @@ fn head_and_cards_begin_and_end_in_line_on_a_page_without_a_device() {
 }
 
 #[test]
-fn controls_of_the_head_end_above_the_panel_and_come_before_the_tabs() {
+fn controls_of_the_head_end_above_the_panel_and_come_before_the_drawing_and_the_tabs() {
     let app = small(SampleState::KeyboardControlled);
     let key = app.model().device_views[0].key;
     let root = app.program.root();
@@ -185,18 +204,19 @@ fn controls_of_the_head_end_above_the_panel_and_come_before_the_tabs() {
             let rect = root.find(id)?.rect();
             let msg = root.message(id);
             Some(match msg {
+                _ if root.is_pickable(id) && rect.width >= 600.0 => 2,
                 Some(msg) if profile(msg) => {
                     assert!(rect.y >= 12.0 && rect.bottom() <= 44.0, "{rect:?}");
                     1
                 }
-                Some(Msg::SelectTab(_)) => 2,
+                Some(Msg::SelectTab(_)) => 3,
                 Some(Msg::SelectDevice(_) | Msg::ShowPage(_)) => 0,
-                _ => 3,
+                _ => 4,
             })
         })
         .collect();
     assert!(order.is_sorted(), "{order:?}");
-    assert!([0, 1, 2, 3].iter().all(|part| order.contains(part)));
+    assert!([0, 1, 2, 3, 4].iter().all(|part| order.contains(part)));
     let ends = root.clickable_ids().into_iter().filter_map(|id| {
         let is_profile = root.message(id).is_some_and(profile);
         is_profile.then(|| root.find(id).map(|it| it.rect().right()))?
@@ -246,9 +266,7 @@ fn tab_key_brings_the_first_option_into_view_below_the_tabs() {
         app.focus_element(first);
 
         assert!(place(&app).y >= view.y, "{state:?}");
-        let is_whole = place(&app).bottom() <= view.bottom();
-        // The drawing of a keyboard is higher than this window.
-        assert!(is_whole || place(&app).height > view.height, "{state:?}");
+        assert!(place(&app).bottom() <= view.bottom(), "{state:?}");
     }
 }
 

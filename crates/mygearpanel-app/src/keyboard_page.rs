@@ -32,9 +32,11 @@ use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_names::full_name;
-use crate::light_preview::{Presses, effect_tile, preview as moving_lights, tile_map};
+use crate::light_preview::{
+    Presses, effect_tile, preview as moving_lights, still_lights, tile_map,
+};
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::part_colors::{PickingCard, common_color, views_head};
+use crate::part_colors::{Picking, common_color, views_head};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{HeldKey, named_row, percent_row, short_rows, titled_row, with_help};
@@ -237,36 +239,46 @@ pub(crate) fn lighting_tab(
 ) -> TabContent {
     let enabled = view.connection.is_some();
     let brightness = lighting_state.brightness;
-    let cards: Vec<Element<Msg>> = if let Some((lights, layout)) = controlled.zip(view.layout) {
-        if lights.control.enabled {
-            vec![
-                drawing_card(view, layout, lights, state, strings),
-                lights_card(view, layout, lights, brightness, state, strings),
-            ]
-        } else {
-            let take_over = take_over_card(view, state.help, strings);
-            let own: Vec<Element<Msg>> = if view.supported.contains(&SettingKind::Lighting) {
-                let drawing = one_color_drawing(view, layout, lighting_state, state, strings);
-                let card = lighting_card(view, lighting_state, enabled, state, strings);
-                std::iter::once(drawing).chain(card).collect()
-            } else {
-                brightness_card(view, brightness, enabled, strings)
-                    .into_iter()
-                    .collect()
-            };
-            std::iter::once(take_over).chain(own).collect()
-        }
-    } else if view.supported.contains(&SettingKind::Lighting) {
-        let drawing = view
-            .layout
-            .map(|layout| one_color_drawing(view, layout, lighting_state, state, strings));
-        let card = lighting_card(view, lighting_state, enabled, state, strings);
-        drawing.into_iter().chain(card).collect()
+    if let Some((lights, layout)) = controlled
+        .filter(|lights| lights.control.enabled)
+        .zip(view.layout)
+    {
+        return TabContent {
+            drawing: Some(lights_drawing(view, layout, lights, state, strings)),
+            ..TabContent::new([lights_card(
+                view, layout, lights, brightness, state, strings,
+            )])
+        };
+    }
+    let take_over = controlled.and(view.layout);
+    let take_over = take_over.map(|_| take_over_card(view, state.help, strings));
+    let own = if view.supported.contains(&SettingKind::Lighting) {
+        lighting_card(view, lighting_state, enabled, state, strings)
     } else {
-        let card = brightness_card(view, brightness, enabled, strings);
-        card.into_iter().collect()
+        brightness_card(view, brightness, enabled, strings)
     };
-    TabContent::new(cards)
+    let drawing = view.layout.map(|layout| {
+        // While the user drags a color, it is the one that the keyboard gets then.
+        let mut drawn = lighting_state;
+        if let Lighting::Static(color) = &mut drawn.mode
+            && let Some(dragged) = state
+                .pick
+                .and_then(|pick| pick.preview(&static_target(view), *color))
+        {
+            *color = dragged;
+        }
+        let frame = one_color_frame(drawn);
+        plain_drawing(lights_map(
+            layout,
+            frame.as_ref(),
+            &BTreeSet::new(),
+            strings,
+        ))
+    });
+    TabContent {
+        drawing,
+        ..TabContent::new(take_over.into_iter().chain(own))
+    }
 }
 
 /// Returns the content of the tab "Display" of `view`. A keyboard with a drawing also has one
@@ -300,31 +312,37 @@ fn brightness_card(
     Some(Group::new().title(strings.lighting).child(control).into())
 }
 
-/// Returns the card with the drawing of a keyboard whose lights all have the
-/// color of `state`. The colors that the keyboard shows by itself are not known,
-/// so the drawing is not lit then.
-fn one_color_drawing(
-    view: &DeviceView,
-    layout: &'static KeyboardLayout,
-    state: LightingState,
-    tab: TabState<'_>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let mode = match state.mode {
-        Lighting::Static(color) => {
-            let preview = tab
-                .pick
-                .and_then(|pick| pick.preview(&static_target(view), color));
-            Lighting::Static(preview.unwrap_or(color))
-        }
-        Lighting::Onboard => Lighting::Onboard,
-    };
-    let frame = match mode {
+/// Returns the lights of a keyboard which all have the color of `state`. `None` for the colors
+/// that the keyboard shows by itself, which are not known.
+fn one_color_frame(state: LightingState) -> Option<LightFrame> {
+    match state.mode {
         Lighting::Static(color) => Some(LightFrame::filled(color.scale(seen(state.brightness)))),
         Lighting::Onboard => None,
-    };
-    let map = lights_map(layout, frame.as_ref(), &BTreeSet::new(), strings);
-    plain_drawing_card(map, view.connection.is_some())
+    }
+}
+
+/// Returns the lights of a keyboard for a tab that is not about them: always the same picture,
+/// so no light moves there and none follows what the user types. No part is dark that has a
+/// color. `None` while the colors are not known.
+pub(crate) fn still_frame(
+    layout: &'static KeyboardLayout,
+    state: LightingState,
+    control: Option<&ControlConfig>,
+) -> Option<LightFrame> {
+    if let Some(control) = control.filter(|control| control.enabled) {
+        let ControlConfig { effect, edge, .. } = *control;
+        let scene = Scene {
+            layout,
+            effect,
+            edge,
+        };
+        return Some(still_lights(scene, &control.frame(layout)));
+    }
+    let least = Brightness::new(1).unwrap_or(Brightness::FULL);
+    one_color_frame(LightingState {
+        brightness: state.brightness.max(least),
+        ..state
+    })
 }
 
 /// Returns what the one color of the keyboard `view` is for.
@@ -335,10 +353,15 @@ const fn static_target(view: &DeviceView) -> ColorTarget {
     }
 }
 
-/// Returns the card with a drawing on which nothing can be picked, so it is no
-/// stop for the Tab key.
-pub(crate) fn plain_drawing_card(map: PartMap, enabled: bool) -> Element<Msg> {
-    Group::new().child(map.enabled(enabled)).into()
+/// The drawing of a device, and how high it is when it is one wide, for
+/// [`Element::workbench`].
+pub(crate) type Drawing = (Element<Msg>, f32);
+
+/// Returns `map` as a drawing on which nothing can be picked, so it is no stop for the Tab key
+/// and shows no names.
+pub(crate) fn plain_drawing(map: PartMap) -> Drawing {
+    let proportion = map.proportion();
+    (map.into(), proportion)
 }
 
 /// Returns how bright a light with `brightness` looks on a monitor: a light at a
@@ -403,16 +426,15 @@ pub(crate) struct PickingMap {
 
 impl PickingMap {
     /// Returns the drawing as the element `key`, which sends what `msg` makes of each
-    /// pick.
-    pub fn view(self, key: &str, msg: fn(MapPick) -> Msg) -> Element<Msg> {
-        let map = self.map.enabled(self.enabled);
+    /// pick. While nothing can be picked it looks the same.
+    pub fn view(self, key: &str, msg: fn(MapPick) -> Msg) -> Drawing {
         if !self.enabled {
-            return map.into();
+            return plain_drawing(self.map);
         }
-        let has_pick = self.has_pick;
-        map.cursor(self.cursor)
-            .on_pick(move |pick| (pick != MapPick::Clear || has_pick).then(|| msg(pick)))
-            .key(key)
+        let (proportion, has_pick) = (self.map.proportion(), self.has_pick);
+        let map = self.map.cursor(self.cursor);
+        let map = map.on_pick(move |pick| (pick != MapPick::Clear || has_pick).then(|| msg(pick)));
+        (map.key(key), proportion)
     }
 }
 
@@ -512,14 +534,14 @@ pub(crate) fn color_of_parts(
     common_color(layout, picked, control.color, |part| control.color_of(part))
 }
 
-/// Returns the card with the drawing of the lights, to pick parts on it.
-fn drawing_card(
+/// Returns the drawing of the lights, to pick parts on it.
+fn lights_drawing(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
     lights: ControlledLights<'_>,
     state: TabState<'_>,
     strings: &Strings,
-) -> Element<Msg> {
+) -> Drawing {
     let ControlledLights {
         control,
         selection,
@@ -544,30 +566,40 @@ fn drawing_card(
         Presses::Real(picture) if !is_preview => covered(&picture.frame),
         presses => {
             let own = drawn.frame(layout);
-            let map = covered(&own);
-            if enabled && lights.shows_effect() {
+            if lights.shows_effect() {
                 let scene = Scene {
                     layout,
                     effect: drawn.effect,
                     edge: drawn.edge,
                 };
+                if !enabled {
+                    return picking(lights, layout, state, enabled)
+                        .drawing(covered(&still_lights(scene, &own)));
+                }
                 let has_samples = is_preview || matches!(presses, Presses::Samples);
-                map.moving(moving_lights(scene, own, cover, has_samples))
+                covered(&own).moving(moving_lights(scene, own, cover, has_samples))
             } else {
-                map
+                covered(&own)
             }
         }
     };
-    let card = PickingCard {
+    picking(lights, layout, state, enabled).drawing(map)
+}
+
+/// Returns what is picked on the drawing of `lights`.
+fn picking<'a>(
+    lights: ControlledLights<'a>,
+    layout: &'static KeyboardLayout,
+    state: TabState<'_>,
+    enabled: bool,
+) -> Picking<'a> {
+    Picking {
         layout,
-        map,
-        selection,
-        shows_undo: selection.can_undo() && lights.view() == LightsView::Colors,
+        selection: lights.selection,
+        shows_undo: lights.selection.can_undo() && lights.view() == LightsView::Colors,
         takes_color: state.takes_color,
         enabled,
-        help: state.help,
-    };
-    card.view(strings)
+    }
 }
 
 /// Returns the choices of the user with the color that is being dragged, only for the
@@ -604,8 +636,7 @@ pub(crate) fn button_when(enabled: bool, name: &str, msg: Msg) -> Element<Msg> {
 }
 
 /// Returns the card with the controls of the colors, of the effect or of the
-/// indicators. It is as tall as each of them needs; the effect has room for every
-/// other one, so nothing moves with the choice of an effect.
+/// indicators, each as tall as it needs.
 fn lights_card(
     view: &DeviceView,
     layout: &'static KeyboardLayout,
@@ -621,11 +652,12 @@ fn lights_card(
     let indicators = indicators.map(|_| LightsView::Indicators);
     let views = [LightsView::Colors, LightsView::Effect];
     let views = views.into_iter().chain(indicators);
-    let end = match shown {
+    let picking = picking(lights, layout, state, view.connection.is_some());
+    // By their names, so one that is open closes with its view.
+    let help = match shown {
         LightsView::Colors => {
-            let card = keys_card(view, layout, lights, state);
-            let is_mixed = card.one_color.current.selected.is_none() && !card.shown.in_keys;
-            card.head_end(layout, is_mixed, strings)
+            let button = help_button(HelpTopic::KeyColors, strings.key_colors_hint, help);
+            Element::from(button).key("colors help")
         }
         LightsView::Effect => {
             let hint = if view.control.is_some_and(|can| can.typing) {
@@ -633,32 +665,36 @@ fn lights_card(
             } else {
                 strings.effects_lights_hint
             };
-            let button = help_button(HelpTopic::Effects, hint, help);
-            // The card above has such a button too.
-            vec![Element::from(button).key("effects help")]
+            Element::from(help_button(HelpTopic::Effects, hint, help)).key("effects help")
         }
         LightsView::Indicators => {
             let button = help_button(HelpTopic::Indicators, strings.indicators_hint, help);
-            // The card above has such a button too.
-            vec![Element::from(button).key("indicators help")]
+            Element::from(button).key("indicators help")
         }
     };
-    let body = match shown {
-        LightsView::Colors => picked_color_rows(view, layout, lights, brightness, state, strings),
-        LightsView::Effect => {
-            // The wave with two colors has every option there is.
-            let tallest = LightEffect {
-                kind: EffectKind::Wave,
-                wave: Some(WaveColors::Two),
-                ..control.effect
-            };
-            let rows = |effect| effect_rows(view, layout, lights, effect, state, strings);
-            rows(control.effect).room_for(vec![rows(tallest)])
+    let end = picking.buttons(strings).into_iter().chain([help]);
+    let head = views_head(views, shown, end.collect(), strings);
+    let card = Group::new().child(head);
+    match shown {
+        LightsView::Colors => {
+            let keys = keys_card(view, layout, lights, state);
+            let is_mixed = keys.one_color.current.selected.is_none() && !keys.shown.in_keys;
+            card.child(picking.groups(&keys.purpose(layout, is_mixed, strings), strings))
+                .child(picked_color_rows(
+                    view, layout, lights, brightness, state, strings,
+                ))
         }
-        LightsView::Indicators => indicator_rows(view, layout, control, strings),
-    };
-    let head = views_head(views, shown, end, strings);
-    Group::new().child(head).child(body).into()
+        LightsView::Effect => card.child(effect_rows(
+            view,
+            layout,
+            lights,
+            control.effect,
+            state,
+            strings,
+        )),
+        LightsView::Indicators => card.child(indicator_rows(view, layout, control, strings)),
+    }
+    .into()
 }
 
 /// Returns the indicators that work on the keyboard `view`.
@@ -821,21 +857,11 @@ fn lighting_card(
         caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness);
     let modes = Choices::new(modes, selected_mode).enabled(enabled);
     if view.layout.is_some() && caps.static_color {
-        let brightness = || {
-            has_brightness
-                .then(|| brightness_control(key, state.brightness, colors.enabled, strings))
-        };
-        let rows = || colors.groups(brightness(), strings);
         let mut head = vec![modes.into(), Element::spacer()];
-        let body = if is_static {
-            rows()
-        } else {
-            if view.control.is_none() {
-                let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
-                head.push(text.into());
-            }
-            Element::column(Vec::new())
-        };
+        if !is_static && view.control.is_none() {
+            let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
+            head.push(text.into());
+        }
         // A take-over card above this one has a help button too.
         head.push(
             Element::from(help_button(
@@ -845,8 +871,13 @@ fn lighting_card(
             ))
             .key("lighting help"),
         );
-        let card = Group::new().child(titled_row(head));
-        return Some(card.child(body.room_for(vec![rows()])).into());
+        let mut card = Group::new().child(titled_row(head));
+        if is_static {
+            let brightness = has_brightness
+                .then(|| brightness_control(key, state.brightness, colors.enabled, strings));
+            card = card.child(colors.groups(brightness, strings));
+        }
+        return Some(card.into());
     }
 
     let mut card = Group::new().title(strings.lighting).child(modes);

@@ -26,7 +26,7 @@ use crate::device_page::TabContent;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
-    PickingMap, TabState, button_when, help_button, keyboard_map, map_part,
+    Drawing, PickingMap, TabState, button_when, help_button, keyboard_map, map_part,
 };
 use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
@@ -347,14 +347,17 @@ pub(crate) fn keys_tab(
         help: state.help,
         strings,
     };
-    let cards = [page.drawing_card(), page.key_card()];
+    let layers = keys
+        .layer
+        .map(|layer| Group::new().child(page.layer_row(layer)).into());
     let replay = keys.macro_line().and_then(|(line, replay)| {
         let number = replay?;
         Some(line.replay(number))
     });
     TabContent {
+        drawing: Some(page.drawing()),
         replay,
-        ..TabContent::new(cards)
+        ..TabContent::new(layers.into_iter().chain([page.key_card()]))
     }
 }
 
@@ -376,8 +379,8 @@ impl KeysPage<'_> {
         self.keys.can_change && !self.keys.is_recording
     }
 
-    /// Returns the card with the drawing of the keys.
-    fn drawing_card(&self) -> Element<Msg> {
+    /// Returns the drawing of the keys, to pick one on it.
+    fn drawing(&self) -> Drawing {
         let editor = self.editor;
         // The ring is no key: here the wheel is as large as with it.
         let mut all = self.layout.parts();
@@ -403,11 +406,7 @@ impl KeysPage<'_> {
             has_pick: editor.part().is_some(),
             enabled: self.keys.can_pick && !self.keys.is_recording,
         };
-        let map = map.view("keys", |pick| Msg::Keys(KeysMsg::Pick(pick)));
-        match self.keys.layer {
-            Some(layer) => Group::new().child(self.layer_row(layer)).child(map).into(),
-            None => Group::new().child(map).into(),
-        }
+        map.view("keys", |pick| Msg::Keys(KeysMsg::Pick(pick)))
     }
 
     /// Returns the keys that go down when the macro of the picked part is replayed.
@@ -1194,7 +1193,9 @@ mod tests {
                     last_colors: &[],
                 };
                 let strings = Language::English.strings();
-                keys_tab(&LAYOUT, &keys, &editor, state, strings).options()
+                let mut tab = keys_tab(&LAYOUT, &keys, &editor, state, strings);
+                let (drawing, _) = tab.drawing.take().expect("the drawing of the keys");
+                Element::column(vec![drawing, tab.options()])
             };
             let sent = Rc::new(RefCell::new(Vec::new()));
             let sink = Rc::clone(&sent);

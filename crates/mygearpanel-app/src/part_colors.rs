@@ -1,5 +1,6 @@
-//! What the pages of keyboards with colors of single keys share: the drawing to
-//! pick keys on, and the head of the card below it that says what a color is for.
+//! What the pages of keyboards with colors of single keys share: the drawing to pick keys on,
+//! the first line of the options, and the row with the groups of keys, which says what a color
+//! is for.
 //!
 //! Nothing here knows who keeps the colors. A page passes what it shows as plain
 //! values and draws the lights itself.
@@ -8,23 +9,20 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{KeyboardLayout, PartId, PartKind, RgbColor};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Choices, Group, Label, MapPick, PartMap};
-use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
+use mygearpanel_ui::widget::{Choices, MapPick, PartMap};
+use mygearpanel_ui::{Element, Space};
 
-use crate::app::{HelpTopic, Msg};
+use crate::app::Msg;
 use crate::color_card::CurrentColor;
-use crate::keyboard_page::{LightsView, PickingMap, button_when, help_button, part_label};
+use crate::keyboard_page::{Drawing, LightsView, PickingMap, button_when, part_label};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
-use crate::setting_rows::titled_row;
+use crate::setting_rows::{muted, titled_row};
 
-/// The card with the drawing and what helps to pick on it: the parts often picked
-/// together, dropping what is picked, and the way back from a color.
-#[derive(Debug)]
-pub(crate) struct PickingCard<'a> {
+/// What is picked on the drawing of the lights, and what helps to pick.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Picking<'a> {
     /// The keyboard on the drawing.
     pub layout: &'static KeyboardLayout,
-    /// The drawing, lit and with the picked parts outlined.
-    pub map: PartMap,
     /// What is picked on it.
     pub selection: &'a Selection,
     /// Whether the last color can be taken back here.
@@ -33,25 +31,27 @@ pub(crate) struct PickingCard<'a> {
     pub takes_color: bool,
     /// Whether parts can be picked now.
     pub enabled: bool,
-    /// The explanation that is open.
-    pub help: Option<HelpTopic>,
 }
 
-impl PickingCard<'_> {
-    /// Returns the card.
-    pub fn view(self, strings: &Strings) -> Element<Msg> {
-        let enabled = self.enabled;
+impl Picking<'_> {
+    /// Returns `map`, lit and with the picked parts outlined, as the drawing to pick on.
+    pub fn drawing(self, map: PartMap) -> Drawing {
         let map = PickingMap {
-            map: self.map,
+            map,
             cursor: self.selection.cursor(),
             // Escape first gives up taking a color.
             has_pick: !self.selection.parts().is_empty() && !self.takes_color,
-            enabled,
+            enabled: self.enabled,
         };
-        let map = map.view("keyboard", |pick| Msg::Drawing(DrawingMsg::Pick(pick)));
-        // Both keep their place, so no group goes to another line when one comes.
+        map.view("keyboard", |pick| Msg::Drawing(DrawingMsg::Pick(pick)))
+    }
+
+    /// Returns the buttons that drop what is picked and take back the last color, for the end
+    /// of [`views_head`]. Both keep their place, so nothing goes to another line when one
+    /// comes.
+    pub fn buttons(self, strings: &Strings) -> [Element<Msg>; 2] {
         let button = |is_shown: bool, name, msg| {
-            let button = button_when(enabled, name, Msg::Drawing(msg));
+            let button = button_when(self.enabled, name, Msg::Drawing(msg));
             if is_shown {
                 button
             } else {
@@ -60,17 +60,34 @@ impl PickingCard<'_> {
         };
         let has_picked = !self.selection.parts().is_empty();
         let clear = DrawingMsg::Pick(MapPick::Clear);
-        let deselect = button(has_picked, strings.deselect, clear);
-        let undo = button(self.shows_undo, strings.undo, DrawingMsg::UndoColor);
-        let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
-        let groups = Element::wrapping_row(group_buttons(self.layout, enabled, strings));
-        let row = Element::row(vec![
-            groups.spacing(Space::S).width(Length::Fill),
-            titled_row(vec![deselect, undo, help.into()]),
-        ]);
-        // Wider than between the groups, so "Deselect" does not look like one of them.
-        let row = row.spacing(Space::M).align(Align::Start);
-        Group::new().child(map).child(row).into()
+        [
+            button(has_picked, strings.deselect, clear),
+            button(self.shows_undo, strings.undo, DrawingMsg::UndoColor),
+        ]
+    }
+
+    /// Returns the row with the parts that are often picked together, and after them the
+    /// `purpose` of a color ([`purpose_text`]). It has room for every other one, so nothing
+    /// below it moves with a pick.
+    pub fn groups(self, purpose: &str, strings: &Strings) -> Element<Msg> {
+        let row = |text: &str| {
+            let mut row = group_buttons(self.layout, self.enabled, strings);
+            row.push(muted(text));
+            Element::wrapping_row(row).spacing(Space::S)
+        };
+        let all = self.layout.parts().map(|part| part.id).collect();
+        let several = |parts| purpose_text(self.layout, parts, true, strings);
+        let names = self
+            .layout
+            .parts()
+            .map(|part| part_label(part.label, strings));
+        let longest = [
+            strings.take_color_hint.to_owned(),
+            several(&BTreeSet::new()),
+            several(&all),
+            names.max_by_key(|name| name.len()).unwrap_or("").to_owned(),
+        ];
+        row(purpose).room_for(longest.iter().map(|text| row(text)).collect())
     }
 }
 
@@ -119,7 +136,7 @@ pub(crate) fn color_spread(colors: impl Iterator<Item = RgbColor>) -> usize {
         .len()
 }
 
-/// Returns the first line of the card below the drawing: the choice between `views`,
+/// Returns the first line of the options: the choice between `views`,
 /// with `shown` chosen, and `end` at its right edge.
 pub(crate) fn views_head(
     views: impl IntoIterator<Item = LightsView>,
@@ -143,36 +160,28 @@ pub(crate) fn views_head(
     titled_row(head)
 }
 
-/// Returns what stands at the end of [`views_head`] for the colors: what a color is
-/// for.
-pub(crate) fn picked_head_end(
-    layout: &KeyboardLayout,
-    picked: &BTreeSet<PartId>,
-    has_several_colors: bool,
-    strings: &Strings,
-) -> Vec<Element<Msg>> {
-    let text = picked_text(layout, picked, has_several_colors, strings);
-    vec![Label::new(text).role(TextRole::Muted).into()]
-}
-
-/// Returns the line that says what a color is for.
-fn picked_text(
+/// Returns the text that says what a color is for. All of them are short, so they stand beside
+/// the groups of keys.
+pub(crate) fn purpose_text(
     layout: &KeyboardLayout,
     picked: &BTreeSet<PartId>,
     has_several_colors: bool,
     strings: &Strings,
 ) -> String {
+    if has_several_colors {
+        let several = strings.several_colors;
+        return match picked.len() {
+            0 => several.to_owned(),
+            count => format!("{several} ({count})"),
+        };
+    }
     let name = layout.parts().find(|part| picked.contains(&part.id));
-    let text = match (picked.len(), name) {
+    match (picked.len(), name) {
         (0, _) | (_, None) => strings.whole_keyboard.to_owned(),
         (1, Some(part)) if part.kind == PartKind::Edge => strings.group_edge.to_owned(),
         (1, Some(part)) => part_label(part.label, strings).to_owned(),
         (count, _) => (strings.parts_selected)(count),
-    };
-    if has_several_colors {
-        return format!("{text} · {}", strings.several_colors);
     }
-    text
 }
 
 #[cfg(test)]
