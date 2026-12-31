@@ -276,8 +276,13 @@ ad hoc in the app.
   text looks are chosen by purpose (`TextRole::Caption`, `TextRole::Display`,
   ...), e.g. `TextRole::SectionTitle` for the semibold title of a card. A
   literal color in a widget or in the app, or a literal size in the app, is a
-  bug; the constants for the proportions of one widget stay in its file. A text
-  that must stay on one line (a device name in the sidebar) is drawn with
+  bug; the constants for the proportions of one widget stay in its file. A test
+  (`mygearpanel-app/tests/literal_looks.rs`) reads the app's sources without
+  their tests for `Color::from_hex`, `Color::rgba` and `Length::Fixed(<number>`;
+  it does not look into widgets, and an exception is listed there with its
+  reason. Another (`mygearpanel-ui/tests/design_values.rs`) compares the values
+  in [docs/DESIGN.md](docs/DESIGN.md#values) with the theme. A text that must
+  stay on one line (a device name in the sidebar) is drawn with
   `Canvas::text_trimmed`.
 - **A new element is a new widget file** with tests (at least one paint test
   with `RecordingCanvas` and one hit test, see the existing widgets) **and an
