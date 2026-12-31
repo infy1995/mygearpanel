@@ -4,18 +4,21 @@ use crate::canvas::{Canvas, TextMeasure, TextStyle};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Space, TextRole, Theme};
-use crate::widget::Badge;
+use crate::widget::help_button::HelpFace;
 use crate::widget::numbered_name::{NumberedName, width_of};
+use crate::widget::{Badge, HelpButton};
 
 /// The line at the top of a page: its title, the state of what it shows, badges for what
 /// needs attention, and at the right end the controls that belong to the whole page.
 ///
 /// Give it to [`Element::under_head`] or [`Element::workbench`], which keep it in view. Where
-/// the room ends the state is cut first and then the title; the badges, the number of the
-/// title and what stands at the end are always whole.
+/// the room ends the state takes its next [shorter](Self::shorter) form; the last one is cut,
+/// and then the title. The badges, the number of the title, the help button and what stands
+/// at the end are always whole.
 #[derive(Debug)]
 pub struct PageHead<Msg> {
     face: PageHeadFace,
+    help: Option<HelpButton<Msg>>,
     end: Option<Element<Msg>>,
 }
 
@@ -28,9 +31,11 @@ impl<Msg> PageHead<Msg> {
                     name: title.into(),
                     number: None,
                 },
-                state: None,
+                states: Vec::new(),
                 badges: Vec::new(),
+                has_help: false,
             },
+            help: None,
             end: None,
         }
     }
@@ -45,7 +50,24 @@ impl<Msg> PageHead<Msg> {
     /// Returns the head with the muted `state` after the title.
     #[must_use]
     pub fn state(mut self, state: impl Into<String>) -> Self {
-        self.face.state = Some(state.into());
+        self.face.states = vec![state.into()];
+        self
+    }
+
+    /// Returns the head with `state` in place of the state where that has no room. Call it
+    /// again for one that is shorter still.
+    #[must_use]
+    pub fn shorter(mut self, state: impl Into<String>) -> Self {
+        self.face.states.push(state.into());
+        self
+    }
+
+    /// Returns the head with a [`HelpButton`] right after what it says, which shows `text` in
+    /// a popup while `is_open` and sends `on_toggle`.
+    #[must_use]
+    pub fn help(mut self, text: impl Into<String>, is_open: bool, on_toggle: Msg) -> Self {
+        self.help = Some(HelpButton::new(text, is_open, on_toggle));
+        self.face.has_help = true;
         self
     }
 
@@ -64,9 +86,17 @@ impl<Msg> PageHead<Msg> {
     }
 }
 
-impl<Msg> From<PageHead<Msg>> for Element<Msg> {
+impl<Msg: 'static> From<PageHead<Msg>> for Element<Msg> {
     fn from(head: PageHead<Msg>) -> Self {
-        let face = Self::leaf(head.face).width(Length::Fill);
+        let face = Self::leaf(head.face);
+        let face = match head.help {
+            // The face is only as wide as what it says, so the button follows the words.
+            Some(help) => Self::row(vec![face, help.into()])
+                .spacing(HELP_GAP)
+                .align(Align::Center),
+            None => face,
+        };
+        let face = face.width(Length::Fill);
         Self::row(std::iter::once(face).chain(head.end).collect())
             .spacing(GAP)
             .align(Align::Center)
@@ -76,17 +106,45 @@ impl<Msg> From<PageHead<Msg>> for Element<Msg> {
 /// The gap between the parts of a head.
 const GAP: Space = Space::M;
 
+/// The gap before the help button, which has its own room around the sign.
+const HELP_GAP: Space = Space::Xs;
+
+/// How much narrower a place may be than a text that fits: only rounding tells them apart.
+const WIDTH_NOISE: f32 = 0.01;
+
 /// What a head says, without the controls at its end.
 #[derive(Debug)]
 struct PageHeadFace {
     title: NumberedName,
-    state: Option<String>,
+    /// The state in its forms, from the longest to the shortest.
+    states: Vec<String>,
     badges: Vec<Badge>,
+    /// Whether it leaves room for a help button after it.
+    has_help: bool,
 }
 
 impl PageHeadFace {
     fn styles(theme: &Theme) -> [TextStyle; 2] {
         [TextRole::PageTitle, TextRole::Muted].map(|role| theme.text_style(role))
+    }
+
+    /// Returns the longest form of the state that fits in `room`, else the shortest, with
+    /// its size.
+    fn state_in(
+        &self,
+        room: f32,
+        style: &TextStyle,
+        text: &mut dyn TextMeasure,
+    ) -> Option<(&str, Size)> {
+        let mut last = None;
+        for state in &self.states {
+            let size = text.measure_text(state, style, f32::INFINITY);
+            last = Some((state.as_str(), size));
+            if size.width <= room + WIDTH_NOISE {
+                break;
+            }
+        }
+        last
     }
 }
 
@@ -98,17 +156,22 @@ impl Draw for PageHeadFace {
         let mut height = text
             .measure_text(&self.title.name, &title_style, f32::INFINITY)
             .height;
-        if let Some(state) = &self.state {
-            let line = text.measure_text(state, &state_style, f32::INFINITY);
-            width += gap + line.width;
-            height = height.max(line.height);
-        }
         for badge in &self.badges {
             let size = badge.measure(available, text, theme);
             width += gap + size.width;
             height = height.max(size.height);
         }
-        Size::new(width.min(available.width), height)
+        let help = if self.has_help {
+            theme.spacing.get(HELP_GAP) + HelpFace::side(theme)
+        } else {
+            0.0
+        };
+        let room = (available.width - help).max(0.0);
+        if let Some((_, line)) = self.state_in(room - width - gap, &state_style, text) {
+            width += gap + line.width;
+            height = height.max(line.height);
+        }
+        Size::new(width.min(room), height)
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
@@ -128,8 +191,9 @@ impl Draw for PageHeadFace {
         self.title.paint(title, &title_style, canvas, theme);
 
         let mut x = title.right();
-        if let Some(text) = &self.state {
-            let width = width_of(text, &state_style, canvas).min(room - title_width - gap);
+        let left = room - title_width - gap;
+        if let Some((text, line)) = self.state_in(left, &state_style, canvas) {
+            let width = line.width.min(left);
             // Without room for more than the ellipsis it says nothing.
             if width > width_of("…", &state_style, canvas) {
                 let line = Rect {
@@ -156,7 +220,7 @@ mod tests {
     use crate::canvas::DrawCall;
     use crate::theme::Glyph;
     use crate::widget::Button;
-    use crate::widget::test_support::{measure, render};
+    use crate::widget::test_support::{measure, message_at, render};
 
     const NAME: &str = "Arctis Nova 7 Wireless";
     const STATE: &str = "Not connected";
@@ -256,6 +320,48 @@ mod tests {
             assert_eq!(widths, badge_texts(all).0, "{width}");
             // The padding of the badge ends the line.
             assert_eq!(end, width - 8.0, "{width}");
+        }
+    }
+
+    #[test]
+    fn head_takes_the_longest_form_of_the_state_that_fits_before_its_help_button() {
+        const FORMS: [&str; 3] = [
+            "Not answering · last 36% · press any key",
+            "Not answering · press any key",
+            "Not answering",
+        ];
+        let away = || {
+            let head = PageHead::new(NAME).state(FORMS[0]);
+            let head = head.shorter(FORMS[1]).shorter(FORMS[2]);
+            head.help("It is asleep", false, 1)
+        };
+        // Returns the state, and how far the button is from it and from the end.
+        let shown = |width: f32| {
+            let texts = texts(away().end(Button::secondary("Add").on_click(2)), width);
+            let (element, _) = render(
+                away().end(Button::secondary("Add").on_click(2)),
+                Size::new(width, 56.0),
+                None,
+            );
+            let help = element.children()[0].children()[1].rect();
+            assert_eq!(message_at(&element, help.center()), Some(1), "{width}");
+            let end = element.children()[1].rect();
+            assert!(help.right() + 12.0 <= end.x + 0.01, "{width}");
+            assert_eq!(texts[0].0, NAME);
+            let state = texts[1].clone();
+            assert!((help.x - state.1.right() - 4.0).abs() < 0.01, "{width}");
+            state.0
+        };
+        let end = measure(&Button::secondary("Add").on_click(2_u8).into()).width + 12.0;
+        let needs = FORMS.map(|form| {
+            let head = PageHead::new(NAME).state(form).help("", false, 1);
+            whole(head) + end
+        });
+
+        assert_eq!(shown(1000.0), FORMS[0]);
+        for (index, need) in needs.into_iter().enumerate() {
+            assert_eq!(shown(need), FORMS[index]);
+            assert_eq!(shown(need - 1.0), FORMS[(index + 1).min(2)]);
         }
     }
 

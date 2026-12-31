@@ -345,6 +345,7 @@ mod tests {
     use mygearpanel_sonix::ALU104_LAYOUT;
     use mygearpanel_steelseries::APEX_PRO_LAYOUT;
     use mygearpanel_ui::theme::{Glyph, TextRole};
+    use mygearpanel_ui::widget::Banner;
     use mygearpanel_ui::widget::{
         Badge, Button, ChoiceButton, Choices, EDGE_LIGHTS_BODY_MARGIN, KEYS_BODY_MARGIN, Label,
         MapPart, Menu, PageHead, PartMap, Tabs,
@@ -626,6 +627,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn head_of_a_silent_device_has_room_for_what_helps_in_the_smallest_window() {
+        const WINDOW: f32 = 880.0;
+
+        let mut theme = Theme::dark();
+        let page = WINDOW - theme.metrics.sidebar_width - 2.0 * theme.spacing.xxl;
+        for family in [theme.fonts.display, &["Segoe UI"]] {
+            theme.fonts.display = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            for language in Language::ALL {
+                let strings = language.strings();
+                let mut assert_fits = |name: &str, helps: &str, count: usize| {
+                    // The shortest form but one: only the level of the battery gives way.
+                    let state = format!("{} · {helps}", strings.not_answering);
+                    let head = PageHead::new(name).number(2).state(state);
+                    let mut head = head.help("", false, ());
+                    if count > 0 {
+                        head = head.end(profiles_control(count, strings));
+                    }
+                    let endless = Size::new(f32::INFINITY, f32::INFINITY);
+                    let width = Element::from(head)
+                        .measure(endless, &mut system, &theme)
+                        .width;
+                    assert!(
+                        width <= page,
+                        "{name}, {language:?}, {count}: {width} in {page}"
+                    );
+                };
+                for name in keyboard_names() {
+                    for count in [0, 3, 5] {
+                        assert_fits(name, strings.press_any_key, count);
+                    }
+                }
+                for name in whole_names() {
+                    assert_fits(name, strings.switch_on_headset, 0);
+                }
+            }
+        }
+    }
+
     /// Returns the sets of five tabs a page can have, each with the narrowest options it
     /// can stand above: those of a keyboard that stores pairs, of one without a display, of
     /// a headset and of a mouse. The last two have tall drawings, beside which the options
@@ -707,6 +748,34 @@ mod tests {
                     let width = system.measure_text(name, &style, f32::INFINITY).width;
                     let needed = width + 2.0 * spacing.xs;
                     assert!(needed <= tile, "{name}: {needed} in {tile}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn notices_about_a_device_take_one_line_in_the_smallest_window() {
+        let mut theme = Theme::dark();
+        // The window is 880 wide; beside the bar, inside the panel.
+        let inside = 880.0 - theme.metrics.sidebar_width - 2.0 * theme.spacing.xl;
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            let mut height = |banner: Banner<()>| {
+                let banner = Element::from(banner.in_panel());
+                let room = Size::new(inside, f32::INFINITY);
+                banner.measure(room, &mut system, &theme).height
+            };
+            let one_line = height(Banner::note("x"));
+            for language in Language::ALL {
+                let strings = language.strings();
+                for text in [
+                    strings.not_connected_hint,
+                    strings.connect_keyboard,
+                    strings.keyboard_on_bluetooth,
+                    strings.charging_not_told,
+                ] {
+                    assert_eq!(height(Banner::note(text)), one_line, "{text}");
                 }
             }
         }

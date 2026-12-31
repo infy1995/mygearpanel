@@ -196,7 +196,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `TabContent`: its groups, its drawing if its options are about one, what it plays once and what it
     alone has to say. Beside every other tab of a keyboard stand its still lights;
     `device_page::notice` says why the settings cannot be changed; its message then stands in
-    place of the tab's own.
+    place of the tab's own. A wireless keyboard or a headset that does not answer says it in the
+    head (`device_page::silence`).
     `device_tab.rs` (the tab "Device", the same for every device), `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
     `effects_box.rs` (the effects of both, at first in at most three rows, with a filter and a search),
@@ -216,8 +217,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keyboard-indicators`,
     `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
     `keyboard-macro-times`,
-    `keyboard-wheel`, `keyboard-lock`, `keyboard-one-color`, `keyboard-now-playing`, `keyboard-lights`,
-    `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`,
+    `keyboard-wheel`, `keyboard-lock`, `keyboard-away`, `keyboard-restarting`, `keyboard-in-use`,
+    `keyboard-one-color`, `keyboard-now-playing`, `keyboard-lights`,
+    `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`, `keyboard-messages`,
     `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
     `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
     `keyboard-effect-filter`, `keyboard-effects-all`, `keyboard-light-search`, `keyboard-light-not-found`,

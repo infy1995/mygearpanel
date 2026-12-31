@@ -35,6 +35,9 @@ pub(crate) const EN: Strings = Strings {
     battery_not_connected,
     battery_last,
     low_battery_badge,
+    not_answering: "Not answering",
+    press_any_key: "press any key",
+    switch_on_headset: "turn on the headset",
     turn_on_headset: "Turn on the headset to change its settings.",
     headset_silent: "The headset does not answer: it is off, out of range or connected to the \
                      transmitter of another computer. In that case switch it off, and on again \
@@ -47,7 +50,6 @@ pub(crate) const EN: Strings = Strings {
                             keyboard has stored keeps working.",
     charging_not_told: "On Bluetooth the keyboard does not tell whether it charges. The chart \
                         shows a charge once the level has risen.",
-    keyboard_restarts: "The keyboard is restarting…",
     values_kept_by_keyboard: "Stored in the keyboard",
     keyboard_rate_hint: "After a change the keyboard disconnects for about a second.",
     high_rate_hint: "A high rate gives the processor more work.",
@@ -266,7 +268,7 @@ pub(crate) const EN: Strings = Strings {
                              SteelSeries GG may overwrite lighting and the OLED display.",
     turtle_beach_swarm_running: "Turtle Beach Swarm II is running. Only one program can talk to \
                                  the headset, so close it to use MyGearPanel.",
-    icue_running: "Corsair iCUE is running. Only one program can control the keyboard. \
+    icue_running: "Corsair iCUE is running. Only one program can control the device. \
                    Quit iCUE completely, also from its icon near the clock: closing its \
                    window is not enough.",
     dismiss: "Dismiss",
@@ -304,8 +306,8 @@ pub(crate) const EN: Strings = Strings {
     save_no_location: "The settings cannot be saved: Windows names no folder for them \
                        (APPDATA). They last until MyGearPanel closes.",
     save_failed: "Could not save the settings file. The values last until MyGearPanel closes.",
-    file_damaged: "Some saved settings were damaged and are not used. A copy of the old file is in \
-                   %APPDATA%\\MyGearPanel.",
+    file_damaged: "Some saved settings were damaged and are not used. Copy: \
+                   %APPDATA%\\MyGearPanel",
     file_unreadable: "A settings file could not be read, so its settings are not used. The file \
                       stays in %APPDATA%\\MyGearPanel, at least as a copy.",
     worker_failed: "Could not start looking for devices. Restart MyGearPanel.",
@@ -527,6 +529,7 @@ pub(crate) const EN: Strings = Strings {
     stored_keys_snap_tap_hint: "Keys of a pair have no dot: you find them on the tab \"Snap Tap\".",
     stored_keys_fn_hint: "\"With Fn\" shows what the keys do while you hold Fn.",
     pick_a_stored_key: "Click a key to change what it does.",
+    keys_cannot_change: "Keys cannot be changed now.",
     shortcuts_with_fn: "Shortcuts with Fn",
     all_shortcuts: "All shortcuts",
     pick_a_shortcut: "Click a key on the drawing to change its shortcut.",

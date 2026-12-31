@@ -51,13 +51,14 @@ impl ControlledKeys<'_> {
     pub fn view(&self) -> KeysView {
         let changed = key_parts(self.layout).filter(|part| self.is_changed(part.id));
         let picked = key_parts(self.layout).find(|part| Some(part.id) == self.editor.part());
+        let is_connected = self.device.connection.is_some();
         KeysView {
-            can_pick: self.device.connection.is_some(),
-            can_change: self.device.connection.is_some(),
+            can_pick: is_connected,
+            can_change: is_connected,
             is_recording: self.is_recording,
             marked: changed.map(|part| part.id).collect(),
             help: self.strings.keys_hint.to_owned(),
-            nothing_picked: NothingPicked::Line(self.strings.pick_a_key),
+            nothing_picked: NothingPicked::Hint(self.strings.pick_a_key),
             layer: None,
             faces: BTreeMap::new(),
             picked: picked.map(|part| self.picked(part)),

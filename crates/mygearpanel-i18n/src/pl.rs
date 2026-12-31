@@ -36,6 +36,9 @@ pub(crate) const PL: Strings = Strings {
     battery_not_connected,
     battery_last,
     low_battery_badge,
+    not_answering: "Nie odpowiada",
+    press_any_key: "naciśnij dowolny klawisz",
+    switch_on_headset: "włącz słuchawki",
     turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
     headset_silent: "Słuchawki nie odpowiadają: są wyłączone, poza zasięgiem albo połączone \
                      z odbiornikiem innego komputera. W tym ostatnim wypadku wyłącz je i włącz \
@@ -49,7 +52,6 @@ pub(crate) const PL: Strings = Strings {
                             klawiatura ma zapisane, dalej działa.",
     charging_not_told: "Na Bluetooth klawiatura nie podaje, czy się ładuje. Wykres pokaże \
                         ładowanie, gdy poziom wzrośnie.",
-    keyboard_restarts: "Klawiatura uruchamia się ponownie…",
     values_kept_by_keyboard: "Zapisane w klawiaturze",
     keyboard_rate_hint: "Po zmianie klawiatura rozłącza się na około sekundę.",
     high_rate_hint: "Wysoka częstotliwość bardziej obciąża procesor.",
@@ -271,7 +273,7 @@ pub(crate) const PL: Strings = Strings {
     turtle_beach_swarm_running: "Turtle Beach Swarm II jest uruchomiony. Ze słuchawkami może \
                                  rozmawiać tylko jeden program, więc zamknij go, żeby używać \
                                  MyGearPanel.",
-    icue_running: "Corsair iCUE jest uruchomiony. Klawiaturą może sterować tylko jeden \
+    icue_running: "Corsair iCUE jest uruchomiony. Urządzeniem może sterować tylko jeden \
                    program. Zakończ iCUE całkowicie, także przez ikonę przy zegarze: samo \
                    zamknięcie okna nie wystarczy.",
     dismiss: "Zamknij",
@@ -311,8 +313,8 @@ pub(crate) const PL: Strings = Strings {
                        (APPDATA). Obowiązują do zamknięcia MyGearPanel.",
     save_failed: "Nie udało się zapisać pliku ustawień. Wartości obowiązują do zamknięcia \
                   MyGearPanel.",
-    file_damaged: "Część zapisanych ustawień była uszkodzona i nie jest używana. Kopia starego \
-                   pliku jest w %APPDATA%\\MyGearPanel.",
+    file_damaged: "Część zapisanych ustawień była uszkodzona i nie jest używana. Kopia: \
+                   %APPDATA%\\MyGearPanel",
     file_unreadable: "Nie udało się odczytać pliku ustawień, więc jego ustawienia nie są używane. \
                       Plik zostaje w %APPDATA%\\MyGearPanel, przynajmniej jako kopia.",
     worker_failed: "Nie udało się rozpocząć wyszukiwania urządzeń. Uruchom MyGearPanel ponownie.",
@@ -537,6 +539,7 @@ pub(crate) const PL: Strings = Strings {
     stored_keys_snap_tap_hint: "Klawisze z pary nie mają kropki: znajdziesz je w zakładce „Snap Tap”.",
     stored_keys_fn_hint: "„Z Fn” pokazuje, co robią klawisze, gdy trzymasz Fn.",
     pick_a_stored_key: "Kliknij klawisz, aby zmienić, co robi.",
+    keys_cannot_change: "Teraz nie można zmieniać klawiszy.",
     shortcuts_with_fn: "Skróty z Fn",
     all_shortcuts: "Wszystkie skróty",
     pick_a_shortcut: "Kliknij klawisz na rysunku, żeby zmienić skrót.",

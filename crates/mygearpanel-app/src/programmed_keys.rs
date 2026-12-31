@@ -97,7 +97,7 @@ impl ProgrammedKeys<'_> {
             KeyLayer::Plain => Known {
                 faces: self.missing_faces(works.layer()),
                 marked: works.changed().collect(),
-                nothing_picked: NothingPicked::Line(self.strings.pick_a_stored_key),
+                nothing_picked: NothingPicked::Hint(self.strings.pick_a_stored_key),
                 picked,
             },
             KeyLayer::WithFn => Known {

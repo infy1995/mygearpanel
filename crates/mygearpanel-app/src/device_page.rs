@@ -9,11 +9,11 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Badge, Banner, Groups, PageHead, Tabs};
+use mygearpanel_ui::widget::{Badge, Banner, Group, Groups, PageHead, Tabs};
 use mygearpanel_ui::{Element, Glyph, Length, Replay};
 
 use crate::app::{
-    DeviceSummary, DeviceTab, Model, Msg, ShownFailure, asked_of_headset, bar_number,
+    DeviceSummary, DeviceTab, HelpTopic, Model, Msg, ShownFailure, asked_of_headset, bar_number,
     controlled_lights, device_line, failure_message, has_low_battery, is_in_use, is_left_alone,
     last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs, shown_keys,
     shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep, shown_stored_light,
@@ -35,6 +35,7 @@ use crate::mouse_page;
 use crate::profile_menu::{self, ProfileList};
 use crate::profiles::ControlProfiles;
 use crate::programmed_keys::ProgrammedKeys;
+use crate::setting_rows::muted;
 use crate::settings_store::DeviceKey;
 use crate::snap_tap_page::{self, SnapTapState};
 use crate::stored_light_page::{self, KeysState, StoredState};
@@ -94,8 +95,15 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         if let Some(&active) = tabs.get(model.selected_tab) {
             let profiles = profiles_of(model, view);
             let control = profiles.as_ref().map(ControlProfiles::current);
-            let why = notice(view, active, is_left_alone(model, view), strings);
-            let mut content = tab_content(model, view, control, active, why.is_some());
+            let left_alone = is_left_alone(model, view);
+            let why = notice(view, active, left_alone, strings);
+            let mut content = tab_content(model, view, control, active);
+            // Nothing was read of it yet, and an empty panel would look broken.
+            if content.groups.is_empty()
+                && let Some((_, reason)) = silence(view, left_alone, strings)
+            {
+                content.groups = vec![Group::new().child(muted(reason)).into()];
+            }
             content.notice = why.or(content.notice);
             let own = content.drawing.take();
             drawing = own.or_else(|| still_drawing(model, view, profiles.as_ref()));
@@ -125,7 +133,21 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     } else {
         // Until the worker has reported the device there is nothing to say about it.
         match view {
-            Some(view) => head.state(device_line(model, view, mouse_page::head_state)),
+            Some(view) => match silence(view, is_left_alone(model, view), strings) {
+                Some((helps, reason)) => {
+                    let (state, topic) = (strings.not_answering, HelpTopic::Away);
+                    let with_level = mouse_page::with_battery(state, view, strings);
+                    let head = head.state(format!("{with_level} · {helps}"));
+                    head.shorter(format!("{state} · {helps}"))
+                        .shorter(state)
+                        .help(
+                            reason,
+                            model.open_help == Some(topic),
+                            Msg::ToggleHelp(topic),
+                        )
+                }
+                None => head.state(device_line(model, view, mouse_page::head_state)),
+            },
             None => head,
         }
     };
@@ -205,9 +227,36 @@ fn failure_banners(model: &Model) -> impl Iterator<Item = (DeviceKey, Banner<Msg
     })
 }
 
+/// Returns what helps with the device `view`, a wireless keyboard or a headset that does not
+/// answer, in a few words, and the whole reason why it may not. The head says it, because it
+/// happens many times a day and nothing may move then.
+///
+/// `None` if it answers, restarts or is left alone while the application of its vendor runs
+/// (`left_alone`), and for all others, of which the [`notice`] tells.
+fn silence(
+    view: &DeviceView,
+    left_alone: bool,
+    strings: &Strings,
+) -> Option<(&'static str, &'static str)> {
+    if view.connection.is_some() || view.restarts || left_alone {
+        return None;
+    }
+    match view.info.kind {
+        DeviceKind::Keyboard if view.capabilities.battery => {
+            Some((strings.press_any_key, strings.keyboard_asleep))
+        }
+        DeviceKind::Headset if view.answers_one_computer => {
+            Some((strings.switch_on_headset, strings.headset_silent))
+        }
+        DeviceKind::Headset => Some((strings.switch_on_headset, strings.turn_on_headset)),
+        DeviceKind::Keyboard | DeviceKind::Mouse => None,
+    }
+}
+
 /// Returns what `tab` of the device `view` says above its groups about the device: why its
-/// settings cannot be changed now, or what is not known on its connection. While the
-/// application of its vendor keeps it away (`left_alone`), the banner about that says why.
+/// settings cannot be changed now, unless the head says it ([`silence`]), or what is not
+/// known on its connection. While the application of its vendor keeps it away
+/// (`left_alone`), the banner about that says why.
 ///
 /// No other place decides it. What it says, and on which tab, differs by kind.
 fn notice(
@@ -230,26 +279,15 @@ fn notice(
                 .then(|| Banner::note(strings.charging_not_told)),
             Some(_) => (!view.takes_settings).then(|| Banner::note(strings.keyboard_on_bluetooth)),
         },
-        DeviceKind::Headset if view.connection.is_some() || left_alone => None,
-        // It may be on though it seems off. That is no warning where nothing needs it.
-        DeviceKind::Headset if view.answers_one_computer && is_battery => {
-            Some(Banner::note(strings.headset_silent))
-        }
-        DeviceKind::Headset if view.answers_one_computer => {
-            Some(Banner::warning(strings.headset_silent))
-        }
-        DeviceKind::Headset if is_battery => None,
-        DeviceKind::Headset => Some(Banner::warning(strings.turn_on_headset)),
+        DeviceKind::Headset => None,
     }
 }
 
-/// Returns why the keyboard `view`, which is away, is.
+/// Returns why the keyboard `view`, which is away, is, unless the head says it.
 fn keyboard_away(view: &DeviceView, left_alone: bool, strings: &Strings) -> Option<Banner<Msg>> {
     match view.keeps_settings {
-        true if left_alone => None,
-        true if view.restarts => Some(Banner::warning(strings.keyboard_restarts)),
-        // One with a battery sleeps many times a day, so this is no warning.
-        _ if view.capabilities.battery => Some(Banner::note(strings.keyboard_asleep)),
+        true if left_alone || view.restarts => None,
+        _ if view.capabilities.battery => None,
         false => Some(Banner::warning(strings.not_connected_hint)),
         true => Some(Banner::warning(strings.connect_keyboard)),
     }
@@ -435,14 +473,12 @@ fn still_drawing(
     Some(plain_drawing(map))
 }
 
-/// Returns what the tab `active` of `view` hands over. `has_notice` says whether something
-/// stands above its groups already.
+/// Returns what the tab `active` of `view` hands over.
 fn tab_content(
     model: &Model,
     view: &DeviceView,
     control: Option<ControlConfig>,
     active: DeviceTab,
-    has_notice: bool,
 ) -> TabContent {
     let strings = model.strings();
     let keyboard = keyboard_tab_state(model);
@@ -489,7 +525,6 @@ fn tab_content(
         DeviceTab::Battery => {
             let past = model.battery_past.as_ref();
             let state = BatteryState {
-                has_notice,
                 past: past.filter(|past| past.device == view.key),
                 view: model.battery_view,
                 preferences: &model.preferences,

@@ -30,8 +30,10 @@ use crate::battery_history::{Load, PowerState, Reading};
 use crate::blend_card::{BlendChange, FillMsg};
 use crate::color_card::{ColorPlace, ColorTarget};
 use crate::control::ControlChange;
+use crate::data_file::FileProblem;
 use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacrosState, MacrosView,
+    VendorApp,
 };
 use crate::effects::{EffectKind, LightEffect, WaveColors};
 use crate::effects_box::{EffectGroup, EffectsMsg};
@@ -176,6 +178,12 @@ pub enum SampleState {
     KeyboardWheel,
     /// The keyboard with the lock button picked.
     KeyboardLock,
+    /// The keyboard, controlled by MyGearPanel, that is not connected.
+    KeyboardAway,
+    /// The same keyboard while it restarts for another polling rate.
+    KeyboardRestarting,
+    /// The same keyboard, away while the application of its vendor runs.
+    KeyboardInUse,
     /// A keyboard with one color for all keys and a small screen, both in use.
     KeyboardOneColor,
     /// The same keyboard showing a playing track on its OLED display.
@@ -188,6 +196,8 @@ pub enum SampleState {
     KeyboardWirelessCharging,
     /// The same keyboard asleep; it keeps its last 36 %.
     KeyboardAsleep,
+    /// The same keyboard asleep, below the messages about a file and about a change that failed.
+    KeyboardMessages,
     /// The same keyboard with a wave in the rainbow.
     KeyboardLight,
     /// The same keyboard with slanted stripes in one color.
@@ -265,7 +275,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 109] = [
+    pub const ALL: [Self; 113] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -296,12 +306,16 @@ impl SampleState {
         Self::KeyboardMacroTimes,
         Self::KeyboardWheel,
         Self::KeyboardLock,
+        Self::KeyboardAway,
+        Self::KeyboardRestarting,
+        Self::KeyboardInUse,
         Self::KeyboardOneColor,
         Self::KeyboardNowPlaying,
         Self::KeyboardLights,
         Self::KeyboardWireless,
         Self::KeyboardWirelessCharging,
         Self::KeyboardAsleep,
+        Self::KeyboardMessages,
         Self::KeyboardLight,
         Self::KeyboardLightColor,
         Self::KeyboardLightUnknown,
@@ -411,12 +425,16 @@ impl SampleState {
             Self::KeyboardMacroTimes => "keyboard-macro-times",
             Self::KeyboardWheel => "keyboard-wheel",
             Self::KeyboardLock => "keyboard-lock",
+            Self::KeyboardAway => "keyboard-away",
+            Self::KeyboardRestarting => "keyboard-restarting",
+            Self::KeyboardInUse => "keyboard-in-use",
             Self::KeyboardOneColor => "keyboard-one-color",
             Self::KeyboardNowPlaying => "keyboard-now-playing",
             Self::KeyboardLights => "keyboard-lights",
             Self::KeyboardWireless => "keyboard-wireless",
             Self::KeyboardWirelessCharging => "keyboard-wireless-charging",
             Self::KeyboardAsleep => "keyboard-asleep",
+            Self::KeyboardMessages => "keyboard-messages",
             Self::KeyboardLight => "keyboard-light",
             Self::KeyboardLightColor => "keyboard-light-color",
             Self::KeyboardLightUnknown => "keyboard-light-unknown",
@@ -594,6 +612,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardLock => {
             return vec![keyboard_with_settings()];
         }
+        SampleState::KeyboardAway
+        | SampleState::KeyboardInUse
+        | SampleState::KeyboardRestarting => return vec![keyboard_away(state)],
         SampleState::KeyboardOneColor | SampleState::KeyboardNowPlaying => {
             return vec![keyboard_of_one_color()];
         }
@@ -603,6 +624,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardAsleep | SampleState::KeyboardSnapTapNotRead => {
             return vec![asleep(wireless_keyboard())];
         }
+        SampleState::KeyboardMessages => return vec![asleep(keyboard_with_stored_keys())],
         SampleState::KeyboardLight
         | SampleState::KeyboardLightKeysNote
         | SampleState::KeyboardLightSearch
@@ -626,15 +648,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardLightAsleep => {
             return vec![asleep(keyboard_with_light("on fountain 100 3 - unknown"))];
         }
-        SampleState::KeyboardLightBluetooth => {
-            let mut keyboard = keyboard_with_light("on wave 100 3 right rainbow");
-            keyboard.connection = Some(Connection::Bluetooth);
-            keyboard.last_connection = Connection::Bluetooth;
-            keyboard.takes_settings = false;
-            // There it tells none; this one was read on its receiver.
-            keyboard.tells_firmware = false;
-            return vec![keyboard];
-        }
+        SampleState::KeyboardLightBluetooth => return vec![keyboard_on_bluetooth()],
         SampleState::KeyboardSnapTap
         | SampleState::KeyboardSnapTapHeld
         | SampleState::KeyboardSnapTapBoth
@@ -666,6 +680,25 @@ fn asleep(device: DeviceView) -> DeviceView {
         connection: None,
         ..device
     }
+}
+
+/// Returns the keyboard with settings while it is not connected, as `state` has it.
+fn keyboard_away(state: SampleState) -> DeviceView {
+    DeviceView {
+        restarts: state == SampleState::KeyboardRestarting,
+        ..asleep(keyboard_with_settings())
+    }
+}
+
+/// Returns the keyboard with a wave in the rainbow on Bluetooth.
+fn keyboard_on_bluetooth() -> DeviceView {
+    let mut keyboard = keyboard_with_light("on wave 100 3 right rainbow");
+    keyboard.connection = Some(Connection::Bluetooth);
+    keyboard.last_connection = Connection::Bluetooth;
+    keyboard.takes_settings = false;
+    // There it tells none; this one was read on its receiver.
+    keyboard.tells_firmware = false;
+    keyboard
 }
 
 /// Returns the wireless keyboard while it charges on its cable.
@@ -734,6 +767,19 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
         SampleState::KeyboardLights => lights_only_steps(),
         SampleState::StartBlocked => blocked_start_steps(),
         SampleState::Failure => vec![failed_change()],
+        SampleState::KeyboardInUse => vec![
+            Msg::ChangeControl(keyboard().key, ControlChange::Enabled(true)),
+            Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
+        ],
+        SampleState::KeyboardMessages => vec![
+            Msg::FileProblem(FileProblem::Damaged),
+            Msg::ApplyFailed(DeviceFailure {
+                device: wireless_keyboard().key,
+                action: FailedAction::Apply,
+                setting: Some(SettingKind::StoredLight),
+                reason: FailureReason::TimedOut,
+            }),
+        ],
         SampleState::KeyboardBackup(it) | SampleState::HeadsetBackup(it) => backups::steps(it),
         SampleState::Bar(it) => bar::steps(it),
         _ => return None,
@@ -751,7 +797,9 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
     let mut steps = vec![Msg::ChangeControl(key, ControlChange::Enabled(true))];
     match state {
         SampleState::KeyboardControlled => steps.extend(colors_and_shortcut(key)),
-        SampleState::KeyboardUsual => {}
+        SampleState::KeyboardUsual
+        | SampleState::KeyboardAway
+        | SampleState::KeyboardRestarting => {}
         SampleState::KeyboardBlend | SampleState::KeyboardTakeColor => {
             steps.extend(blend_steps(key, state));
         }

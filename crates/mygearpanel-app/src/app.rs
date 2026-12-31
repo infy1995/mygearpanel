@@ -764,6 +764,8 @@ pub enum HelpTopic {
     Microphone,
     /// The noise gate of the microphone.
     NoiseGate,
+    /// Why a device does not answer.
+    Away,
 }
 
 /// Changes `model` for `msg`.
@@ -906,6 +908,8 @@ const fn set_close_to_tray(model: &mut Model, on: bool) -> Effect {
 
 fn vendor_apps_running(model: &mut Model, apps: Vec<VendorApp>) -> Effect {
     model.running_vendor_apps = apps;
+    // A device may be in use now and not silent any more.
+    close_reason(model);
     Effect::None
 }
 
@@ -1158,6 +1162,12 @@ fn toggle_help(model: &mut Model, topic: HelpTopic) -> Effect {
     // Never two popups at once.
     model.profile_menu = None;
     Effect::None
+}
+
+/// Closes the reason why a device does not answer, so it does not open by itself the next
+/// time.
+fn close_reason(model: &mut Model) {
+    model.open_help.take_if(|topic| *topic == HelpTopic::Away);
 }
 
 /// Closes the explanation and the question that are open on the page, and drops the hint about
@@ -1564,6 +1574,12 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         forget_color(model);
         model.key_editor = KeyEditor::default();
         model.pair_pick = PairPick::default();
+    }
+    if views
+        .get(model.selected_device)
+        .is_some_and(|view| view.connection.is_some())
+    {
+        close_reason(model);
     }
     // Without the keyboard or the control over it nothing can be answered.
     model
@@ -2421,16 +2437,16 @@ fn failure_over(model: &mut Model, over: DeviceFailure) -> Effect {
     Effect::None
 }
 
-/// Returns the message about `shown`. It starts with the name of the device, because it can
-/// show on the pages of other devices once that one has left.
+/// Returns the message about `shown`. It starts with the name of the device once that one
+/// has left: then it shows on the pages of the others. Before, it shows on its own page.
 pub(crate) fn failure_message(model: &Model, shown: &ShownFailure) -> String {
     let strings = model.strings();
     let mut views = model.device_views.iter();
     let view = views.find(|view| view.key == shown.failure.device);
     let text = mouse_page::failure_text(shown.failure, view, strings);
     match &shown.name {
-        Some(name) => (strings.failure_of_device)(name, &text),
-        None => text,
+        Some(name) if view.is_none() => (strings.failure_of_device)(name, &text),
+        _ => text,
     }
 }
 
@@ -4417,8 +4433,8 @@ mod tests {
 
         assert!(texts(&model).contains(&warning));
         // Switching it on would not help.
-        let turn_on = model.strings().turn_on_headset.to_owned();
-        assert!(!texts(&model).contains(&turn_on));
+        let turn_on = model.strings().switch_on_headset;
+        assert!(!texts(&model).iter().any(|text| text.ends_with(turn_on)));
         // No mouse is listed that could show it.
         update(
             &mut model,
@@ -4474,7 +4490,7 @@ mod tests {
     }
 
     #[test]
-    fn view_of_switched_off_steelseries_headset_while_gg_runs_shows_not_connected() {
+    fn view_of_switched_off_steelseries_headset_while_gg_runs_says_what_helps() {
         let headset =
             crate::sample::devices_in(crate::sample::SampleState::HeadsetSimpleOff).remove(0);
         let mut model = model_with(headset);
@@ -4486,9 +4502,12 @@ mod tests {
         );
         let running = texts(&model);
 
-        assert!(running.contains(&strings.not_connected.to_owned()));
+        let (state, helps) = (strings.not_answering, strings.switch_on_headset);
+        assert!(
+            running.contains(&format!("{state} · {helps}")),
+            "{running:?}"
+        );
         assert!(!running.contains(&strings.in_use.to_owned()));
-        assert!(running.contains(&strings.turn_on_headset.to_owned()));
     }
 
     #[test]
@@ -4767,7 +4786,6 @@ mod tests {
         update(&mut model, Msg::ApplyFailed(failure));
         assert_eq!(field_after(&model, name), "30");
         let message = (model.strings().failure_apply)(model.strings().setting_mic_monitoring);
-        let message = format!("{}: {message}", headset.info.name);
         assert!(texts(&model).iter().any(|text| text.starts_with(&message)));
 
         update(
@@ -5003,8 +5021,8 @@ mod tests {
         let texts = content_texts(&model);
 
         let strings = model.strings();
-        assert!(texts.contains(&strings.turn_on_headset.to_owned()));
-        assert_eq!(texts[1], format!("{} · last 99%", strings.not_connected));
+        let (state, helps) = (strings.not_answering, strings.switch_on_headset);
+        assert_eq!(texts[1], format!("{state} · last 99% · {helps}"));
         assert!(!messages(&model).iter().any(changes_a_setting));
     }
 
@@ -5026,25 +5044,6 @@ mod tests {
         assert!(has(&empty, strings.no_spare_battery));
         let unknown = shown(SampleState::Headset, DeviceTab::Battery);
         assert!(!has(&unknown, strings.spare_battery));
-    }
-
-    #[test]
-    fn view_silent_headset_with_several_transmitters_names_the_other_computer() {
-        for tab in [DeviceTab::Sound, DeviceTab::Battery] {
-            let (mut model, mut headset) = model_with_headset(tab);
-            headset.answers_one_computer = true;
-            let silent = model.strings().headset_silent.to_owned();
-            update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
-            assert!(!content_texts(&model).contains(&silent), "{tab:?}");
-            headset.connection = None;
-            update(&mut model, Msg::DevicesChanged(vec![headset]));
-
-            let texts = content_texts(&model);
-
-            assert!(texts.contains(&silent), "{tab:?}");
-            let turn_on = model.strings().turn_on_headset.to_owned();
-            assert!(!texts.contains(&turn_on), "{tab:?}");
-        }
     }
 
     #[test]
@@ -5952,11 +5951,9 @@ mod tests {
         }
     }
 
-    /// Returns the message about `failure` of the device `view`.
+    /// Returns the message about `failure` on the page of its device, `view`.
     fn told(view: &DeviceView, failure: DeviceFailure) -> String {
-        let strings = Language::English.strings();
-        let text = mouse_page::failure_text(failure, Some(view), strings);
-        (strings.failure_of_device)(&view.info.name, &text)
+        mouse_page::failure_text(failure, Some(view), Language::English.strings())
     }
 
     /// Returns what the page of the device at `index` shows beside the bar, each text
@@ -6009,7 +6006,9 @@ mod tests {
         let (mut model, views) = model_with_several();
         let failed = failure_on(&views[1], FailureReason::TimedOut);
         update(&mut model, Msg::ApplyFailed(failed));
-        let text = told(&views[1], failed);
+        let own = told(&views[1], failed);
+        let failure_of_device = model.strings().failure_of_device;
+        let text = failure_of_device(&views[1].info.name, &own);
         let others = vec![views[0].clone(), views[2].clone()];
 
         update(&mut model, Msg::DevicesChanged(others.clone()));
@@ -6022,7 +6021,7 @@ mod tests {
 
         update(&mut model, Msg::DevicesChanged(views.clone()));
         assert!(!tells(&mut model, 0, &text), "it has its own page again");
-        assert!(tells(&mut model, 1, &text));
+        assert!(tells(&mut model, 1, &own), "which needs no name");
 
         update(&mut model, Msg::DevicesChanged(others));
         update(&mut model, Msg::DismissFailure(views[1].key));
@@ -6226,7 +6225,6 @@ mod tests {
         let texts = texts(&model);
 
         let strings = model.strings();
-        assert!(texts.contains(&strings.keyboard_restarts.to_owned()));
         assert!(!texts.contains(&strings.connect_keyboard.to_owned()));
         assert!(texts.contains(&strings.bar_restarting.to_owned()));
         assert!(texts.contains(&strings.restarting.to_owned()), "the title");

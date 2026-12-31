@@ -327,6 +327,50 @@ fn hint_stands_right_below_the_top_of_the_panel() {
     }
 }
 
+#[test]
+fn keys_that_cannot_be_picked_say_so_in_the_place_of_the_hint() {
+    type Hint = fn(&Strings) -> &'static str;
+    let [mut controlled, stored] = keyboards();
+    // With one the head says that it is away, and no notice above the groups.
+    controlled.capabilities.battery = true;
+    let cases: [(_, _, Hint); 3] = [
+        (&controlled, None, |it| it.pick_a_key),
+        (&stored, Some(KeyLayer::Plain), |it| it.pick_a_stored_key),
+        (&stored, Some(KeyLayer::WithFn), |it| it.pick_a_shortcut),
+    ];
+    for (language, window) in Language::ALL
+        .into_iter()
+        .flat_map(|language| WINDOWS.map(|window| (language, window)))
+    {
+        for (keyboard, layer, hint) in cases {
+            let at = format!("{language:?}, {layer:?}, {window:?}");
+            let mut app = app_on_keys(keyboard, language, window);
+            if let Some(layer) = layer {
+                app.worker(Msg::Keys(KeysMsg::ShowLayer(layer)));
+            }
+            let strings = app.strings();
+            let before = (place(&app, hint(strings)), app.page_height());
+            assert!(!app.shows(strings.keys_cannot_change), "{at}");
+
+            let away = DeviceView {
+                connection: None,
+                ..keyboard.clone()
+            };
+            app.worker(Msg::DevicesChanged(vec![away]));
+
+            assert!(!app.shows(hint(strings)), "{at}");
+            let now = place(&app, strings.keys_cannot_change);
+            // That one stands beside a title, which the wide letters of the test canvas push
+            // into two lines.
+            if layer == Some(KeyLayer::WithFn) {
+                continue;
+            }
+            assert_eq!((now.y, now.height), (before.0.y, before.0.height), "{at}");
+            assert_eq!(app.page_height(), before.1, "{at}");
+        }
+    }
+}
+
 /// Checks that every control in the options lies inside the panel.
 #[track_caller]
 fn assert_inside(app: &TestApp, what: &str) {

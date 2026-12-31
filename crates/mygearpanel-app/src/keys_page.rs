@@ -137,7 +137,9 @@ impl KeyFace {
 /// What the card shows while nothing is picked.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum NothingPicked {
-    /// What can be done, or why there is nothing to pick.
+    /// What can be picked. While nothing can be, the card says so in its place.
+    Hint(&'static str),
+    /// Why there is nothing to pick.
     Line(&'static str),
     /// What the keys do with Fn.
     Shortcuts(Vec<ShortcutLine>),
@@ -442,13 +444,25 @@ impl KeysPage<'_> {
         Element::column(all).spacing(Space::M)
     }
 
+    /// Returns `hint`, which says what can be picked, or that nothing can be now.
+    const fn or_cannot_change(&self, hint: &'static str) -> &'static str {
+        if self.keys.can_pick {
+            hint
+        } else {
+            self.strings.keys_cannot_change
+        }
+    }
+
     /// Returns what stands there while nothing is picked.
     fn nothing_picked(&self) -> Element<Msg> {
         let line = match &self.keys.nothing_picked {
-            NothingPicked::Line(line) => *line,
+            NothingPicked::Hint(hint) => {
+                muted(self.or_cannot_change(hint)).room_for(vec![muted(hint)])
+            }
+            NothingPicked::Line(line) => muted(line),
             NothingPicked::Shortcuts(lines) => return self.shortcuts(lines),
         };
-        let mut row = vec![muted(line).width(Length::Fill)];
+        let mut row = vec![line.width(Length::Fill)];
         if self.keys.layer.is_none() {
             row.push(self.help_button());
         }
@@ -465,7 +479,7 @@ impl KeysPage<'_> {
         };
         Group::new()
             .title(strings.shortcuts_with_fn)
-            .note(strings.pick_a_shortcut)
+            .note(self.or_cannot_change(strings.pick_a_shortcut))
             .child(list)
             .into()
     }

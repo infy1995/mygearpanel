@@ -96,11 +96,18 @@ pub struct Strings {
     /// Badge beside the name of a device whose battery is low, in place of the level:
     /// "Low battery, 15%".
     pub low_battery_badge: fn(u8) -> String,
-    /// Note above the settings of a headset that is switched off:
+    /// In place of "Not connected" beside the name of a wireless keyboard or a headset on its
+    /// own page, followed by what helps: "Not answering".
+    pub not_answering: &'static str,
+    /// What helps with a keyboard, after "Not answering · ": "press any key".
+    pub press_any_key: &'static str,
+    /// The same for a headset: "turn on the headset".
+    pub switch_on_headset: &'static str,
+    /// Explanation beside the name of a headset that is switched off:
     /// "Turn on the headset to change its settings."
     pub turn_on_headset: &'static str,
-    /// Why a headset with several transmitters does not answer, and what helps. It cannot be
-    /// told whether it is off or answers another computer.
+    /// The same for a headset with several transmitters: why it does not answer, and what
+    /// helps. It cannot be told whether it is off or answers another computer.
     pub headset_silent: &'static str,
     /// Value of the row "Settings" in the tab "Device" of a headset that keeps its settings
     /// itself: "Stored in the headset".
@@ -108,7 +115,7 @@ pub struct Strings {
     /// Shown on the page of a keyboard that is not connected:
     /// "The keyboard is not connected."
     pub connect_keyboard: &'static str,
-    /// Shown on the page of a wireless keyboard that does not answer. The app
+    /// Explanation beside the name of a wireless keyboard that does not answer. The app
     /// cannot tell why, so it names every reason: "The keyboard does not
     /// answer: it is asleep, off, out of range, unplugged or on another
     /// connection. Press any key or check its switch."
@@ -121,9 +128,6 @@ pub struct Strings {
     /// keyboard does not tell whether it charges. The chart shows a charge once the level
     /// has risen."
     pub charging_not_told: &'static str,
-    /// Shown on the page of a keyboard that restarts after a change of its
-    /// polling rate: "The keyboard is restarting…"
-    pub keyboard_restarts: &'static str,
     /// Value of that row of a keyboard: "Stored in the keyboard".
     pub values_kept_by_keyboard: &'static str,
     /// Second sentence of the explanation of the polling rates of a keyboard:
@@ -596,7 +600,7 @@ pub struct Strings {
     /// headset, so close it to use MyGearPanel."
     pub turtle_beach_swarm_running: &'static str,
     /// Warning while Corsair iCUE runs (keep the product name): "Corsair iCUE
-    /// is running. Only one program can control the keyboard. Quit iCUE
+    /// is running. Only one program can control the device. Quit iCUE
     /// completely, also from its icon near the clock: closing its window is
     /// not enough."
     pub icue_running: &'static str,
@@ -680,8 +684,7 @@ pub struct Strings {
     /// file. The values last until MyGearPanel closes."
     pub save_failed: &'static str,
     /// A file of saved settings was damaged: "Some saved settings were
-    /// damaged and are not used. A copy of the old file is in
-    /// %APPDATA%\MyGearPanel."
+    /// damaged and are not used. Copy: %APPDATA%\MyGearPanel"
     pub file_damaged: &'static str,
     /// A file of saved settings could not be read: "A settings file could
     /// not be read, so its settings are not used. The file stays in
@@ -1118,6 +1121,9 @@ pub struct Strings {
     pub stored_keys_fn_hint: &'static str,
     /// No key is picked on the drawing yet.
     pub pick_a_stored_key: &'static str,
+    /// In place of what can be clicked while the keyboard is away or takes no settings:
+    /// "Keys cannot be changed now."
+    pub keys_cannot_change: &'static str,
     /// Title of the list of what the keys do with Fn.
     pub shortcuts_with_fn: &'static str,
     /// The button beside a picked key that goes back to the list of shortcuts.

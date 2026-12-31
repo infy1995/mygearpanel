@@ -315,6 +315,7 @@ mod tests {
                 strings.g_keys,
                 strings.keys_hint,
                 strings.pick_a_key,
+                strings.keys_cannot_change,
                 strings.choose_key_hint,
                 strings.key_cannot_be_chosen,
                 strings.key_is_fixed,
@@ -648,7 +649,6 @@ mod tests {
                 strings.keyboard_asleep,
                 strings.keyboard_on_bluetooth,
                 strings.charging_not_told,
-                strings.keyboard_restarts,
                 strings.values_kept_by_keyboard,
                 strings.keyboard_rate_hint,
                 strings.high_rate_hint,
@@ -810,6 +810,9 @@ mod tests {
         let texts = |strings: &Strings| {
             [
                 strings.turn_on_headset,
+                strings.not_answering,
+                strings.press_any_key,
+                strings.switch_on_headset,
                 strings.headset_silent,
                 strings.values_kept_by_headset,
                 strings.connection_and_settings,

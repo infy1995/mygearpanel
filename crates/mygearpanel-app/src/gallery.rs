@@ -400,15 +400,25 @@ fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![tiles, too_much.into()]).spacing(Space::M)
 }
 
-/// Heads of pages: with a state and a control at the end, and with badges.
+/// Heads of pages: with a state and a control at the end, with a reason, and with badges.
 fn page_heads(strings: &Strings) -> Element<Msg> {
     let known = PageHead::new("K100 RGB")
         .state(strings.connection_cable)
         .end(Label::new(strings.profile).role(TextRole::Muted));
+    let silent = PageHead::new("ALU104 Onionite")
+        .state(format!(
+            "{} · {}",
+            strings.not_answering, strings.press_any_key
+        ))
+        .help(
+            strings.keyboard_asleep,
+            false,
+            gallery_msg(GalleryMsg::DismissSample),
+        );
     let attention = PageHead::new("Arctis Nova 7 Wireless")
         .badge(Badge::warning((strings.low_battery_badge)(15)))
         .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));
-    Element::column(vec![known.into(), attention.into()]).spacing(Space::M)
+    Element::column(vec![known.into(), silent.into(), attention.into()]).spacing(Space::M)
 }
 
 /// The badges of a state that needs attention, as beside the name of a device.
@@ -687,7 +697,7 @@ fn menus(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
 
 fn banners(strings: &Strings) -> Element<Msg> {
     Element::column(vec![
-        Banner::note(strings.keyboard_asleep).into(),
+        Banner::note(strings.keyboard_on_bluetooth).into(),
         Banner::note(strings.stored_colors_wait)
             .button(strings.turn_on, gallery_msg(GalleryMsg::DismissSample))
             .into(),

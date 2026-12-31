@@ -30,25 +30,23 @@ note: Connect the cable or the receiver to change settings. What the keyboard ha
   ALU104 Onionite, Bluetooth: Lighting, Keys, Snap Tap, Device
 note: On Bluetooth the keyboard does not tell whether it charges. The chart shows a charge once the level has risen.
   ALU104 Onionite, Bluetooth: Battery
-note: The headset does not answer: it is off, out of range or connected to the transmitter of another computer. In that case switch it off, and on again while that computer is off or its transmitter is unplugged.
-  Stealth Pro II, Away: Battery
-note: The keyboard does not answer: it is asleep, off, out of range, unplugged or on another connection. Press any key or check its switch.
-  ALU104 Onionite, Away: Lighting, Keys, Snap Tap, Battery, Device
-  ALU104 Onionite, BluetoothAway: Lighting, Keys, Snap Tap, Battery, Device
 note: The keyboard does not tell its color. Choose one, and the other options work again.
   ALU104 Onionite, Connected: Lighting in keyboard-light-unknown and keyboard-light-asleep
 note: The keyboard shows the effect "Wave" now. It shows these colors when you turn them on or choose a color. [Turn on]
   ALU104 Onionite, Connected: Lighting in keyboard-light-keys-note
 nothing
   ALU104 Onionite, Connected: Lighting, Keys, Snap Tap, Battery, Device
+  ALU104 Onionite, Away: Lighting, Keys, Snap Tap, Battery, Device
+  ALU104 Onionite, BluetoothAway: Lighting, Keys, Snap Tap, Battery, Device
   Apex Pro, Connected: Lighting, Display, Device
   Apex Pro, AppRuns: Lighting, Display, Device
   Arctis Nova 7 Wireless, Connected: Sound, Microphone, Battery, Device
-  Arctis Nova 7 Wireless, Away: Battery
+  Arctis Nova 7 Wireless, Away: Sound, Microphone, Battery, Device
   Arctis Nova 7 Wireless, AppRuns: Sound, Microphone, Battery, Device
-  Arctis Nova 7 Wireless, AppRunsAway: Battery
+  Arctis Nova 7 Wireless, AppRunsAway: Sound, Microphone, Battery, Device
   K100 RGB, Connected: Lighting, Keys, Device
   K100 RGB, AppRunsAway: Lighting, Keys, Device
+  K100 RGB, Restarts: Lighting, Keys, Device
   K100 RGB, AppRunsRestarts: Lighting, Keys, Device
   PRO X SUPERLIGHT 2, Connected: Sensor, Buttons, Battery, Device
   PRO X SUPERLIGHT 2, Away: Battery
@@ -59,13 +57,16 @@ nothing
   PRO X Wireless, AppRuns: Sensor, Buttons, Battery, Device
   PRO X Wireless, AppRunsAway: Battery
   Stealth Pro II, Connected: Sound, Microphone, Controls, Battery, Device
+  Stealth Pro II, Away: Sound, Microphone, Controls, Battery, Device
   Stealth Pro II, AppRuns: Sound, Microphone, Controls, Battery, Device
   Stealth Pro II, AppRunsAway: Sound, Microphone, Controls, Battery, Device
   Virtuoso, Connected: Battery, Device
-  Virtuoso, Away: Battery
+  Virtuoso, Away: Battery, Device
   Virtuoso, AppRunsAway: Battery, Device
 warning: A change of a macro was not finished. Finish it before you change a pair. [Open "Keys"]
   ALU104 Onionite, Connected: Snap Tap in keyboard-stored-macro-unfinished and keyboard-stored-macro-unfinished-ask and keyboard-stored-macro-finishing and keyboard-stored-macro-unfinished-removal and keyboard-stored-macro-unclear
+  ALU104 Onionite, Away: Snap Tap in keyboard-stored-macro-unfinished and keyboard-stored-macro-unfinished-ask and keyboard-stored-macro-finishing and keyboard-stored-macro-unfinished-removal and keyboard-stored-macro-unclear
+  ALU104 Onionite, BluetoothAway: Snap Tap in keyboard-stored-macro-unfinished and keyboard-stored-macro-unfinished-ask and keyboard-stored-macro-finishing and keyboard-stored-macro-unfinished-removal and keyboard-stored-macro-unclear
 warning: The device is asleep, off or out of range. These values are applied when it connects again.
   Apex Pro, Away: Lighting, Display, Device
   Apex Pro, AppRunsAway: Lighting, Display, Device
@@ -75,16 +76,8 @@ warning: The device is asleep, off or out of range. These values are applied whe
   PRO X SUPERLIGHT 2, AppRunsAway: Sensor, Buttons, Device
   PRO X Wireless, Away: Sensor, Buttons, Device
   PRO X Wireless, AppRunsAway: Sensor, Buttons, Device
-warning: The headset does not answer: it is off, out of range or connected to the transmitter of another computer. In that case switch it off, and on again while that computer is off or its transmitter is unplugged.
-  Stealth Pro II, Away: Sound, Microphone, Controls, Device
 warning: The keyboard is not connected.
   K100 RGB, Away: Lighting, Keys, Device
-warning: The keyboard is restarting…
-  K100 RGB, Restarts: Lighting, Keys, Device
-warning: Turn on the headset to change its settings.
-  Arctis Nova 7 Wireless, Away: Sound, Microphone, Device
-  Arctis Nova 7 Wireless, AppRunsAway: Sound, Microphone, Device
-  Virtuoso, Away: Device
 "#;
 
 /// What a device goes through.
@@ -185,7 +178,7 @@ enum Part {
     Head,
     /// The names of the tabs.
     Tabs(Vec<String>),
-    /// A message about a failure or the application of a vendor.
+    /// A message about a failure, a file or the application of a vendor.
     Banner,
     /// The notice above the groups with its tone, its text and the name of its button.
     Notice(String),
@@ -261,14 +254,16 @@ fn message_at(calls: &[DrawCall], theme: &Theme, strings: &Strings) -> Option<(P
     if ![theme.colors.control, theme.colors.failure_surface].contains(color) {
         return None;
     }
-    let apps = [
+    // About a file or the application of a vendor.
+    let banners = [
+        strings.file_damaged,
         strings.g_hub_running,
         strings.steelseries_gg_running,
         strings.turtle_beach_swarm_running,
         strings.icue_running,
     ];
     // No notice is about a failure.
-    if *glyph == Glyph::ERROR || apps.contains(&text.as_str()) {
+    if *glyph == Glyph::ERROR || banners.contains(&text.as_str()) {
         return Some((Part::Banner, *rect));
     }
     let tone = match *glyph {
@@ -498,8 +493,11 @@ fn head_tabs_messages_notice_and_groups_stand_in_this_order_for_every_device() {
             seen.push(place);
         }
         assert!(seen.is_sorted(), "{name}: {seen:?}");
-        // Before anything was read of a headset, its settings have no groups.
-        let has_groups = case.sample != "headset-simple-off" || case.tab == "Device";
+        // Before anything was read of a headset, its settings have no groups. While it is
+        // off a line says why.
+        let has_groups = case.sample != "headset-simple-off"
+            || case.tab == "Device"
+            || matches!(case.situation, Situation::Away | Situation::AppRunsAway);
         let count = |place| seen.iter().filter(|&&other| other == place).count();
         assert_eq!(count(0), 1, "{name}: {seen:?}");
         assert!(count(4) > 0 || !has_groups, "{name}: no groups");
