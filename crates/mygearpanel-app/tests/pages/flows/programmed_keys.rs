@@ -312,7 +312,7 @@ fn reset_can_only_be_turned_off() {
     let strings = app.strings();
     click_key(&mut app, DELETE);
     assert!(app.shows(strings.keyboard_reset_warning));
-    assert!(app.shows(&(strings.reset_off_then)("Del")));
+    assert!(app.shows(&(strings.reset_off_then)("Delete")));
     assert!(!app.shows(strings.key_default) && !app.shows(strings.wheel_nothing));
 
     app.click(strings.turn_reset_off);
@@ -424,7 +424,7 @@ fn list_of_shortcuts_follows_a_change_at_once() {
     let mut app = app_with(&keyboard(), KeyLayer::WithFn);
     let strings = app.strings();
     assert!(app.shows("Fn+1, 2, 3") && app.shows("Bluetooth 1, 2, 3"));
-    assert!(app.shows("Fn+Print Screen") && app.shows("Fn+Del"));
+    assert!(app.shows("Fn+Print Screen") && app.shows("Fn+Delete"));
     click_key(&mut app, G);
     app.click(strings.key_keyboard);
     app.click(strings.function_light_off);
@@ -758,4 +758,22 @@ fn list_of_shortcuts_is_one_click_away_from_a_picked_key() {
     assert!(!app.shows(strings.shortcuts_with_fn));
     app.click(strings.all_shortcuts);
     assert!(app.shows(strings.shortcuts_with_fn));
+}
+
+#[test]
+fn key_of_a_pair_of_arrows_names_the_other_one_after_a_colon() {
+    let device = keyboard().key;
+    let mut app = app_with(&keyboard(), KeyLayer::Plain);
+    app.worker(Msg::SetLanguage(Language::Polish));
+    let (left, right) = (PartId(80), PartId(79));
+    let pair = PairChange::Set(KeyPair {
+        first: left,
+        second: right,
+        rule: PairRule::Latest,
+    });
+    app.worker(Msg::ChangeKeyPair(device, pair));
+
+    click_key(&mut app, left);
+
+    assert!(app.shows("Para z klawiszem: Strzałka w prawo"));
 }

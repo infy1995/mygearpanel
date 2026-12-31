@@ -31,6 +31,7 @@ use crate::effects::{
 use crate::effects_box::{EFFECT_COLUMNS, EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
+use crate::key_names::full_name;
 use crate::light_preview::{Presses, effect_tile, preview as moving_lights, tile_map};
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::part_colors::{PickingCard, common_color, views_head};
@@ -370,7 +371,7 @@ pub(crate) fn lights_map(
     strings: &Strings,
 ) -> PartMap {
     let parts = layout.parts().map(|part| {
-        map_part(part, strings)
+        map_part(layout, part, strings)
             .light(frame.map(|frame| ui_color(frame.color(part.id))))
             .selected(picked.contains(&part.id))
     });
@@ -438,8 +439,14 @@ pub(crate) fn map_rect(place: Place) -> Rect {
 
 /// Returns `part` of a keyboard as a part of its drawing, which goes down while the user
 /// holds the key. What has a common sign shows it in place of its name.
-pub(crate) fn map_part(part: &KeyboardPart, strings: &Strings) -> MapPart {
-    face_of(part, strings).pressed_by(scan_code_of(part))
+pub(crate) fn map_part(layout: &KeyboardLayout, part: &KeyboardPart, strings: &Strings) -> MapPart {
+    let face = face_of(part, strings).pressed_by(scan_code_of(part));
+    // The lights on the edge are no parts with a name of their own.
+    if part.kind == PartKind::Edge {
+        face
+    } else {
+        face.titled(full_name(layout, part, strings))
+    }
 }
 
 /// Returns `part` as [`map_part`] draws it, but as something to look at only.
@@ -1248,6 +1255,8 @@ fn metric_label(metric: OledMetric, strings: &Strings) -> &'static str {
 mod tests {
     use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
     use mygearpanel_i18n::Language;
+    use mygearpanel_ui::element::Interaction;
+    use mygearpanel_ui::{RecordingCanvas, Rect, Theme};
 
     use super::*;
 
@@ -1280,7 +1289,7 @@ mod tests {
             (&ALU104_LAYOUT, (2390.0, 715.0), 45.0),
             (&APEX_PRO_LAYOUT, (2340.0, 735.0), 45.0),
         ] {
-            let parts = layout.parts().map(|part| map_part(part, strings));
+            let parts = layout.parts().map(|part| map_part(layout, part, strings));
             let map = keyboard_map(layout, parts.collect());
 
             assert!((map.proportion() - height / width).abs() < 1e-5, "{width}");
@@ -1297,6 +1306,32 @@ mod tests {
                 let nearest = nearest.into_iter().fold(f32::INFINITY, f32::min);
                 assert!(nearest * unit >= 4.0, "{:?}: {}", part.id, nearest * unit);
             }
+        }
+    }
+
+    #[test]
+    fn drawing_of_a_keyboard_names_the_key_under_the_mouse_in_words() {
+        let strings = Language::English.strings();
+        let theme = Theme::dark();
+        let layout = &K100_LAYOUT;
+        for (label, name) in [
+            (PartLabel::Printed("Num"), "Num Lock"),
+            (PartLabel::Printed("Prt"), "Print Screen"),
+            (PartLabel::Named(PartName::Logo), "Logo"),
+        ] {
+            let mut element =
+                lights_map(layout, None, &BTreeSet::new(), strings).on_pick(Some::<MapPick>);
+            let mut canvas = RecordingCanvas::new();
+            element.layout(Rect::new(0.0, 0.0, 1000.0, 400.0), &mut canvas, &theme);
+            let part = layout.parts().position(|part| part.label == label).unwrap();
+            let interaction = Interaction {
+                part: Some((element.clickable_ids()[0], part)),
+                ..Interaction::default()
+            };
+
+            element.paint(&mut canvas, &theme, &interaction);
+
+            assert_eq!(canvas.texts().last(), Some(&name), "{label:?}");
         }
     }
 }

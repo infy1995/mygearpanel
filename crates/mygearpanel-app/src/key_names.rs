@@ -1,6 +1,6 @@
 //! What the keys on the drawing of a keyboard are called in a sentence.
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel};
+use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, PartName};
 use mygearpanel_i18n::Strings;
 
 use crate::key_actions::key_parts;
@@ -15,6 +15,11 @@ enum Side {
     Left,
     Right,
     NumberPad,
+}
+
+/// Tells whether `key` is on the number pad.
+pub(crate) fn is_on_number_pad(key: PartId) -> bool {
+    NUMBER_PAD.contains(&key.0)
 }
 
 /// Returns the key `part` on the drawing of `layout`.
@@ -60,9 +65,38 @@ pub(crate) fn name_after(
         .collect()
 }
 
-/// Returns the label of `part`, spelled out if it is short to fit on the key.
+/// Returns the arrow on `part`, if it is an arrow key. It stands for the key where the
+/// name in words does not do: in a list of keys, where two take three lines, and in a
+/// sentence that does not take the nominative.
+pub(crate) fn arrow_of(part: &KeyboardPart) -> Option<&'static str> {
+    match part.label {
+        PartLabel::Printed(sign @ ("↑" | "↓" | "←" | "→")) => Some(sign),
+        _ => None,
+    }
+}
+
+/// Returns what `part` is called in words: its label, unless that is a sign or short
+/// to fit on the drawing.
 fn long_label(part: &KeyboardPart, strings: &Strings) -> &'static str {
+    // These three have the name of what they do, not of the word on the drawing.
+    match part.label {
+        PartLabel::Named(PartName::Previous) => return strings.previous_track,
+        PartLabel::Named(PartName::Play) => return strings.play_pause,
+        PartLabel::Named(PartName::Next) => return strings.next_track,
+        _ => {}
+    }
     match part_label(part.label, strings) {
+        "↑" => strings.up_arrow_key,
+        "↓" => strings.down_arrow_key,
+        "←" => strings.left_arrow_key,
+        "→" => strings.right_arrow_key,
+        "≡" => "Menu",
+        // The key with the logo of the maker on it.
+        "SS" => "SteelSeries",
+        "Ins" => "Insert",
+        "Del" => "Delete",
+        "PgUp" => "Page Up",
+        "PgDn" => "Page Down",
         "Prt" => "Print Screen",
         "Scr" => "Scroll Lock",
         "Pau" => "Pause",
@@ -76,12 +110,12 @@ fn long_label(part: &KeyboardPart, strings: &Strings) -> &'static str {
 
 /// Returns which of the keys with its label `part` is, if there are several.
 fn side_of(layout: &KeyboardLayout, part: &KeyboardPart) -> Option<Side> {
-    if NUMBER_PAD.contains(&part.id.0) {
+    if is_on_number_pad(part.id) {
         return Some(Side::NumberPad);
     }
     let mut parts = key_parts(layout);
     let twin = parts.find(|other| {
-        other.id != part.id && other.label == part.label && !NUMBER_PAD.contains(&other.id.0)
+        other.id != part.id && other.label == part.label && !is_on_number_pad(other.id)
     })?;
     Some(if part.place.x < twin.place.x {
         Side::Left
@@ -92,11 +126,60 @@ fn side_of(layout: &KeyboardLayout, part: &KeyboardPart) -> Option<Side> {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::PartName;
-    use mygearpanel_devices::ALU104_LAYOUT as LAYOUT;
+    use mygearpanel_devices::{ALU104_LAYOUT as LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
     use mygearpanel_i18n::Language;
 
     use super::*;
+
+    #[test]
+    fn full_name_is_in_words_for_every_part_of_every_drawing() {
+        // What stands on a key to save room.
+        const SHORT: [&str; 17] = [
+            "Ins", "Del", "PgUp", "PgDn", "Prt", "Scr", "Pau", "Caps", "Back", "Num", "Ent",
+            "Prev", "SS", "Spc", "Shf", "Ctl", "Hm",
+        ];
+        for layout in [&LAYOUT, &APEX_PRO_LAYOUT, &K100_LAYOUT] {
+            for language in Language::ALL {
+                let strings = language.strings();
+                // A light on the edge has no name.
+                for part in layout.parts().filter(|part| part.kind != PartKind::Edge) {
+                    let name = full_name(layout, part, strings);
+                    // A character that a key types, such as "[", is its name.
+                    let is_sign = name.chars().any(|c| !c.is_ascii() && !c.is_alphabetic());
+                    assert!(!is_sign, "{language:?}: {name}");
+                    assert!(!SHORT.contains(&name.as_str()), "{language:?}: {name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn full_name_spells_out_what_a_key_shows_as_a_sign_or_in_short() {
+        let name = |layout: &KeyboardLayout, id, language: Language| {
+            let part = layout.parts().find(|part| part.id == PartId(id));
+            part.map(|part| full_name(layout, part, language.strings()))
+        };
+        for (layout, id, english, polish) in [
+            (&LAYOUT, 0x65, "Menu", "Menu"),
+            (&K100_LAYOUT, 101, "Menu", "Menu"),
+            (&APEX_PRO_LAYOUT, 0xF0, "SteelSeries", "SteelSeries"),
+            (&LAYOUT, 73, "Insert", "Insert"),
+            (&LAYOUT, 76, "Delete", "Delete"),
+            (&LAYOUT, 75, "Page Up", "Page Up"),
+            (&LAYOUT, 78, "Page Down", "Page Down"),
+            (&LAYOUT, 82, "Up arrow", "Strzałka w górę"),
+            (&LAYOUT, 81, "Down arrow", "Strzałka w dół"),
+            (&LAYOUT, 80, "Left arrow", "Strzałka w lewo"),
+            (&LAYOUT, 79, "Right arrow", "Strzałka w prawo"),
+            (&K100_LAYOUT, 124, "Previous track", "Poprzedni utwór"),
+            (&K100_LAYOUT, 125, "Play / pause", "Graj / pauza"),
+            (&K100_LAYOUT, 126, "Next track", "Następny utwór"),
+        ] {
+            let expected = |name: &str| Some(name.to_owned());
+            assert_eq!(name(layout, id, Language::English), expected(english));
+            assert_eq!(name(layout, id, Language::Polish), expected(polish));
+        }
+    }
 
     #[test]
     fn full_name_is_different_for_every_key() {

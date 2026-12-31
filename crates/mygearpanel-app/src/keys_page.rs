@@ -388,7 +388,7 @@ impl KeysPage<'_> {
                 let place = ring
                     .filter(|_| is_wheel)
                     .map_or(part.place, |ring| ring.place);
-                let shown = map_part(&KeyboardPart { place, ..*part }, self.strings)
+                let shown = map_part(self.layout, &KeyboardPart { place, ..*part }, self.strings)
                     .marked(self.keys.marked.contains(&part.id))
                     .selected(self.keys.picked.is_some() && editor.part() == Some(part.id));
                 let Some(face) = self.keys.faces.get(&part.id) else {

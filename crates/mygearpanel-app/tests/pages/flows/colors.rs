@@ -816,6 +816,8 @@ fn drag_leaves_nothing_behind_when_something_else_comes_into_view() {
 fn drag_leaves_nothing_behind_when_other_keys_are_picked() {
     let mut app = Place::Keys.app();
     app.click("A");
+    // Or its name would be on the drawing while the mouse is on the key.
+    app.event(InputEvent::PointerLeft);
     let before = drawn(&app);
     press_hue(&mut app, 240.0);
     let pick = |id| Msg::Drawing(DrawingMsg::Pick(MapPick::Part(id)));

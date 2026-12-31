@@ -4,7 +4,7 @@
 use mygearpanel_core::{KeyWork, KeyboardFunction, KeyboardPart, StoredWork};
 use mygearpanel_i18n::Strings;
 
-use crate::key_names::name_after;
+use crate::key_names::{arrow_of, name_after};
 use crate::stored_works::ShownWorks;
 use crate::work_names::{function_name, work_name};
 
@@ -54,9 +54,9 @@ pub(crate) fn shortcut_lines(works: &ShownWorks, strings: &Strings) -> Vec<Short
         }
     }
     let line = |keys: &[&KeyboardPart], work: String, is_warning| {
-        let names = keys
-            .iter()
-            .map(|part| name_after(works.layout(), part, strings));
+        let names = keys.iter().map(|&part| {
+            arrow_of(part).map_or_else(|| name_after(works.layout(), part, strings), str::to_owned)
+        });
         let names: Vec<_> = names.collect();
         ShortcutLine {
             keys: format!("Fn+{}", names.join(", ")),
@@ -193,7 +193,7 @@ mod tests {
                 ("Fn+B, Space", "Show battery"),
                 ("Fn+↑, ↓", "Brightness"),
                 ("Fn+right Shift", "Next effect"),
-                ("Fn+Del", "Keyboard reset"),
+                ("Fn+Delete", "Keyboard reset"),
             ],
         );
     }

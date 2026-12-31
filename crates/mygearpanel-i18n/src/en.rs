@@ -100,6 +100,10 @@ pub(crate) const EN: Strings = Strings {
     snap_tap_without_key: "No key with Fn switches it. You can give one this function on the tab \"Keys\".",
     left_key,
     right_key,
+    up_arrow_key: "Up arrow",
+    down_arrow_key: "Down arrow",
+    left_arrow_key: "Left arrow",
+    right_arrow_key: "Right arrow",
     debounce: "Debounce",
     debounce_help: "A worn switch can report one press twice. A higher level is meant to filter \
                     that, but keys may react a little later. The levels are those of the maker; \

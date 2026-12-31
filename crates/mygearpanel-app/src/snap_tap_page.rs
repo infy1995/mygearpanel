@@ -21,7 +21,9 @@ use crate::app::{HelpTopic, Msg};
 use crate::device_page::TabContent;
 use crate::devices::{DeviceView, PairChange};
 use crate::key_actions::key_parts;
-use crate::key_names::{full_name, is_typing_key, key_part, name_after};
+use crate::key_names::{
+    arrow_of, full_name, is_on_number_pad, is_typing_key, key_part, name_after,
+};
 use crate::keyboard_page::{
     PickingMap, TabState, button_when, help_button, keyboard_map, map_part, part_label,
 };
@@ -141,17 +143,16 @@ pub(crate) fn rule_tile(rule: PairRule, labels: [&str; 2], name: &str) -> Tile<M
     Tile::spans(rows, name)
 }
 
-/// Returns the scene of a pair of keys with these short `labels` on them, which are
-/// called `names` in a sentence. While no key is held, it also says what both give
-/// together if `rule` is that neither works: the keyboard sends nothing then, as if no key
-/// were held.
+/// Returns the scene of a pair of keys with these short `labels` on them, which also
+/// stand for them in its sentences: a name does not fit every one of those. While no
+/// key is held, it also says what both give together if `rule` is that neither works:
+/// the keyboard sends nothing then, as if no key were held.
 pub(crate) fn pair_scene(
     labels: [String; 2],
-    names: [&str; 2],
     rule: Option<PairRule>,
     strings: &Strings,
 ) -> PairScene {
-    let [first, second] = names;
+    let [first, second] = labels.each_ref().map(String::as_str);
     let hold_neither = (strings.pair_hold_neither)(first, second);
     let texts = PairTexts {
         hold: if rule == Some(PairRule::Neither) {
@@ -159,7 +160,7 @@ pub(crate) fn pair_scene(
         } else {
             (strings.pair_hold)(first, second)
         },
-        works: names.map(strings.pair_gets),
+        works: [first, second].map(strings.pair_gets),
         both: (strings.pair_gets_both)(first, second),
         neither: strings.pair_gets_nothing.to_owned(),
     };
@@ -337,11 +338,17 @@ impl PairsPage<'_> {
             return Some(FACTORY_SWITCH.to_owned());
         };
         if let Some(part) = switching_key(with_fn) {
-            let name = name_after(self.layout, part, self.strings);
+            let name = arrow_of(part).map_or_else(
+                || name_after(self.layout, part, self.strings),
+                str::to_owned,
+            );
             return Some(format!("Fn+{name}"));
         }
         let part = switching_key(plain.as_ref()?)?;
-        Some(full_name(self.layout, part, self.strings))
+        Some(
+            arrow_of(part)
+                .map_or_else(|| full_name(self.layout, part, self.strings), str::to_owned),
+        )
     }
 
     /// Returns why no pair can be shown yet.
@@ -409,7 +416,7 @@ impl PairsPage<'_> {
     /// Returns the drawing of the keys for a `new` pair, with a dot on those in a pair.
     fn drawing(&self, pairs: &ShownPairs, new: NewPair) -> Element<Msg> {
         let parts = key_parts(self.layout).map(|part| {
-            map_part(part, self.strings)
+            map_part(self.layout, part, self.strings)
                 .marked(pairs.with(part.id).is_some())
                 .selected(new.has(part.id))
         });
@@ -463,9 +470,7 @@ impl PairsPage<'_> {
     /// Returns the scene of the pair of `keys` and beside it the choices, with `rule`
     /// chosen.
     fn pair(&self, keys: [PartId; 2], rule: Option<PairRule>) -> Element<Msg> {
-        let names = keys.map(|key| self.name(key));
-        let names = names.each_ref().map(String::as_str);
-        let scene = pair_scene(self.short_names(keys), names, rule, self.strings)
+        let scene = pair_scene(self.short_names(keys), rule, self.strings)
             .pressed_by(self.scan_codes(keys))
             .enabled(self.is_enabled());
         let scene = match rule {
@@ -577,13 +582,13 @@ impl PairsPage<'_> {
     }
 
     /// Returns what the drawing shows on `keys`, which fits on the tiles, or their
-    /// names if that is the same on both.
+    /// names if that is the same on both or one of them is on the number pad.
     fn short_names(&self, keys: [PartId; 2]) -> [String; 2] {
         let labels = keys.map(|key| {
             let part = self.part(key);
             part.map_or("", |part| part_label(part.label, self.strings))
         });
-        if labels[0] == labels[1] {
+        if labels[0] == labels[1] || keys.into_iter().any(is_on_number_pad) {
             keys.map(|key| self.name(key))
         } else {
             labels.map(str::to_owned)

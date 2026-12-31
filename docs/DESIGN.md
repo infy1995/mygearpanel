@@ -155,8 +155,6 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the content panel. The page and the list in the bar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no bar.
-  Another device, another tab and Settings open at their top; a choice, a message or
-  another size of the window leaves the page where it is (`Element::scroll_name`).
 - **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
   line `head_height` high that stays in view while the page scrolls below it
   (`Element::under_head`). It begins and ends in line with the cards, and the wheel over it
@@ -189,8 +187,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   one that does it is a secondary button at the right of it. Its right end may lie where the
   item was, so a double click on the item must not reach it: `Menu::question` sees to that.
 - **Scroll bar**: while something does not fit, a slim bar at its right edge
-  shows that and where one is, and what goes on below ends in a soft fade to the
-  tone of the ground (`Element::scroll_on_surface` where the region lies on a surface).
+  shows that and where one is, and what goes on below ends in a soft fade.
   Every region gets both by itself. The bar is always seen then, not only under
   the mouse, and lies in the margin (`Element::scroll_at_edge` where the content comes
   close to the edge), so nothing moves when it comes or goes. It can be
@@ -309,6 +306,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   (`MapPart::shorter`). The forms are in the layouts. A key that does the work of
   another one shows that key's forms ("Spc", "Ent", "Shf"), and a sign of its
   work where none fits (`MapPart::or_icon`): it is never empty.
+- **The name of a key**: on a drawing whose parts are picked, the part under the
+  mouse shows its full name (`MapPart::titled`), in words and not as the sign or
+  short form on it ("Page Up", "Up arrow"), in `Caption` on `control` with a thin
+  `text_muted` outline, above the part, or below it where there is no room, always
+  inside the drawing. It is painted by the drawing itself, not a popup, and is gone
+  while a frame is drawn. A name that already stands on the part is not shown, and
+  a drawing without choices shows no names.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the one card below it belongs to the
   picked part: names in a column on the left, controls beside them. A part with

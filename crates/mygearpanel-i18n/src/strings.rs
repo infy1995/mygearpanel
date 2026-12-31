@@ -225,6 +225,14 @@ pub struct Strings {
     pub left_key: fn(&str) -> String,
     /// The right one of two keys with this name: "Right Ctrl".
     pub right_key: fn(&str) -> String,
+    /// An arrow key in words: "Up arrow".
+    pub up_arrow_key: &'static str,
+    /// "Down arrow".
+    pub down_arrow_key: &'static str,
+    /// "Left arrow".
+    pub left_arrow_key: &'static str,
+    /// "Right arrow".
+    pub right_arrow_key: &'static str,
     /// Title of the card with the level that filters double presses: "Debounce".
     pub debounce: &'static str,
     /// What the levels of the filter do.

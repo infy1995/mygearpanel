@@ -2770,6 +2770,8 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
         RgbColor::new(255, 0, 0),
     );
     app.worker(Msg::ChangeControl(key, paint));
+    // Or its name would be on the drawing too.
+    app.event(InputEvent::PointerLeft);
     // On the key and in the line that says what a color is for.
     let shown = app.texts().into_iter().filter(|text| text == "W");
     assert_eq!(shown.count(), 2);
