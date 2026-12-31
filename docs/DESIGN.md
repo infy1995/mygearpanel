@@ -338,8 +338,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   lighting effect, the kinds of work of a key). It is as high as what it shows and
   keeps no room for another choice: the drawing and the tabs stand still whatever the
   options do, and what is chosen changes only what is below it. The room of the tallest
-  content is kept only where a few rows change in place: a pair on "Snap Tap", the sleep
-  time. Inside one row the place is kept
+  content is kept only where a few rows change in place: the line about the switch on
+  "Snap Tap", the sleep time. Inside one row the place is kept
   (`Element::room_for`, `Element::only_place`), so a text or a button that comes moves
   nothing. Only what went wrong gets no room kept: its text may make the row higher, and the
   button beside it stays where it is (the row that saves a macro). A button that can do
@@ -614,6 +614,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.settings_start_up_to` | `1900` |
 | `metrics.row_label_width_narrow` | `96` |
 | `metrics.kind_tile_width` | `73` |
+| `metrics.pair_tile_width` | `128` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |
 | `metrics.nav_margin_tight` | `6` |

@@ -91,7 +91,7 @@ pub(crate) const EN: Strings = Strings {
                           again.",
     snap_tap_on: "On",
     snap_tap_off: "Off",
-    snap_tap_not_known: "Not known yet",
+    snap_tap_not_known: "State unknown",
     press_to_switch_on,
     press_to_switch_off,
     press_to_know,

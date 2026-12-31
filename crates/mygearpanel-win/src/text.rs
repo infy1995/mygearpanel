@@ -713,6 +713,31 @@ mod tests {
     }
 
     #[test]
+    fn letters_and_arrows_fit_on_every_bar_of_a_pair() {
+        let mut theme = Theme::dark();
+        // Inside the tile and its picture, and the shortest time a key works with the gap
+        // after its bar.
+        let rows = theme.metrics.pair_tile_width - 4.0 * theme.spacing.xs;
+        let (shortest, gap) = (0.15, 2.0);
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            let style = theme.text_style(TextRole::Caption);
+            let mut width = |name| system.measure_text(name, &style, f32::INFINITY).width;
+            for names in [["W", "S"], ["A", "D"], ["←", "→"], ["↑", "↓"]] {
+                let [first, second] = names.map(&mut width);
+                let time = rows - first.max(second) - theme.spacing.xs;
+                let bar = shortest * time - gap;
+
+                assert!(
+                    first.max(second) <= bar,
+                    "{names:?}: {first}, {second} on {bar}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn hint_to_choose_a_key_fits_beside_its_button() {
         let mut theme = Theme::dark();
         // The narrowest options of a keyboard.

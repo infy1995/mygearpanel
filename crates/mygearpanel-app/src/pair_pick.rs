@@ -150,7 +150,7 @@ impl ShownPairs {
     }
 
     /// Shows `change` as done.
-    fn apply(&mut self, change: PairChange) {
+    pub fn apply(&mut self, change: PairChange) {
         match change {
             PairChange::Set(pair) => {
                 let new = ShownPair {

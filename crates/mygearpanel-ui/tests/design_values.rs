@@ -173,6 +173,7 @@ fn size_values(
             settings_start_up_to,
             row_label_width_narrow,
             kind_tile_width,
+            pair_tile_width,
         ],
         without [
             content_max_width,
