@@ -1527,8 +1527,8 @@ const fn searching_devices(model: &mut Model) -> Effect {
 /// Replaces the device list with `views`; the selection follows the device
 /// that was selected (and keeps its tab) to its new place, or goes to the
 /// first device that is no headset, and its first tab, when that device is
-/// gone. A headset that was the only device, switched off, gives way too: it
-/// is listed as long as its transmitter is plugged in.
+/// gone. A headset that was the only device, switched off, gives way too once
+/// another device comes: it is listed as long as its transmitter is plugged in.
 ///
 /// Returns a notification when devices just ran low on battery: one for
 /// all of them, naming each with its level.
@@ -1540,6 +1540,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             view.info.kind != DeviceKind::Headset
                 || view.connection.is_some()
                 || model.device_views.len() > 1
+                || views.len() == 1
         })
         .map(|view| view.key);
     let open_tab = open_tab(model);
