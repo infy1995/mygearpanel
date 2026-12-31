@@ -3237,9 +3237,20 @@ fn shell(
         .width(Length::Fill)
         .scrollable()
         .content_width(width)
+        .scroll_name(shown_on_page(model))
         .under_head(head.into())
         .key(model.page);
     Element::row(vec![sidebar(model), page]).align(Align::Stretch)
+}
+
+/// Returns what the page shows: the page and, on that of a device, the device and its open
+/// tab. Something else opens at its top.
+fn shown_on_page(model: &Model) -> (Page, Option<DeviceKey>, Option<DeviceTab>) {
+    if model.page != Page::Main {
+        return (model.page, None, None);
+    }
+    let view = model.device_views.get(model.selected_device);
+    (model.page, view.map(|view| view.key), open_tab(model))
 }
 
 /// Returns the messages about the running applications of vendors that concern the selected

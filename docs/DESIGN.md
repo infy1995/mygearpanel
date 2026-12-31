@@ -155,6 +155,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the content panel. The page and the list in the bar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no bar.
+  Another device, another tab and Settings open at their top, also when a message
+  brings them (the open device went away). A choice, another size of the window and a
+  message that changes neither the device nor the tab leave the page where it is
+  (`Element::scroll_name`).
 - **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
   line `head_height` high that stays in view while the page scrolls below it
   (`Element::under_head`). It begins and ends in line with the cards, and the wheel over it
@@ -187,7 +191,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   one that does it is a secondary button at the right of it. Its right end may lie where the
   item was, so a double click on the item must not reach it: `Menu::question` sees to that.
 - **Scroll bar**: while something does not fit, a slim bar at its right edge
-  shows that and where one is, and what goes on below ends in a soft fade.
+  shows that and where one is, and what goes on below ends in a soft fade to the
+  tone of the ground (`Element::scroll_on_surface` where the region lies on a surface).
   Every region gets both by itself. The bar is always seen then, not only under
   the mouse, and lies in the margin (`Element::scroll_at_edge` where the content comes
   close to the edge), so nothing moves when it comes or goes. It can be

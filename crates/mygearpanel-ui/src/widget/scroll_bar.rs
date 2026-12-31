@@ -25,6 +25,9 @@ pub(crate) struct ScrollBar {
     /// Whether it lies right at the edge and takes the mouse only there (see
     /// [`Element::scroll_at_edge`](crate::Element::scroll_at_edge)).
     pub is_at_edge: bool,
+    /// Whether it lies on a surface and not on the background of the window (see
+    /// [`Element::scroll_on_surface`](crate::Element::scroll_on_surface)).
+    pub is_on_surface: bool,
 }
 
 impl ScrollBar {
@@ -103,7 +106,11 @@ impl ScrollBar {
         }
         let end = self.view.bottom();
         let rect = Rect::new(self.view.x, end - height, self.view.width, height);
-        let backdrop = theme.colors.background;
+        let backdrop = if self.is_on_surface {
+            theme.colors.surface
+        } else {
+            theme.colors.background
+        };
         let fade = LinearGradient {
             start: rect.origin(),
             end: Point::new(rect.x, end),
@@ -149,6 +156,7 @@ mod tests {
             content,
             offset,
             is_at_edge: false,
+            is_on_surface: false,
         }
     }
 
@@ -237,6 +245,30 @@ mod tests {
         assert_eq!(fade(0.0), Some((24.0, 258.0)));
         assert_eq!(fade(200.0), Some((8.0, 258.0)));
         assert_eq!(fade(208.0), None);
+    }
+
+    #[test]
+    fn scroll_bar_fades_into_the_ground_of_its_region() {
+        let fade = |is_on_surface| {
+            let bar = ScrollBar {
+                is_on_surface,
+                ..bar(416.0, 0.0)
+            };
+            let calls = painted(bar, false);
+            calls.iter().find_map(|call| match call {
+                DrawCall::FillRect {
+                    fill: Fill::Gradient(fade),
+                    ..
+                } => Some((fade.from, fade.to)),
+                _ => None,
+            })
+        };
+        let colors = Theme::dark().colors;
+
+        let grounds = [colors.background, colors.surface];
+
+        let fades = grounds.map(|ground| Some((ground.with_alpha(0), ground)));
+        assert_eq!([false, true].map(fade), fades);
     }
 
     #[test]

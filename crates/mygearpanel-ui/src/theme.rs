@@ -1005,7 +1005,11 @@ mod tests {
                 colors.mark_quiet,
                 &[colors.surface, colors.control, colors.control_pressed][..],
             ),
-            ("scroll_bar", colors.scroll_bar, &[colors.background][..]),
+            (
+                "scroll_bar",
+                colors.scroll_bar,
+                &[colors.background, colors.surface][..],
+            ),
             (
                 "text_muted",
                 colors.text_muted,
