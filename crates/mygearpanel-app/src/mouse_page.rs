@@ -15,7 +15,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch};
+use mygearpanel_ui::widget::{Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{AppProblem, DpiAxis, HelpTopic, Msg};
 use crate::device_page::TabContent;
@@ -48,16 +48,7 @@ pub(crate) fn settings(
         surface_card(view, help, strings),
         lift_off_card(view, help, strings),
     ];
-    TabContent {
-        notice: notice(view, strings),
-        ..TabContent::new(cards.into_iter().flatten())
-    }
-}
-
-/// Returns why the settings of the mouse `view` cannot be changed, if it is away.
-pub(crate) fn notice(view: &DeviceView, strings: &Strings) -> Option<Banner<Msg>> {
-    let is_away = view.connection.is_none();
-    is_away.then(|| Banner::warning(strings.not_connected_hint))
+    TabContent::new(cards.into_iter().flatten())
 }
 
 /// Returns the X and Y sensitivity of `view`: the saved X/Y values, or the
@@ -395,10 +386,7 @@ pub(crate) fn buttons_tab(
         switches_card(view, help, strings),
         scroll_guard_card(view, guard, help, strings),
     ];
-    TabContent {
-        notice: notice(view, strings),
-        ..TabContent::new(cards.into_iter().flatten())
-    }
+    TabContent::new(cards.into_iter().flatten())
 }
 
 fn switches_card(

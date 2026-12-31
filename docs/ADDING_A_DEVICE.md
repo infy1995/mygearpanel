@@ -403,7 +403,7 @@ to show a tab.
 
 | The device has | Use |
 |----------------|-----|
-| settings of any kind | a tab that hands its cards over as `TabContent` (`device_page.rs` puts them below the head and the tabs); `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `steps_row` for a number in steps (a time, for example), `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
+| settings of any kind | a tab that hands its cards over as `TabContent` (`device_page.rs` puts them below the head and the tabs, and says above them why nothing can be changed); `named_row`, `slider_row`, `percent_row`, `stepped_percent_row`, `steps_row` for a number in steps (a time, for example), `with_help`, and `level_row` for a level that can only be seen, in `setting_rows.rs` |
 | a battery | the Battery tab, `battery_page.rs` |
 | a polling rate, a sleep time | nothing to build: `device_tab.rs` shows them on the tab "Device" once the driver supports the setting |
 | pairs of keys of which only one works while both are held | the tab "Snap Tap" in `snap_tap_page.rs`; set `Capabilities::key_pairs` and a layout, and implement `Device::key_pairs` and the changes of it. Its header shows whether the pairs are switched on, from `DeviceEvent::PairsSwitched`. The scene is a `PairScene`: it needs the names of two keys, their `ScanCode`s and a `PairExample` |

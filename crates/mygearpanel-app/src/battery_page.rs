@@ -4,7 +4,7 @@
 use mygearpanel_core::{Battery, Connection, SpareBattery};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::element::Adjust;
-use mygearpanel_ui::widget::{Banner, Button, Card, Choices, Label, ProgressBar, Switch};
+use mygearpanel_ui::widget::{Button, Card, Choices, Label, ProgressBar, Switch};
 use mygearpanel_ui::{Align, Drag, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
@@ -30,6 +30,8 @@ const SHOWN_CYCLES: usize = 5;
 /// What the Battery tab shows besides the device.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BatteryState<'a> {
+    /// Whether the page says above the cards what keeps the device away.
+    pub has_notice: bool,
     /// What is known of the last months; `None` until the worker told it.
     pub past: Option<&'a BatteryPast>,
     /// The time the chart shows.
@@ -39,27 +41,22 @@ pub(crate) struct BatteryState<'a> {
 }
 
 /// Returns the Battery tab of `view`. Nothing on it needs the device, so it
-/// works the same while that is not connected; `notice` above the cards says why
-/// a keyboard or a headset is not. With a notice, a battery of which nothing is known yet has
-/// no card for its time.
+/// works the same while that is not connected. Under a notice, a battery of which nothing is
+/// known yet has no card for its time.
 pub(crate) fn battery_tab(
     view: &DeviceView,
     state: BatteryState<'_>,
-    notice: Option<Banner<Msg>>,
     strings: &Strings,
 ) -> TabContent {
     let readings = readings(state.past);
     let is_known = view.battery.is_some() || !readings.is_empty();
-    let time = (is_known || notice.is_none()).then(|| time_card(view, state, strings));
+    let time = (is_known || !state.has_notice).then(|| time_card(view, state, strings));
     let options = options_card(view, state.preferences, state.help, strings);
     let cycles = state.past.and_then(|past| cycles_card(past, strings));
     let spare = view.spare_battery;
     let spare = spare.map(|battery| spare_battery_card(battery, strings));
     let cards = time.into_iter().chain(spare).chain(cycles).chain([options]);
-    TabContent {
-        notice,
-        ..TabContent::new(cards)
-    }
+    TabContent::new(cards)
 }
 
 /// Returns the card of the battery that charges in the charging hub.

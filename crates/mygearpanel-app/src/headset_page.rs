@@ -12,7 +12,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::theme::{Glyph, TextRole};
-use mygearpanel_ui::widget::{self, Badge, Banner, Card, Choices, Label, Switch};
+use mygearpanel_ui::widget::{self, Badge, Card, Choices, Label, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::device_page::TabContent;
@@ -104,29 +104,12 @@ pub(crate) fn is_mic_muted(view: &DeviceView) -> bool {
     view.connection.is_some() && reported(view).any(|it| it == HeadsetSetting::MicMuted(true))
 }
 
-/// Returns why the settings of the headset `view` cannot be changed, if it is away. While its
-/// vendor application runs (`app_runs`), the banner about that says it.
-pub(crate) fn away_text(
-    view: &DeviceView,
-    app_runs: bool,
-    strings: &Strings,
-) -> Option<&'static str> {
-    let text = if view.answers_one_computer {
-        strings.headset_silent
-    } else {
-        strings.turn_on_headset
-    };
-    (view.connection.is_none() && !app_runs).then_some(text)
-}
-
 /// Returns the content of `tab` of the headset `view`, showing `settings`.
-/// `notice` says why the controls are disabled, `help` which explanation is
-/// open.
+/// `help` says which explanation is open.
 pub(crate) fn tab(
     tab: DeviceTab,
     view: &DeviceView,
     settings: Vec<HeadsetSetting>,
-    notice: Option<&str>,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> TabContent {
@@ -153,10 +136,7 @@ pub(crate) fn tab(
         | DeviceTab::Battery
         | DeviceTab::Device => Vec::new(),
     };
-    TabContent {
-        notice: notice.map(Banner::warning),
-        ..TabContent::new(cards.into_iter().flatten())
-    }
+    TabContent::new(cards.into_iter().flatten())
 }
 
 /// Returns the cards of the headset `view` for the tab "Device", showing `settings`.

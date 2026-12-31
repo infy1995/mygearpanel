@@ -24,7 +24,6 @@ use crate::key_actions::key_parts;
 use crate::key_names::{full_name, is_typing_key, key_part, name_after};
 use crate::keyboard_page::{
     PickingMap, TabState, button_when, help_button, keyboard_map, map_part, part_label,
-    settings_notice,
 };
 use crate::pair_pick::{NewPair, PairPick, PairsMsg, PickedKeys, ShownPair, ShownPairs};
 use crate::scan_codes::scan_code_of;
@@ -108,10 +107,9 @@ pub(crate) fn snap_tap_tab(
         strings,
     });
     let cards = page.iter().map(PairsPage::card).collect();
-    let notice = settings_notice(view, tab.app_runs, strings).or_else(|| {
-        let open = state.open_keys.clone()?;
+    let notice = state.open_keys.clone().map(|open| {
         let notice = Banner::warning(strings.keys_wait_for_macros);
-        Some(notice.button(strings.open_keys, open))
+        notice.button(strings.open_keys, open)
     });
     let replay = state.example.map(|number| Replay {
         number,
