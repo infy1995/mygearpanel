@@ -123,7 +123,12 @@ the mouse.
 
 ## Typography
 
-Text is chosen by purpose with `TextRole`; sizes and weights are tokens.
+Text is chosen by purpose with `TextRole`; sizes, weights and families are
+tokens. `PageTitle` and `Display` use the display cut of the Windows font
+(`Fonts::display`: "Segoe UI Variable Display"), every other role the text cut
+(`Fonts::text`: "Segoe UI Variable Text"); where Windows has neither
+(Windows 10), both are "Segoe UI". A style built by hand starts from a role, so
+it keeps the family, and is measured and painted in it.
 
 | Role | Where |
 | ---- | ----- |

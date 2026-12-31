@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use mygearpanel_ui::canvas::{
-    BlendWay, Fill, FontWeight, LinearGradient, Stroke, TextAlign, TextStyle,
+    BlendWay, Fill, FontFamily, FontWeight, LinearGradient, Stroke, TextAlign, TextStyle,
 };
 use mygearpanel_ui::theme::{Color, Glyph};
 use mygearpanel_ui::{Canvas, Point, Rect, Size, TextMeasure};
@@ -411,6 +411,7 @@ impl Canvas for D2dCanvas<'_> {
 
     fn icon(&mut self, glyph: Glyph, rect: Rect, size: f32, color: Color) {
         let style = TextStyle {
+            family: FontFamily::Text,
             size,
             color,
             align: TextAlign::Center,

@@ -5,7 +5,7 @@
 //! purpose ([`TextRole`]) and turned into a concrete [`TextStyle`] by
 //! [`Theme::text_style`].
 
-use crate::canvas::{FontWeight, TextAlign, TextStyle};
+use crate::canvas::{FontFamily, FontWeight, TextAlign, TextStyle};
 use crate::geometry::Size;
 
 /// A color with straight (not premultiplied) alpha, 8 bits per channel.
@@ -509,6 +509,8 @@ pub struct Metrics {
 pub struct Fonts {
     /// Families for text.
     pub text: &'static [&'static str],
+    /// Families for titles and large numbers.
+    pub display: &'static [&'static str],
     /// Families for [`Glyph`]s.
     pub icon: &'static [&'static str],
 }
@@ -633,6 +635,7 @@ impl Theme {
             },
             fonts: Fonts {
                 text: &["Segoe UI Variable Text", "Segoe UI"],
+                display: &["Segoe UI Variable Display", "Segoe UI"],
                 icon: &["Segoe Fluent Icons", "Segoe MDL2 Assets"],
             },
         }
@@ -686,7 +689,12 @@ impl Theme {
                 (sizes.body, FontWeight::Semibold, colors.text)
             }
         };
+        let family = match role {
+            TextRole::PageTitle | TextRole::Display => FontFamily::Display,
+            _ => FontFamily::Text,
+        };
         TextStyle {
+            family,
             size,
             weight,
             color,
@@ -1085,10 +1093,34 @@ mod tests {
     }
 
     #[test]
-    fn theme_lists_fallback_fonts() {
+    fn text_roles_use_the_display_family_for_large_text_only() {
+        let theme = Theme::dark();
+        let family = |role| theme.text_style(role).family;
+
+        for role in [TextRole::PageTitle, TextRole::Display] {
+            assert_eq!(family(role), FontFamily::Display, "{role:?}");
+        }
+        for role in [
+            TextRole::Body,
+            TextRole::Muted,
+            TextRole::Warning,
+            TextRole::Caption,
+            TextRole::CardTitle,
+            TextRole::SectionTitle,
+            TextRole::Control,
+            TextRole::ControlSelected,
+            TextRole::Link,
+        ] {
+            assert_eq!(family(role), FontFamily::Text, "{role:?}");
+        }
+    }
+
+    #[test]
+    fn fonts_fall_back_to_segoe_ui() {
         let fonts = Theme::dark().fonts;
 
         assert_eq!(fonts.text.last(), Some(&"Segoe UI"));
+        assert_eq!(fonts.display, ["Segoe UI Variable Display", "Segoe UI"]);
         assert_eq!(fonts.icon.last(), Some(&"Segoe MDL2 Assets"));
     }
 

@@ -20,6 +20,17 @@ pub enum FontWeight {
     Semibold,
 }
 
+/// Which of the font families of the theme draws a text, see
+/// [`Fonts`](crate::theme::Fonts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FontFamily {
+    /// Text of the usual size.
+    #[default]
+    Text,
+    /// Titles and large numbers.
+    Display,
+}
+
 /// Horizontal alignment of text inside its rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TextAlign {
@@ -38,6 +49,8 @@ pub enum TextAlign {
 /// building it by hand.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle {
+    /// Font family.
+    pub family: FontFamily,
     /// Font size in DIPs.
     pub size: f32,
     /// Font weight.
@@ -469,6 +482,7 @@ mod tests {
 
     fn style() -> TextStyle {
         TextStyle {
+            family: FontFamily::Text,
             size: 10.0,
             weight: FontWeight::Regular,
             color: Color::TRANSPARENT,
