@@ -19,7 +19,8 @@ look comes from the layout and the palette, not from decoration:
 - one column of borderless cards on a slightly lighter surface, each with its
   semibold title inside;
 - separate buttons for a choice, capsules for tabs;
-- graphite with a teal tint, and teal as the only brand color.
+- neutral greys, with a nearly white accent for what is chosen. Strong color belongs to
+  the lights of the devices and to states with a meaning.
 
 What we avoid, so the app does not look like other tools:
 
@@ -36,27 +37,31 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 
 | Token | Use for |
 | ----- | ------- |
-| `sidebar`, `background`, `surface` | three steps of depth: the sidebar rail, the window, cards. Content sits on `surface`; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
-| `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `background` pressed |
-| `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab and the selected sidebar item |
-| `track` | the unfilled part of sliders, progress bars and gauges |
+| `sidebar`, `background`, `surface` | the sidebar rail and the window in one tone, with a `line` between them, and cards a step lighter. Content sits on `surface`; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
+| `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `control_pressed` pressed |
+| `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab and the selected sidebar item, and the cap of a key in a line. `control_pressed` is also the trough of a `ProgressBar` and of the rows of a `TimeLine`; what fills them is `text_muted` |
+| `track` | the unfilled part of sliders and gauges |
 | `scroll_bar` | the scroll bar at rest; `text_muted` on a `track` under the mouse |
 | `control_outline` | the thin outline of a control that needs an edge: secondary buttons and fields; cards never use it. A switch that is off has a `text_muted` outline, because its track hardly differs from a card |
-| `line` | thin lines that are no control: the grid of a chart, the edge of a swatch, a small screen and the frame of the window; also the outline of a disabled control |
-| `accent` and its states | the brand color: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, the selected sidebar item's bar |
+| `line` | thin lines that are no control: the grid of a chart, the edge of the sidebar, of a swatch, of a small screen, of a key cap and of the window; also the outline of a disabled control |
+| `accent` and its states | nearly white: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, a picked key without a light |
 | `selected_disabled` | the chosen value of a choice that cannot be changed now |
-| `key_assigned`, `key_assigned_hover` | a key of a drawing that has a function (`PartTone::Tinted`), painted over its face; a held key of a `PairScene` that does not arrive |
+| `key_assigned`, `key_assigned_hover` | the face of a key of a drawing that has a function (`PartTone::Tinted`), what is held in a `SpanRow`, a held key of a `PairScene` that does not arrive. They are close to `control`: a sign or bright `text` on them, or their shape, carries the meaning |
 | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
-| `success`, `warning`, `danger` (and `warning_subtle`, `danger_subtle`) | states with a meaning: charging or applied; needs attention soon; failed or critical |
+| `success`, `warning`, `danger` (and `warning_subtle`) | states with a meaning: charging or applied; needs attention soon; failed or critical |
 | `failure_surface` | the background of a banner about a failure |
 | `chart_rested` | the line of a `LevelChart` while the battery was not used |
 | `taskbar_level` | the level in the badge on the taskbar while the battery is neither low nor charging |
 | `link` | clickable text |
-| `focus` | the keyboard focus ring only |
+| `focus` | the keyboard focus ring, and the outline of something picked that shows a color of a device: a lit key, a light, a swatch, a handle, and of the picked bar of a `TimeLine` |
 
 Rules: the accent marks *chosen values and actions*, never decoration, and
 never a state such as "good" (that is `success`). Do not tint text with the accent.
 The selected tab is a place, not a value, so it is not in the accent color.
+What shows a color of a device is never filled when it is picked. It gets a ring of 2 DIPs in
+`focus`, `text_muted` while it is disabled: inside the edge of a lit key, otherwise outside with
+a gap of 2 DIPs in `background`, or the ring would melt into a white light. The ring of the
+keyboard focus has such a gap too and lies outside all of them.
 A state is never shown by color alone: add an icon or a word.
 
 ## Typography
@@ -81,7 +86,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 
 ## Layout and spacing
 
-- **Window**: the sidebar (fixed width, a step darker than the content) and
+- **Window**: the sidebar (fixed width, a thin line between it and the content) and
   the content panel. The content panel and the device list in the sidebar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no sidebar.
@@ -95,8 +100,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Sidebar**: app name, the "Devices" caption, one `NavItem` per device
   (glyph, name, and a muted line with battery or state), Settings at the
   bottom. With more devices than fit, the list scrolls between the caption
-  and Settings, which stay in place. The selected item has the `control` fill and an accent bar on
-  its left edge.
+  and Settings, which stay in place. The selected item has the `control` fill and `text`, the
+  others `text_muted`.
   Without devices a clickable line in the device list (search or devices
   icon) leads back to the main page.
 - **Device page**: the device name (`PageTitle`), a muted line with the
@@ -160,10 +165,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   a common sign (play, mute, a padlock) shows the glyph instead of its word; the
   word stands in the card below and is its accessible name. On a lit drawing
   what is on a key shines in the color of the key over a dark face, lightened
-  as far as it needs to be read; a picked part has an outline, so its color
+  as far as it needs to be read; a picked part has an outline (see Colors), so its color
   stays visible. The glow round a light stays inside the drawing.
 - **A map of what the keys do**: when only some keys of a drawing have a function,
-  those are tinted (`PartTone::Tinted`) and show its sign in place of their label
+  those are lighter (`PartTone::Tinted`) and show its sign in place of their label
   (`MapPart::sign`); the others are dim (`PartTone::Dim`), but can be read and
   picked like any key. A picked key is filled with the accent, whatever it was before,
   and, when it is the only one, a little larger than the others, over their edges. The head of the card draws it
@@ -238,15 +243,15 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window. `Choices::samples` puts a small smooth picture of colors before each label, for ready colors, the direction of a blend and which color of an effect is changed; those wrap. More than one row of them, such as the functions of a keyboard: `Choices::columns`, all equally wide |
 | parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). What stands at its right end keeps its place, so no button moves when it comes |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
-| what kind of thing something is, where a picture helps to find it | `Tiles`: equally wide, the glyph or a small drawing (`Tile::map`) over a short name. The drawing of a lighting effect is the whole keyboard in the colors of the effect, not a strip of colors; it moves only while the user points at its tile. Colors that pass into each other are one shape (`Canvas::fill_blend`), never single squares. `Tile::spans` draws rows of spans along one time instead, for choices that differ in what happens one thing after another: the rows of what is held are neutral, the result stands apart in the accent color. Still, never moving. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts half as many again in a row where they stay readable |
+| what kind of thing something is, where a picture helps to find it | `Tiles`: equally wide, the glyph or a small drawing (`Tile::map`) over a short name. The drawing of a lighting effect is the whole keyboard in the colors of the effect, not a strip of colors; it moves only while the user points at its tile. Colors that pass into each other are one shape (`Canvas::fill_blend`), never single squares. `Tile::spans` draws rows of spans along one time instead, for choices that differ in what happens one thing after another: the rows of what is held are quiet, the result stands apart in the accent color. Still, never moving. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts half as many again in a row where they stay readable |
 | a color of a device | the shared card `ColorCard` in `color_card.rs`: the field with the strip, a big sample, the color as numbers, for keys "From a key" (the next click on the drawing takes the color of a key; Escape gives up), then ready colors and, once there are any, the colors used last in rows of their own. That last row comes with the first color, so nothing stands below it: a brightness goes between the numbers and the ready colors |
-| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A color that the card would hide gets a thin `text_muted` outline. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
+| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A color that the card would hide gets a thin `text_muted` outline. A picked one gets a little smaller, so its ring stays in its place. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
 | any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag |
-| several colors that pass into each other | `GradientBar`: the blend itself, with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color there; the chosen one stands in the accent color, and the card for one color below the bar changes it. For keys use the shared card `KeysCard` in `blend_card.rs`, which has the choice between one color and a blend, ready themes and directions. A theme or a direction is marked only while the keys show it |
+| several colors that pass into each other | `GradientBar`: the blend itself, with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color there; the chosen one has a ring, the one under the mouse a `text_muted` one, and the card for one color below the bar changes it. For keys use the shared card `KeysCard` in `blend_card.rs`, which has the choice between one color and a blend, ready themes and directions. A theme or a direction is marked only while the keys show it |
 | an exact color as its code, `#rrggbb` | `HexField` |
 | more tiles than three rows | the first three rows and a button below them that shows all, with a filter by the sign on the tiles and a search by the name in one row above, as for the effects of a keyboard (`EffectsBox` in `effects_box.rs`). Only the page scrolls, never a box inside it: such a box catches the wheel. The chosen tile is always among the first rows. While only they are shown the filter moves nothing below, and all of it starts anew when the page, tab or device changes |
 | a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It works with every letter; Escape or its cross empties it |
-| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. `PartTone` and `MapSign` make it a map of what the parts do |
+| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. The part under the mouse is lighter, or has a `text_muted` outline when it shows a color of a device; it is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do |
 | what a small screen of dots on a device shows | `PixelScreen` |
 | a value from a range | `Slider` plus `NumberField` for the exact value |
 | an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name |
@@ -258,9 +263,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the sidebar |
 | a group of related controls | `Card` with a title |
-| a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin and grey, and below the low level it is red; nothing is drawn where nobody knows. What is expected after "Now" is a dashed grey line. The mouse shows the time and the level; dragging moves the chart in time, Ctrl and the wheel (or plus and minus) zoom it. Once it shows another time than the usual one, the period and a "Now" button stand beside the ranges |
-| what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which gets an outline; what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it. Both show what was recorded, also of a macro that keeps its keys down until it is pressed again |
-| which of two keys works, now and in an example | `PairScene`: two big keys and a ball on a line below them, which rolls to the one that works; one line says the same in words. It shows what arrives from the keyboard, so it needs no message of the app. The key that works is filled with the accent color, held or in the example; one that is held in vain has only a tint |
+| a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin, grey and without an area below it, and below the low level it is red; nothing is drawn where nobody knows. What is expected after "Now" is a dashed grey line. The mouse shows the time and the level; dragging moves the chart in time, Ctrl and the wheel (or plus and minus) zoom it. Once it shows another time than the usual one, the period and a "Now" button stand beside the ranges |
+| what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which turns white and gets a ring (only above and below while another bar of the row is so near that the ring would hide it); what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it. Both show what was recorded, also of a macro that keeps its keys down until it is pressed again |
+| which of two keys works, now and in an example | `PairScene`: two big keys and a ball on a line below them, which rolls to the one that works; one line says the same in words. It shows what arrives from the keyboard, so it needs no message of the app. The key that works is filled with the accent color, held or in the example; one that is held in vain is only a little lighter |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge`. A bar that shows how much room is taken has the warning color (`ProgressBar::warning`) while something does not fit, and a line beside it says what helps |
 | a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also `NavItem::note` in the sidebar |
 | a state that only the device can change (Snap Tap is on or off) | `Icon` and `Label` at the end of the row of the title, without a background, so that nobody takes it for a switch; the line below says which key changes it |
@@ -320,7 +325,7 @@ the device glyph on the left and the right-aligned percent. Nothing bright
 marks the end of the fill, because it would cross the text. It shows only the
 battery, no name; the name and level are in the widget's native tooltip on
 hover.
-States: normal, accent fill; low (not charging, percent at or below the level
+States: normal, a teal fill (`taskbar_level`); low (not charging, percent at or below the level
 the user chose for the device, at first `LOW_BATTERY_PERCENT`), danger fill and percent; charging, success fill and
 bolt; not connected, no fill and no bolt, the glyph and the last percent muted,
 never red.

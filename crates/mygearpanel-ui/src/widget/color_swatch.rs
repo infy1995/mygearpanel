@@ -5,6 +5,7 @@ use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Theme};
 use crate::widget::help_button::popup_text;
+use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
 
 /// Alpha applied to the swatch fill when the swatch is disabled.
 const DISABLED_ALPHA: u8 = 0x55;
@@ -19,7 +20,9 @@ const HIDDEN_CONTRAST: f32 = 1.5;
 /// A clickable square tile showing a [`Color`], e.g. a lighting preset.
 ///
 /// A color that a card would hide, such as black, has an outline that is seen.
-/// A selected swatch draws a check mark and an accent border. A swatch without
+/// A selected swatch draws a check mark and has a ring around it, for which it gets a
+/// little smaller: so a white one shows that too, no neighbor is covered, and the ring of
+/// the focus lies outside. A swatch without
 /// a message ([`ColorSwatch::on_click`]) is shown disabled, except a
 /// [sample](ColorSwatch::sample).
 #[derive(Debug, Clone)]
@@ -119,18 +122,10 @@ impl SwatchFace {
         }
     }
 
-    /// Returns the border color and stroke width for `state`.
+    /// Returns the border color and stroke width for `state`, while it is not selected.
     fn border(self, theme: &Theme, state: State) -> (Color, f32) {
-        if self.selected {
-            let color = if self.enabled {
-                theme.colors.accent
-            } else {
-                theme.colors.text_muted
-            };
-            return (color, theme.metrics.focus_width);
-        }
         if self.enabled && (state.hovered || state.pressed) {
-            return (theme.colors.text, theme.metrics.focus_width);
+            return (theme.colors.text_muted, theme.metrics.focus_width);
         }
         let hidden = self.color.contrast(theme.colors.surface) < HIDDEN_CONTRAST;
         let color = if hidden {
@@ -150,18 +145,34 @@ impl Draw for SwatchFace {
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let radius = theme.radii.medium;
+        let (place, radius) = if self.selected {
+            let reach = ring_reach(theme);
+            (rect.inset(reach, reach), radius - reach)
+        } else {
+            (rect, radius)
+        };
         let fill = if self.enabled {
             self.color
         } else {
             self.color.with_alpha(DISABLED_ALPHA)
         };
-        canvas.fill_rect(rect, radius, Fill::Solid(fill));
-        let (border_color, border_width) = self.border(theme, state);
-        canvas.stroke_rect(
-            rect.inset(border_width / 2.0, border_width / 2.0),
-            radius,
-            Stroke::solid(border_color, border_width),
-        );
+        canvas.fill_rect(place, radius, Fill::Solid(fill));
+        if self.selected {
+            let ring = if self.enabled {
+                theme.colors.focus
+            } else {
+                theme.colors.text_muted
+            };
+            paint_gap(place, radius, theme.colors.background, canvas, theme);
+            paint_outer_ring(place, radius, ring, canvas, theme);
+        } else {
+            let (color, width) = self.border(theme, state);
+            canvas.stroke_rect(
+                rect.inset(width / 2.0, width / 2.0),
+                radius,
+                Stroke::solid(color, width),
+            );
+        }
         let icon = if self.selected {
             Some(Glyph::CHECK)
         } else {
@@ -227,6 +238,53 @@ mod tests {
         };
         assert_eq!(check_color(&light), Some(theme.colors.text_on_accent));
         assert_eq!(check_color(&dark), Some(theme.colors.text));
+    }
+
+    /// A white one too: the ring round it is white as well.
+    #[test]
+    fn color_swatch_selected_has_a_ring_with_a_dark_gap_inside_its_place() {
+        let colors = Theme::dark().colors;
+        let white = Color::from_hex(0xff_ff_ff);
+        let place = Rect::new(0.0, 0.0, 32.0, 32.0);
+        let shown = |swatch: ColorSwatch<u8>| {
+            let (_, canvas) = render(swatch.selected(true), place.size(), None);
+            let calls = canvas.calls().iter();
+            let outlines = calls.filter_map(|call| match call {
+                DrawCall::StrokeRect { rect, stroke, .. } => {
+                    let reach = -stroke.width / 2.0;
+                    Some((rect.inset(reach, reach), stroke.color))
+                }
+                _ => None,
+            });
+            let outlines: Vec<_> = outlines.collect();
+            let faces = canvas.calls().iter().filter_map(|call| match call {
+                DrawCall::FillRect { rect, .. } => Some(*rect),
+                _ => None,
+            });
+            (outlines, faces.collect::<Vec<_>>())
+        };
+
+        let gap = (place.inset(2.0, 2.0), colors.background);
+        let (outlines, faces) = shown(ColorSwatch::new(white).on_click(1));
+        assert_eq!(outlines, [gap, (place, colors.focus)]);
+        assert_eq!(faces, [place.inset(4.0, 4.0)]);
+        let (outlines, _) = shown(ColorSwatch::new(white));
+        assert_eq!(outlines, [gap, (place, colors.text_muted)]);
+    }
+
+    #[test]
+    fn color_swatch_under_the_mouse_has_a_thicker_outline_that_is_no_ring() {
+        let theme = Theme::dark();
+        let swatch = ColorSwatch::new(Color::from_hex(0xff_00_00)).on_click(1);
+
+        let (_, canvas) = render(swatch, Size::new(32.0, 32.0), Some(Point::new(9.0, 9.0)));
+
+        let outline = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::StrokeRect { stroke, .. } => Some((stroke.color, stroke.width)),
+            _ => None,
+        });
+        let expected = (theme.colors.text_muted, theme.metrics.focus_width);
+        assert_eq!(outline, Some(expected));
     }
 
     #[test]

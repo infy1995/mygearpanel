@@ -22,12 +22,6 @@ const APART: Space = Space::S;
 /// The gap between the names and the time.
 const NAME_GAP: Space = Space::Xs;
 
-/// The share of the muted text color in the bar of what is held, over a control.
-const HELD_SHARE: f32 = 0.5;
-
-/// The same while the tile is disabled.
-const HELD_SHARE_DISABLED: f32 = 0.25;
-
 /// A stretch of a [`SpanRow`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -67,7 +61,7 @@ pub struct SpanRow {
 }
 
 impl SpanRow {
-    /// Creates a row of what is held, drawn in a neutral color.
+    /// Creates a row of what is held, drawn in a quiet color.
     #[must_use]
     pub const fn new(spans: Vec<Span>) -> Self {
         Self {
@@ -122,10 +116,10 @@ pub(super) fn paint(
         (rect.width - names).max(0.0),
         rect.height,
     );
-    let (name_color, held, result) = if enabled {
-        (colors.text, HELD_SHARE, colors.accent)
+    let (name_color, result) = if enabled {
+        (colors.text, colors.accent)
     } else {
-        (colors.text_muted, HELD_SHARE_DISABLED, colors.text_muted)
+        (colors.text_muted, colors.text_muted)
     };
     let name_style = style(name_color, theme);
     let text_style = style(colors.text_on_accent, theme).aligned(TextAlign::Center);
@@ -137,7 +131,7 @@ pub(super) fn paint(
         let (fill, height) = if row.is_result {
             (result, line)
         } else {
-            (held_color(theme, held), HELD)
+            (colors.key_assigned, HELD)
         };
         for span in &row.spans {
             let start = span.start.clamp(0.0, 1.0);
@@ -158,12 +152,6 @@ pub(super) fn paint(
             }
         }
     }
-}
-
-/// Returns the color of the bar of what is held: between a control and its muted
-/// text, so it is seen on a tile in every state.
-fn held_color(theme: &Theme, share: f32) -> Color {
-    theme.colors.control.mix(theme.colors.text_muted, share)
 }
 
 /// Returns how every text of the rows looks, in `color`.
@@ -271,7 +259,7 @@ mod tests {
 
         let bars = bars(&rows(), true);
 
-        let held = colors.control.mix(colors.text_muted, HELD_SHARE);
+        let held = colors.key_assigned;
         let shown: Vec<_> = bars.iter().map(|&(_, color)| color).collect();
         assert_eq!(shown, [held, held, colors.accent, colors.accent]);
         let [first, second, result] = [bars[0].0, bars[1].0, bars[2].0];

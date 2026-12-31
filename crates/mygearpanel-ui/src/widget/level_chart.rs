@@ -229,13 +229,16 @@ impl LevelChart {
         for (is_low, part) in split_at(points, low) {
             let color = if is_low { colors.danger } else { color };
             let part: Vec<Point> = part.iter().map(|&point| place(point, plot)).collect();
-            let fading = LinearGradient {
-                start: Point::new(plot.x, plot.y),
-                end: Point::new(plot.x, plot.bottom()),
-                from: faded(color, line),
-                to: color.with_alpha(0),
-            };
-            canvas.fill_area(&part, plot.bottom(), Fill::Gradient(fading));
+            // Without an area a rested line is told from a used one at a glance.
+            if line != LevelLine::Rested {
+                let fading = LinearGradient {
+                    start: Point::new(plot.x, plot.y),
+                    end: Point::new(plot.x, plot.bottom()),
+                    from: color.with_alpha(AREA_ALPHA),
+                    to: color.with_alpha(0),
+                };
+                canvas.fill_area(&part, plot.bottom(), Fill::Gradient(fading));
+            }
             canvas.polyline(&part, Stroke::solid(color, width).rounded());
         }
         if line == LevelLine::Charged
@@ -264,7 +267,8 @@ impl LevelChart {
         let color = match line {
             LevelLine::Charged => theme.colors.success,
             _ if is_low => theme.colors.danger,
-            LevelLine::Used | LevelLine::Rested => theme.colors.accent,
+            LevelLine::Used => theme.colors.accent,
+            LevelLine::Rested => theme.colors.chart_rested,
         };
         paint_dot(place(last, plot), color, canvas, theme);
     }
@@ -380,15 +384,6 @@ fn y_of(level: f32, plot: Rect) -> f32 {
 
 fn place(point: LevelPoint, plot: Rect) -> Point {
     Point::new(x_of(point.along, plot), y_of(point.level, plot))
-}
-
-/// Returns the color of the area below a line, at the top of the chart.
-fn faded(color: Color, line: LevelLine) -> Color {
-    let alpha = match line {
-        LevelLine::Used | LevelLine::Charged => AREA_ALPHA,
-        LevelLine::Rested => AREA_ALPHA / 3,
-    };
-    color.with_alpha(alpha)
 }
 
 fn paint_dot(center: Point, color: Color, canvas: &mut dyn Canvas, theme: &Theme) {
@@ -623,6 +618,32 @@ mod tests {
             assert_eq!(dot.is_some(), is_marked, "{end} {now:?}");
             assert!(dot.is_none_or(|x| (x - 32.0 - 200.0 * end).abs() < 0.01));
         }
+    }
+
+    #[test]
+    fn level_chart_tells_rested_from_used_by_more_than_the_color() {
+        let theme = Theme::dark();
+        let shown = |line| {
+            let points = vec![at(0.0, 80.0), at(1.0, 50.0)];
+            let chart = LevelChart::new().line(line, points).now(1.0, "Now");
+            let (_, canvas) = render::<u8>(chart, SIZE, None);
+            let calls = canvas.calls().iter();
+            let lines = calls.filter_map(|call| match call {
+                DrawCall::Polyline { stroke, .. } => Some((stroke.color, stroke.width)),
+                _ => None,
+            });
+            let calls = canvas.calls().iter();
+            let areas = calls.filter(|call| matches!(call, DrawCall::FillArea { .. }));
+            // The dot now lies on its own edge.
+            let dot = canvas.fill_colors().last().copied();
+            (lines.collect::<Vec<_>>(), areas.count(), dot)
+        };
+        let (accent, rested) = (theme.colors.accent, theme.colors.chart_rested);
+
+        let line = [(accent, LINE_WIDTH)].to_vec();
+        assert_eq!(shown(LevelLine::Used), (line, 1, Some(accent)));
+        let line = [(rested, theme.metrics.border_width)].to_vec();
+        assert_eq!(shown(LevelLine::Rested), (line, 0, Some(rested)));
     }
 
     #[test]

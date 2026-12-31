@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
+use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{
     Adjust, Area, Draft, Drag, DragStart, Edit, Element, Identity, Interaction, Pick, Picker,
     Pointed, Replay, Typing, WidgetId, Zoom,
@@ -30,7 +30,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
 use crate::raw_key::RawKey;
 use crate::theme::Theme;
-use crate::widget::ScrollBar;
+use crate::widget::{ScrollBar, paint_outer_ring, ring_reach};
 
 /// How far one notch of the mouse wheel scrolls, in DIPs.
 const WHEEL_STEP: f32 = 48.0;
@@ -1122,17 +1122,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if view.is_some_and(|view| element.rect().intersection(view).is_none()) {
             return;
         }
-        let gap = self.theme.metrics.focus_width;
         if let Some(view) = view {
             // The ring lies around the element, so it needs its own width
             // (the gap and the line) around the region too.
-            canvas.push_clip(view.inset(-2.0 * gap, -2.0 * gap));
+            let reach = ring_reach(&self.theme);
+            canvas.push_clip(view.inset(-reach, -reach));
         }
-        canvas.stroke_rect(
-            element.rect().inset(-gap, -gap),
-            self.theme.radii.medium,
-            Stroke::solid(self.theme.colors.focus, gap),
-        );
+        let (rect, radius) = (element.rect(), self.theme.radii.medium);
+        paint_outer_ring(rect, radius, self.theme.colors.focus, canvas, &self.theme);
         if view.is_some() {
             canvas.pop_clip();
         }
@@ -1855,14 +1852,33 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         let hovered = on_page.and_then(|point| self.root.hit_test(point));
         let is_free = self.interaction.pressed.is_none();
         let followed = on_page.filter(|&point| is_free && self.root.follows_pointer_at(point));
+        // Within one part nothing changes, so moving there paints nothing.
+        let part = on_page.and_then(|point| self.part_at(hovered?, point));
         let changed = hovered != self.interaction.hovered
+            || part != self.interaction.part
             || bar != self.hovered_bar
             || followed != self.interaction.pointer;
         self.interaction.hovered = hovered;
+        self.interaction.part = part;
         self.interaction.pointer = followed;
         self.hovered_bar = bar;
         self.follow_hover();
         changed
+    }
+
+    /// Returns the part of the hovered element `id` that a click at `point` takes, unless
+    /// the mouse button went down on another element that takes the mouse.
+    fn part_at(&self, id: WidgetId, point: Point) -> Option<(WidgetId, usize)> {
+        if self
+            .interaction
+            .pressed
+            .is_some_and(|pressed| pressed != id)
+        {
+            return None;
+        }
+        let at = self.root.position_in(id, point, &self.theme)?;
+        let click = Pick::Area(Area { from: at, to: at });
+        Some((id, self.root.clicked_part(id, click)?))
     }
 
     /// Lets the hint go with the mouse: to the element it is on now, unless the
@@ -2661,9 +2677,13 @@ mod tests {
 
         program.paint(&mut canvas);
 
+        let focused = program.focused.and_then(|id| program.root.find(id));
+        let place = focused.expect("something has the focus").rect();
+        // A gap of 2 DIPs, or it would melt into a control as bright as itself.
         assert!(matches!(
             canvas.calls().last(),
-            Some(DrawCall::StrokeRect { .. })
+            Some(DrawCall::StrokeRect { rect, stroke, .. })
+                if *rect == place.inset(-3.0, -3.0) && (stroke.width - 2.0).abs() < 0.01
         ));
     }
 

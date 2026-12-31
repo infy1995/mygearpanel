@@ -4,7 +4,7 @@ use crate::element::Element;
 use crate::theme::Space;
 use crate::widget::{Surface, SurfaceTone};
 
-/// A column on the darkest background with the width of the sidebar rail
+/// A column with a line on its right edge and the width of the sidebar rail
 /// (`Metrics::sidebar_width`), stacking its children vertically.
 ///
 /// Put it in a stretching row next to the content; an
@@ -82,6 +82,22 @@ mod tests {
                 fill: Fill::Solid(color),
                 ..
             }) if *color == theme.colors.sidebar
+        ));
+    }
+
+    #[test]
+    fn sidebar_has_a_thin_line_on_its_right_edge() {
+        let theme = Theme::dark();
+        let (width, line) = (theme.metrics.sidebar_width, theme.metrics.border_width);
+        let sidebar = Sidebar::<u8>::new().child(Label::new("A"));
+
+        let (_, canvas) = render(sidebar, Size::new(width, 200.0), None);
+
+        assert!(matches!(
+            canvas.calls().get(1),
+            Some(DrawCall::FillRect { rect, fill: Fill::Solid(color), .. })
+                if *color == theme.colors.line
+                    && *rect == Rect::new(width - line, 0.0, line, 200.0)
         ));
     }
 

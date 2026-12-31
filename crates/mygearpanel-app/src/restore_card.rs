@@ -84,7 +84,8 @@ impl PartState {
     const fn tone(self) -> IconTone {
         match self {
             Self::Saved | Self::Same | Self::Stays | Self::Waiting => IconTone::Muted,
-            Self::Restored | Self::Differs | Self::Writing => IconTone::Accent,
+            Self::Differs | Self::Writing => IconTone::Normal,
+            Self::Restored => IconTone::Success,
             Self::Missing => IconTone::Warning,
         }
     }

@@ -8,6 +8,7 @@ use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::{Color, Space, TextRole, Theme};
+use crate::widget::ring::{paint_outer_ring, paint_ring_above_and_below, ring_reach};
 
 /// Space above and below the text of a row, in DIPs.
 const ROW_PADDING: f32 = 1.0;
@@ -31,8 +32,12 @@ const NAME_GAP: Space = Space::M;
 /// The gap between the last row and the ends of the time below it.
 const ENDS_GAP: Space = Space::Xs;
 
-/// How much of the accent color is in the bars of the row for all other keys.
+/// How much of their color is in the bars of the row for all other keys; the rest is the
+/// track.
 const OTHERS_SHARE: f32 = 0.55;
+
+/// The same for the bars of a disabled time line.
+const DISABLED_SHARE: f32 = 0.5;
 
 /// How far beside a bar a click still picks it, as a part of the whole time: short
 /// presses are narrow.
@@ -249,14 +254,28 @@ impl TimeLine {
         Some(Rect::new(track.x + start, track.y, width, track.height))
     }
 
+    /// Returns whether another bar in the row of bar `index` is nearer than `reach` to
+    /// its `place`.
+    fn has_near(&self, index: usize, place: Rect, places: &Places, reach: f32) -> bool {
+        let row = self.shown_row(&self.bars[index]);
+        let mut others = self.bars.iter().enumerate();
+        others.any(|(other, bar)| {
+            let is_near =
+                |bar: Rect| bar.x < place.right() + reach && place.x - reach < bar.right();
+            other != index
+                && self.shown_row(bar) == row
+                && self.bar_rect(bar, places).is_some_and(is_near)
+        })
+    }
+
     /// Returns the colors of the bars: in rows of their own and in the last one for
     /// all others.
     fn bar_colors(&self, theme: &Theme) -> (Color, Color) {
         let colors = &theme.colors;
         let own = if self.enabled {
-            colors.accent
-        } else {
             colors.text_muted
+        } else {
+            colors.track.mix(colors.text_muted, DISABLED_SHARE)
         };
         (own, colors.track.mix(own, OTHERS_SHARE))
     }
@@ -328,7 +347,11 @@ impl Draw for TimeLine {
         let places = Places::new(rect, row_height(canvas, theme), theme);
         let own_rows = Self::own_rows(self.names.len());
         for index in 0..Self::ROWS {
-            canvas.fill_rect(places.track(index), radius, Fill::Solid(colors.control));
+            canvas.fill_rect(
+                places.track(index),
+                radius,
+                Fill::Solid(colors.control_pressed),
+            );
         }
         let name_color = if self.enabled {
             colors.text
@@ -353,6 +376,11 @@ impl Draw for TimeLine {
                 (at.y - time.y) / time.height,
             ))
         });
+        let ring = if self.enabled {
+            colors.focus
+        } else {
+            colors.text_muted
+        };
         let mut paint = |index: usize| {
             let Some(bar) = self.bars.get(index) else {
                 return;
@@ -361,9 +389,11 @@ impl Draw for TimeLine {
                 return;
             };
             let is_picked = self.picked == Some(index);
-            let color = if hovered == Some(index) {
-                colors.accent_hover
-            } else if bar.row < own_rows || is_picked {
+            let color = if is_picked {
+                ring
+            } else if hovered == Some(index) {
+                colors.text
+            } else if bar.row < own_rows {
                 own
             } else {
                 others
@@ -371,15 +401,15 @@ impl Draw for TimeLine {
             // A narrow one would be all corners.
             let radius = radius.min(place.width / 2.0);
             canvas.fill_rect(place, radius, Fill::Solid(color));
-            if is_picked {
-                let width = theme.metrics.focus_width;
-                let ring = place.inset(-width / 2.0, -width / 2.0);
-                canvas.stroke_rect(ring, theme.radii.small, Stroke::solid(name_color, width));
+            if is_picked && self.has_near(index, place, &places, ring_reach(theme)) {
+                paint_ring_above_and_below(place, ring, canvas, theme);
+            } else if is_picked {
+                paint_outer_ring(place, radius, ring, canvas, theme);
             }
         };
         let is_other = |index: &usize| self.picked != Some(*index);
         (0..self.bars.len()).filter(is_other).for_each(&mut paint);
-        // Last, because its outline reaches over its neighbors.
+        // Last, because it can lie over others in the last row.
         self.picked.into_iter().for_each(&mut paint);
         if let Some((start, end)) = &self.ends {
             let y = time.bottom() + theme.spacing.get(ENDS_GAP);
@@ -688,24 +718,87 @@ mod tests {
     }
 
     #[test]
-    fn time_line_marks_the_picked_bar_with_an_outline() {
+    fn time_line_marks_the_picked_bar_with_a_ring_apart_from_it() {
+        let colors = Theme::dark().colors;
         let outlines = |line: TimeLine| {
             let canvas = painted(line);
             let calls = canvas.calls().iter();
             let rings = calls.filter_map(|call| match call {
-                DrawCall::StrokeRect { rect, .. } => Some(*rect),
+                DrawCall::StrokeRect { rect, stroke, .. } => Some((*rect, stroke.color)),
                 _ => None,
             });
-            rings.collect::<Vec<Rect>>()
+            rings.collect::<Vec<_>>()
         };
         let line = line(&["A"], &[(0, 0.0, 0.2), (0, 0.5, 0.7)]);
         assert_eq!(outlines(line.clone()), []);
 
         let bar = bars(line.clone())[1];
-        let ring = outlines(line.clone().picked(Some(1)));
+        let picked = line.clone().picked(Some(1));
+        let fills = painted(picked.clone()).fill_colors();
 
-        assert_eq!(ring, [bar.inset(-1.0, -1.0)]);
+        assert_eq!(fills[TimeLine::ROWS..], [colors.text_muted, colors.focus]);
+        // Nothing is painted into the gap, so the row shows there.
+        assert_eq!(outlines(picked), [(bar.inset(-3.0, -3.0), colors.focus)]);
         assert_eq!(outlines(line.picked(Some(7))), [], "there is no such bar");
+    }
+
+    #[test]
+    fn time_line_ring_covers_no_bar_beside_the_picked_one() {
+        let focus = Theme::dark().colors.focus;
+        // Each with the space between the two bars: before, after and on top.
+        for (bars, picked, has_ring) in [
+            ([(0, 0.48, 0.48), (0, 0.5, 0.7)], 1, false),
+            ([(0, 0.5, 0.7), (0, 0.71, 0.71)], 0, false),
+            ([(0, 0.5, 0.7), (0, 0.55, 0.6)], 0, false),
+            ([(0, 0.2, 0.48), (0, 0.5, 0.7)], 1, true),
+            ([(0, 0.5, 0.7), (0, 0.72, 0.8)], 0, true),
+            ([(0, 0.48, 0.48), (1, 0.5, 0.7)], 1, true),
+        ] {
+            let line = line(&["A", "B"], &bars);
+            let places = self::bars(line.clone());
+            let (own, other) = (places[picked], places[1 - picked]);
+            let canvas = painted(line.picked(Some(picked)));
+            let rings = canvas.calls().iter().filter(
+                |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == focus),
+            );
+            assert_eq!(rings.count() == 1, has_ring, "{bars:?}");
+            let marks = canvas.calls().iter().filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. } if *fill == Fill::Solid(focus) => Some(*rect),
+                _ => None,
+            });
+            let marks: Vec<Rect> = marks.filter(|mark| *mark != own).collect();
+            if has_ring {
+                assert_eq!(marks, [], "{bars:?}");
+                continue;
+            }
+
+            // Where the ring would be above and below, clear of the row.
+            let across = |y| Rect::new(own.x - 4.0, y, own.width + 8.0, 2.0);
+            assert_eq!(marks, [across(own.y - 4.0), across(own.bottom() + 2.0)]);
+            assert!(marks[0].bottom() < other.y && marks[1].y > other.bottom());
+        }
+    }
+
+    #[test]
+    fn time_line_rows_are_as_dark_as_the_trough_of_a_progress_bar() {
+        let fills = painted(line(&["A"], &[])).fill_colors();
+
+        assert_eq!(
+            fills,
+            [Theme::dark().colors.control_pressed; TimeLine::ROWS]
+        );
+    }
+
+    #[test]
+    fn time_line_disabled_has_quieter_bars() {
+        let color = |line: TimeLine| painted(line).fill_colors()[TimeLine::ROWS];
+        let line = line(&["A"], &[(0, 0.0, 0.2)]);
+        let row = Theme::dark().colors.control_pressed;
+
+        let (enabled, disabled) = (color(line.clone()), color(line.enabled(false)));
+
+        assert!(disabled.contrast(row) < enabled.contrast(row));
+        assert_ne!(disabled, row);
     }
 
     #[test]
@@ -726,7 +819,7 @@ mod tests {
             bars.iter().filter_map(color).collect::<Vec<Fill>>()
         };
         let theme = Theme::dark().colors;
-        let (usual, lighter) = (Fill::Solid(theme.accent), Fill::Solid(theme.accent_hover));
+        let (usual, lighter) = (Fill::Solid(theme.text_muted), Fill::Solid(theme.text));
         assert_ne!(usual, lighter);
 
         assert_eq!(colors(bars[0].center()), [lighter, usual]);

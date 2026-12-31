@@ -12,7 +12,8 @@ pub enum SurfaceTone {
     Card,
     /// A control (e.g. the track of a segmented control) on a card.
     Control,
-    /// The sidebar navigation rail along the left edge of the window.
+    /// The sidebar navigation rail along the left edge of the window, with a line
+    /// between it and the page.
     Sidebar,
     /// A popup above the page, outlined because it can lie on a card.
     Popup,
@@ -22,7 +23,7 @@ pub enum SurfaceTone {
     Danger,
 }
 
-/// A borderless filled rectangle, used as the background of a stack
+/// A filled rectangle, used as the background of a stack
 /// ([`Element::background`](crate::Element::background)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Surface {
@@ -53,6 +54,12 @@ impl Draw for Surface {
             (SurfaceTone::Danger, _) => (colors.failure_surface, theme.radii.medium),
         };
         canvas.fill_rect(rect, radius, Fill::Solid(color));
+        if self.tone == SurfaceTone::Sidebar {
+            // The page beside it has the same color.
+            let width = theme.metrics.border_width;
+            let edge = Rect::new(rect.right() - width, rect.y, width, rect.height);
+            canvas.fill_rect(edge, 0.0, Fill::Solid(colors.line));
+        }
         if self.tone == SurfaceTone::Popup {
             let width = theme.metrics.border_width;
             canvas.stroke_rect(

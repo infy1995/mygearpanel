@@ -1737,24 +1737,7 @@ fn style_title_bar(hwnd: HWND, theme: &Theme) {
         &to_colorref(theme.colors.background),
     );
     set_dwm_attribute(hwnd, DWMWA_TEXT_COLOR, &to_colorref(theme.colors.text));
-    let border = blend_over(theme.colors.line, theme.colors.background);
-    set_dwm_attribute(hwnd, DWMWA_BORDER_COLOR, &to_colorref(border));
-}
-
-/// Returns the opaque color `color` gives when painted over `background`.
-fn blend_over(color: Color, background: Color) -> Color {
-    let mix = |top: u8, bottom: u8| {
-        let value = (u32::from(top) * u32::from(color.a)
-            + u32::from(bottom) * (255 - u32::from(color.a)))
-            / 255;
-        u8::try_from(value).unwrap_or(u8::MAX)
-    };
-    Color::rgba(
-        mix(color.r, background.r),
-        mix(color.g, background.g),
-        mix(color.b, background.b),
-        255,
-    )
+    set_dwm_attribute(hwnd, DWMWA_BORDER_COLOR, &to_colorref(theme.colors.line));
 }
 
 /// Converts `color` to a Win32 `COLORREF` (`0x00BBGGRR`), ignoring alpha.

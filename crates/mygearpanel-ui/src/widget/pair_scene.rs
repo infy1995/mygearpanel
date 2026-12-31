@@ -229,13 +229,12 @@ impl PairScene {
         let radius = theme.radii.large;
         let face = if does_work {
             colors.accent
+        } else if held[index] && self.enabled {
+            colors.key_assigned
         } else {
             colors.control
         };
         canvas.fill_rect(rect, radius, Fill::Solid(face));
-        if held[index] && !does_work {
-            canvas.fill_rect(rect, radius, Fill::Solid(colors.key_assigned));
-        }
         let color = if does_work {
             colors.text_on_accent
         } else if self.enabled {
@@ -515,6 +514,31 @@ mod tests {
         scene.show_held_keys(&KEYS[..1]);
         scene.show_replay(None);
         assert_eq!(seen(&scene).2, "first", "what is held, after it");
+    }
+
+    #[test]
+    fn scene_tells_a_key_that_works_from_one_that_is_held_in_vain() {
+        let colors = Theme::dark().colors;
+        let faces = |enabled| {
+            let mut scene = scene().enabled(enabled);
+            // Both are held and only the second one works.
+            scene.show_replay(Some(0.3));
+            let (_, canvas) = render::<()>(scene, PLACE, None);
+            let names = canvas.calls().iter().filter_map(|call| match call {
+                DrawCall::Text { style, .. } => Some(style.color),
+                _ => None,
+            });
+            let names: Vec<_> = names.take(2).collect();
+            ([0, 1].map(|index| canvas.fill_colors()[index]), names)
+        };
+
+        let (keys, names) = faces(true);
+        assert_eq!(keys, [colors.key_assigned, colors.accent]);
+        assert_eq!(names, [colors.text, colors.text_on_accent]);
+        // Muted text could not be read on the other face.
+        let (keys, names) = faces(false);
+        assert_eq!(keys, [colors.control, colors.accent]);
+        assert_eq!(names, [colors.text_muted, colors.text_on_accent]);
     }
 
     #[test]

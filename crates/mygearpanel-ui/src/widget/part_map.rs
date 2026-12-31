@@ -1,5 +1,6 @@
 //! A drawing of a device whose parts are picked: the keys of a keyboard.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 use std::rc::Rc;
@@ -10,6 +11,7 @@ use crate::element::{Area, Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{SINK, ScanCode};
 use crate::theme::{Color, Glyph, TextRole, Theme};
+use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
 
 /// Gap around each part, in DIPs, so neighbours do not touch.
 const GAP: f32 = 1.0;
@@ -73,7 +75,7 @@ pub enum PartTone {
     /// Quieter than the others, e.g. a key without a function. It can still be
     /// picked, and then looks like every picked part.
     Dim,
-    /// With a tint, e.g. a key with a function. Color alone tells nothing: give
+    /// A little lighter, e.g. a key with a function. Color alone tells nothing: give
     /// it a [`MapPart::sign`] too, or make the others dim.
     Tinted,
 }
@@ -185,9 +187,9 @@ impl MapPart {
     }
 
     /// Returns whether the whole face shows that the part is picked. A lit one has
-    /// an outline instead: its face shows its color.
+    /// an outline instead: its face shows its color. So has what is only a light.
     const fn is_filled(&self) -> bool {
-        self.selected && self.light.is_none()
+        self.selected && self.light.is_none() && !self.is_only_light()
     }
 
     /// Returns the part lit in the color `light`: what is on a key shines in
@@ -203,6 +205,19 @@ impl MapPart {
     pub const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
+    }
+
+    /// Returns whether the part has no face of a key.
+    const fn is_only_light(&self) -> bool {
+        matches!(self.shape, Shape::Strip | Shape::Ring(_))
+    }
+
+    /// Returns the radius of the corners of the part.
+    const fn radius(&self, theme: &Theme) -> f32 {
+        match self.shape {
+            Shape::Key | Shape::Strip => theme.radii.small,
+            Shape::Round | Shape::Ring(_) => theme.radii.full,
+        }
     }
 
     const fn spot(&self) -> Spot {
@@ -572,8 +587,8 @@ fn next_part(spots: &[Spot], from: Option<usize>, (right, down): (i8, i8)) -> Op
 /// What the user does with a part now.
 #[derive(Clone, Copy)]
 struct Touch {
-    /// The frame that the mouse draws reaches it.
-    is_framed: bool,
+    /// The mouse is on it, or the frame that it draws reaches it.
+    is_hovered: bool,
     /// The user clicks it or holds its key. A replay presses nothing.
     is_pressed: bool,
 }
@@ -588,31 +603,18 @@ impl PartMap {
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
-        let radius = match part.shape {
-            Shape::Key => theme.radii.small,
-            Shape::Round => theme.radii.full,
-            Shape::Strip | Shape::Ring(_) => {
-                self.paint_light(part, (rect, scale), touch.is_framed, canvas, theme);
-                return;
-            }
-        };
+        if part.is_only_light() {
+            let has_outline = self.outline(part, touch, theme).is_some();
+            self.paint_light(part, (rect, scale), has_outline, canvas, theme);
+            return;
+        }
+        let radius = part.radius(theme);
         let (face, sign) = self.key_colors(part, touch, theme);
         canvas.fill_rect(rect, radius, Fill::Solid(face));
-        if self.enabled && part.is_tinted() && !touch.is_pressed {
-            let tint = if touch.is_framed {
-                theme.colors.key_assigned_hover
-            } else {
-                theme.colors.key_assigned
-            };
-            canvas.fill_rect(rect, radius, Fill::Solid(tint));
-        }
-        if part.selected && !(self.enabled && part.is_filled()) {
-            let color = if self.enabled {
-                theme.colors.accent
-            } else {
-                theme.colors.text_muted
-            };
-            paint_outline(rect, radius, color, canvas, theme);
+        if let Some(color) = self.outline(part, touch, theme) {
+            let width = theme.metrics.focus_width;
+            let edge = rect.inset(width / 2.0, width / 2.0);
+            canvas.stroke_rect(edge, radius, Stroke::solid(color, width));
         }
         part.paint_sign((rect, scale), sign, canvas, theme);
         if part.marked {
@@ -626,11 +628,50 @@ impl PartMap {
         }
     }
 
+    /// Paints what cannot be picked: the quiet shapes and the small screen, each where
+    /// `place` puts it.
+    fn paint_scenery(
+        &self,
+        place: &dyn Fn(Rect) -> Rect,
+        scale: Scale,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
+        for shape in &self.scenery {
+            let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
+            canvas.stroke_rect(place(*shape).inset(GAP, GAP), theme.radii.small, stroke);
+        }
+        if let Some(screen) = &self.screen {
+            let (face, radius) = (place(screen.rect).inset(GAP, GAP), theme.radii.small);
+            canvas.fill_rect(face, radius, Fill::Solid(theme.colors.sidebar));
+            let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
+            canvas.stroke_rect(face, radius, stroke);
+            screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);
+        }
+    }
+
+    /// Returns the color of the outline of `part`, if it has one: inside the edge of a key,
+    /// a ring around what is only a light. A key without a light shows by its face that it
+    /// is picked.
+    const fn outline(&self, part: &MapPart, touch: Touch, theme: &Theme) -> Option<Color> {
+        if part.selected && !self.enabled {
+            Some(theme.colors.text_muted)
+        } else if part.is_filled() {
+            None
+        } else if part.selected {
+            Some(theme.colors.focus)
+        } else if touch.is_hovered && (part.light.is_some() || part.is_only_light()) {
+            Some(theme.colors.text_muted)
+        } else {
+            None
+        }
+    }
+
     /// Returns the colors of the face of a key and of what is on it.
     fn key_colors(&self, part: &MapPart, touch: Touch, theme: &Theme) -> (Color, Color) {
         let colors = &theme.colors;
         let Touch {
-            is_framed,
+            is_hovered,
             is_pressed,
         } = touch;
         let quiet = if part.is_dim() {
@@ -640,7 +681,7 @@ impl PartMap {
         };
         // Sinking alone is hardly seen on a small drawing, so what is pressed gets dark.
         let quiet = if is_pressed { colors.background } else { quiet };
-        let plain = if is_framed && !is_pressed {
+        let plain = if is_hovered && !is_pressed {
             colors.control_hover
         } else {
             quiet
@@ -650,25 +691,29 @@ impl PartMap {
             None if part.is_filled() && is_pressed => {
                 (colors.accent_pressed, colors.text_on_accent)
             }
-            None if part.is_filled() && is_framed => (colors.accent_hover, colors.text_on_accent),
+            None if part.is_filled() && is_hovered => (colors.accent_hover, colors.text_on_accent),
             None if part.is_filled() => (colors.accent, colors.text_on_accent),
             None if part.is_dim() => (plain, colors.text_muted),
+            None if part.is_tinted() && is_pressed => (quiet, colors.text),
+            None if part.is_tinted() && is_hovered => (colors.key_assigned_hover, colors.text),
+            None if part.is_tinted() => (colors.key_assigned, colors.text),
             None => (plain, colors.text),
             Some(light) if is_pressed => (quiet, light.readable_on(quiet, colors.text)),
             Some(light) => {
-                let dark = if is_framed { plain } else { colors.background };
+                let dark = if is_hovered { plain } else { colors.background };
                 let face = dark.mix(light, TINT);
                 (face, light.readable_on(face, colors.text))
             }
         }
     }
 
-    /// Paints a part that is only a light.
+    /// Paints a part that is only a light. One with an outline has no glow, which would
+    /// fill the gap before the outline.
     fn paint_light(
         &self,
         part: &MapPart,
         (rect, scale): (Rect, Scale),
-        is_framed: bool,
+        has_outline: bool,
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
@@ -679,9 +724,9 @@ impl PartMap {
             Some(light) => colors.control.mix(light, 0.5),
             None => colors.control,
         };
-        let has_glow = self.enabled && part.light.is_some();
+        let has_glow = self.enabled && part.light.is_some() && !has_outline;
         let glow = light.with_alpha(GLOW_ALPHA);
-        let radius = if let Shape::Ring(thickness) = part.shape {
+        if let Shape::Ring(thickness) = part.shape {
             let width = thickness * scale.unit;
             let middle = (rect.width - width) / 2.0;
             let mut arc = |color, width| {
@@ -692,38 +737,18 @@ impl PartMap {
                 arc(glow, width + 2.0 * GLOW);
             }
             arc(light, width);
-            theme.radii.full
-        } else {
-            let radius = theme.radii.small;
-            if part.label.is_empty() {
-                if has_glow {
-                    canvas.fill_rect(rect.inset(-GLOW, -GLOW), radius, Fill::Solid(glow));
-                }
-                canvas.fill_rect(rect, radius, Fill::Solid(light));
-            } else {
-                // The label itself is the light, e.g. a logo.
-                let text = light.readable_on(colors.surface, colors.text);
-                part.paint_sign((rect, scale), text, canvas, theme);
+        } else if part.label.is_empty() {
+            let radius = part.radius(theme);
+            if has_glow {
+                canvas.fill_rect(rect.inset(-GLOW, -GLOW), radius, Fill::Solid(glow));
             }
-            radius
-        };
-        // Lights often have a color close to the accent.
-        if part.selected {
-            paint_outline(rect.inset(-GAP, -GAP), radius, colors.text, canvas, theme);
-        } else if is_framed {
-            paint_outline(rect.inset(-GAP, -GAP), radius, colors.accent, canvas, theme);
+            canvas.fill_rect(rect, radius, Fill::Solid(light));
+        } else {
+            // The label itself is the light, e.g. a logo.
+            let text = light.readable_on(colors.surface, colors.text);
+            part.paint_sign((rect, scale), text, canvas, theme);
         }
     }
-}
-
-/// Paints an outline of `color` inside `rect`.
-fn paint_outline(rect: Rect, radius: f32, color: Color, canvas: &mut dyn Canvas, theme: &Theme) {
-    let width = theme.metrics.focus_width;
-    canvas.stroke_rect(
-        rect.inset(width / 2.0, width / 2.0),
-        radius,
-        Stroke::solid(color, width),
-    );
 }
 
 impl MapPart {
@@ -833,17 +858,7 @@ impl Draw for PartMap {
             .area
             .filter(|area| area.from != area.to)
             .map(|area| frame(area, self.size));
-        for shape in &self.scenery {
-            let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
-            canvas.stroke_rect(place(*shape).inset(GAP, GAP), theme.radii.small, stroke);
-        }
-        if let Some(screen) = &self.screen {
-            let (face, radius) = (place(screen.rect).inset(GAP, GAP), theme.radii.small);
-            canvas.fill_rect(face, radius, Fill::Solid(theme.colors.sidebar));
-            let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
-            canvas.stroke_rect(face, radius, stroke);
-            screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);
-        }
+        self.paint_scenery(&place, scale, canvas, theme);
         // Where the cell of a part is now.
         let cell = |index: usize| {
             let cell = place(self.parts[index].rect);
@@ -854,15 +869,45 @@ impl Draw for PartMap {
         let is_alone = self.parts.iter().filter(|part| part.is_filled()).count() == 1;
         let is_lifted = |part: &&MapPart| self.enabled && is_alone && part.is_filled();
         let touch = |index: usize| Touch {
-            is_framed: drawn.is_some_and(|drawn| touches(drawn, self.parts[index].rect)),
+            is_hovered: match drawn {
+                Some(drawn) => touches(drawn, self.parts[index].rect),
+                None => state.part == Some(index),
+            },
             is_pressed: self.is_pressed(index),
         };
         let parts = || self.parts.iter().enumerate();
-        for (index, part) in parts().filter(|(_, part)| !is_lifted(part)) {
+        let plain = |is_light: bool| {
+            let wanted = move |part: &MapPart| part.is_only_light() == is_light;
+            parts().filter(move |(_, part)| !is_lifted(part) && wanted(part))
+        };
+        let shown = |index: usize| {
+            let part = &self.parts[index];
+            if self.is_replayed(index) {
+                Cow::Owned(part.clone().selected(true))
+            } else {
+                Cow::Borrowed(part)
+            }
+        };
+        let paint_plain = |index: usize, canvas: &mut dyn Canvas| {
             let face = cell(index).inset(GAP, GAP);
-            let filled = self.is_replayed(index).then(|| part.clone().selected(true));
-            let shown = filled.as_ref().unwrap_or(part);
-            self.paint_part(shown, (face, scale), touch(index), canvas, theme);
+            self.paint_part(&shown(index), (face, scale), touch(index), canvas, theme);
+        };
+        for (index, _) in plain(false) {
+            paint_plain(index, canvas);
+        }
+        // A ring reaches over the neighbors, so all lights lie on top of all rings.
+        let ringed = |(index, part): (usize, &MapPart)| {
+            let color = self.outline(&shown(index), touch(index), theme)?;
+            Some((cell(index).inset(GAP, GAP), part.radius(theme), color))
+        };
+        for (face, radius, _) in plain(true).filter_map(ringed) {
+            paint_gap(face, radius, theme.colors.background, canvas, theme);
+        }
+        for (face, radius, color) in plain(true).filter_map(ringed) {
+            paint_outer_ring(face, radius, color, canvas, theme);
+        }
+        for (index, _) in plain(true) {
+            paint_plain(index, canvas);
         }
         // Last, because it reaches over its neighbors.
         if let Some((index, part)) = parts().find(|(_, part)| is_lifted(part)) {
@@ -879,14 +924,20 @@ impl Draw for PartMap {
             };
             self.paint_part(part, (face, scale), touch(index), canvas, theme);
         }
-        let width = theme.metrics.focus_width;
         let cursor = self.cursor.filter(|_| state.focused);
-        if let Some(cursor) = cursor.filter(|&cursor| cursor < self.parts.len()) {
-            canvas.stroke_rect(
-                cell(cursor),
-                theme.radii.small,
-                Stroke::solid(theme.colors.focus, width),
-            );
+        if let Some((index, part)) = cursor.and_then(|at| Some((at, self.parts.get(at)?))) {
+            // Outside what the part has around it, or it would melt into that.
+            let reach = if is_lifted(&part) {
+                LIFT
+            } else if part.is_only_light() && self.outline(part, touch(index), theme).is_some() {
+                ring_reach(theme)
+            } else {
+                0.0
+            };
+            let around = cell(index).inset(GAP - reach, GAP - reach);
+            let (radius, colors) = (part.radius(theme), &theme.colors);
+            paint_gap(around, radius, colors.surface, canvas, theme);
+            paint_outer_ring(around, radius, colors.focus, canvas, theme);
         }
         if let Some(drawn) = drawn {
             canvas.stroke_rect(
@@ -903,6 +954,7 @@ mod tests {
     use super::super::test_support::{measure, render};
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
+    use crate::program::{InputEvent, Program};
 
     /// Three keys in a row and one below the first.
     fn rects() -> Vec<Rect> {
@@ -1107,7 +1159,123 @@ mod tests {
         };
 
         assert_eq!(paint(false), 0);
-        assert_eq!(paint(true), 1);
+        // The ring and the gap round the key.
+        assert_eq!(paint(true), 2);
+    }
+
+    /// Returns where the outlines of `color` lie on `map`, up to their outer edge, with the
+    /// frame `area` that the mouse draws.
+    fn outlines(map: &PartMap, color: Color, state: State) -> Vec<Rect> {
+        let mut canvas = RecordingCanvas::new();
+        let place = Rect::new(0.0, 0.0, 400.0, 200.0);
+        map.paint(place, &mut canvas, &Theme::dark(), state);
+        let calls = canvas.calls().iter();
+        let outlines = calls.filter_map(|call| match call {
+            DrawCall::StrokeRect { rect, stroke, .. } if stroke.color == color => {
+                let reach = -stroke.width / 2.0;
+                Some(rect.inset(reach, reach))
+            }
+            _ => None,
+        });
+        outlines.collect()
+    }
+
+    #[test]
+    fn part_map_cursor_lies_outside_whatever_the_part_has_round_it() {
+        let focus = Theme::dark().colors.focus;
+        let focused = State {
+            focused: true,
+            ..State::default()
+        };
+        let white = Some(focus);
+        let cursor = |part: MapPart| {
+            let mut map = map().cursor(Some(1));
+            map.parts[1] = part.selected(true);
+            *outlines(&map, focus, focused).last().unwrap()
+        };
+        let face = Rect::new(101.0, 1.0, 98.0, 98.0);
+        let place = rects()[1];
+
+        // Lit: its own ring is inside its edge.
+        assert_eq!(
+            cursor(MapPart::new(place, "W").light(white)),
+            face.inset(-4.0, -4.0)
+        );
+        // The only picked one reaches farther.
+        assert_eq!(
+            cursor(MapPart::new(place, "W")),
+            face.inset(-LIFT - 4.0, -LIFT - 4.0)
+        );
+        // Its own ring is outside.
+        assert_eq!(
+            cursor(MapPart::strip(place).light(white)),
+            face.inset(-8.0, -8.0)
+        );
+    }
+
+    #[test]
+    fn part_map_puts_the_rings_of_picked_strips_below_all_their_lights() {
+        let colors = Theme::dark().colors;
+        let light = Color::rgba(250, 250, 250, 255);
+        let strip = |x| MapPart::strip(Rect::new(x, 0.0, 1.0, 1.0)).light(Some(light));
+        let parts = vec![strip(0.0).selected(true), strip(1.0).selected(true)];
+        let map = PartMap::new(SIZE, parts);
+
+        let (_, canvas) = render::<()>(map, Size::new(400.0, 200.0), None);
+
+        let painted: Vec<Color> = canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::StrokeRect { stroke, .. } => Some(stroke.color),
+                DrawCall::FillRect {
+                    fill: Fill::Solid(color),
+                    ..
+                } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        let (gap, ring) = (colors.background, colors.focus);
+        assert_eq!(painted, [gap, gap, ring, ring, light, light]);
+    }
+
+    #[test]
+    fn part_map_puts_a_ring_round_a_picked_strip_without_a_light() {
+        let mut map = map();
+        map.parts[1] = MapPart::strip(rects()[1]).selected(true);
+
+        let (_, canvas) = render::<()>(map.clone(), Size::new(400.0, 200.0), None);
+
+        let colors = Theme::dark().colors;
+        assert!(!canvas.fill_colors().contains(&colors.accent));
+        assert_eq!(outlines(&map, colors.focus, State::default()).len(), 1);
+    }
+
+    #[test]
+    fn part_map_outlines_what_the_frame_of_the_mouse_reaches() {
+        let colors = Theme::dark().colors;
+        let light = Some(Color::rgba(255, 200, 0, 255));
+        let mut map = map();
+        map.parts[0] = MapPart::new(rects()[0], "Q").light(light);
+        map.parts[1] = MapPart::strip(rects()[1]).light(light);
+        map.parts[2] = MapPart::new(rects()[2], "E").light(light).selected(true);
+        let framed = State {
+            area: Some(area((0.5, 0.5), (3.0, 0.6))),
+            ..State::default()
+        };
+
+        assert_eq!(
+            outlines(&map, colors.text_muted, State::default()),
+            [] as [Rect; 0]
+        );
+        assert_eq!(
+            outlines(&map, colors.text_muted, framed),
+            [
+                Rect::new(1.0, 1.0, 98.0, 98.0),
+                Rect::new(101.0, 1.0, 98.0, 98.0).inset(-4.0, -4.0)
+            ]
+        );
+        assert_eq!(outlines(&map, colors.focus, framed).len(), 1);
     }
 
     #[test]
@@ -1131,7 +1299,7 @@ mod tests {
         assert_eq!(label_colors(&canvas)[..2], [light, colors.text]);
         assert!(!canvas.fill_colors().contains(&colors.accent));
         let outlines = canvas.calls().iter().filter(
-            |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == colors.accent),
+            |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == colors.focus),
         );
         assert_eq!(outlines.count(), 1);
     }
@@ -1158,9 +1326,9 @@ mod tests {
         {
             let light = Color::rgba(r, g, b, 255);
             let part = MapPart::new(Rect::default(), "Q").light(Some(light));
-            for (is_framed, is_pressed) in [(false, false), (true, false), (false, true)] {
+            for (is_hovered, is_pressed) in [(false, false), (true, false), (false, true)] {
                 let touch = Touch {
-                    is_framed,
+                    is_hovered,
                     is_pressed,
                 };
                 let (face, sign) = map().key_colors(&part, touch, &theme);
@@ -1294,11 +1462,167 @@ mod tests {
         );
     }
 
+    /// Returns a program that shows two keys of 100 by 100 side by side, with 100 free after
+    /// them. It ignores what is picked.
+    fn hovering(parts: [MapPart; 2], enabled: bool) -> Program<(), ()> {
+        let view = move |(): &()| {
+            let map = PartMap::new(Size::new(3.0, 1.0), parts.to_vec()).enabled(enabled);
+            map.on_pick(|_| None)
+        };
+        let mut program = Program::new((), |(), ()| (), view, Theme::dark());
+        program.resize(Size::new(300.0, 100.0), &mut RecordingCanvas::new());
+        program
+    }
+
+    fn two(part: impl Fn(MapPart) -> MapPart) -> [MapPart; 2] {
+        [0.0, 1.0].map(|x| part(MapPart::new(Rect::new(x, 0.0, 1.0, 1.0), "Q")))
+    }
+
+    fn move_to(program: &mut Program<(), ()>, x: f32) -> bool {
+        let event = InputEvent::PointerMoved(Point::new(x, 50.0));
+        program.handle(event, &mut RecordingCanvas::new())
+    }
+
+    fn picture(program: &Program<(), ()>) -> RecordingCanvas {
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        canvas
+    }
+
+    #[test]
+    fn part_map_is_painted_again_only_when_another_part_is_under_the_mouse() {
+        let mut program = hovering(two(|part| part), true);
+
+        let moves = [
+            (20.0, true, "onto the first"),
+            (21.0, false, "on it"),
+            (80.0, false, "on it"),
+            (120.0, true, "onto the second"),
+            (180.0, false, "on it"),
+            (220.0, true, "beside both"),
+            (280.0, false, "beside both"),
+            (150.0, true, "back"),
+        ];
+        for (x, is_painted, name) in moves {
+            assert_eq!(move_to(&mut program, x), is_painted, "{x}: {name}");
+        }
+        let mut leave = || program.handle(InputEvent::PointerLeft, &mut RecordingCanvas::new());
+        assert!(leave());
+        assert!(!leave());
+    }
+
+    #[test]
+    fn part_map_shows_only_the_part_under_the_mouse_as_hovered() {
+        let colors = Theme::dark().colors;
+        let light = Color::rgba(255, 200, 0, 255);
+        let faces = |parts: [MapPart; 2], x| {
+            let mut program = hovering(parts, true);
+            move_to(&mut program, x);
+            let fills = picture(&program).fill_colors();
+            (fills[fills.len() - 2], fills[fills.len() - 1])
+        };
+
+        let plain = two(|part| part);
+        assert_eq!(
+            faces(plain.clone(), 50.0),
+            (colors.control_hover, colors.control)
+        );
+        assert_eq!(
+            faces(plain.clone(), 150.0),
+            (colors.control, colors.control_hover)
+        );
+        assert_eq!(faces(plain, 250.0), (colors.control, colors.control));
+        assert_eq!(
+            faces(two(|part| part.tone(PartTone::Tinted)), 50.0),
+            (colors.key_assigned_hover, colors.key_assigned)
+        );
+        assert_eq!(
+            faces(two(|part| part.selected(true)), 50.0),
+            (colors.accent_hover, colors.accent)
+        );
+        // A lit key gets an outline.
+        let mut lit = hovering(two(|part| part.light(Some(light))), true);
+        let strokes = |program: &Program<(), ()>| {
+            let picture = picture(program);
+            let calls = picture.calls().iter();
+            let colors = calls.filter_map(|call| match call {
+                DrawCall::StrokeRect { stroke, .. } => Some(stroke.color),
+                _ => None,
+            });
+            colors.collect::<Vec<Color>>()
+        };
+        assert_eq!(strokes(&lit), []);
+        move_to(&mut lit, 50.0);
+        assert_eq!(strokes(&lit), [colors.text_muted]);
+    }
+
+    #[test]
+    fn part_map_shows_no_hover_while_the_button_went_down_elsewhere() {
+        let view = |(): &()| {
+            let map = || PartMap::new(Size::new(2.0, 1.0), two(|part| part).to_vec());
+            Element::column(vec![map().on_pick(|_| None), map().on_pick(|_| None)])
+        };
+        let mut program = Program::new((), |(), ()| (), view, Theme::dark());
+        program.resize(Size::new(200.0, 300.0), &mut RecordingCanvas::new());
+        let hover = Fill::Solid(Theme::dark().colors.control_hover);
+        let hovered = |program: &Program<(), ()>| {
+            let picture = picture(program);
+            let calls = picture.calls().iter();
+            let rows = calls.filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. } if *fill == hover => Some(rect.y > 100.0),
+                _ => None,
+            });
+            rows.collect::<Vec<bool>>()
+        };
+        let below = InputEvent::PointerMoved(Point::new(50.0, 150.0));
+        program.handle(below, &mut RecordingCanvas::new());
+        assert_eq!(hovered(&program), [true]);
+
+        let press = InputEvent::PointerPressed(Point::new(50.0, 50.0));
+        program.handle(press, &mut RecordingCanvas::new());
+        program.handle(below, &mut RecordingCanvas::new());
+
+        assert_eq!(hovered(&program), [false], "only the frame above");
+    }
+
+    #[test]
+    fn part_map_disabled_shows_nothing_under_the_mouse() {
+        let mut program = hovering(two(|part| part), false);
+        let before = picture(&program);
+
+        move_to(&mut program, 50.0);
+
+        assert_eq!(picture(&program).calls(), before.calls());
+        assert!(!move_to(&mut program, 150.0));
+    }
+
+    #[test]
+    fn part_map_keeps_the_hover_while_the_button_is_down_until_a_frame_is_drawn() {
+        let colors = Theme::dark().colors;
+        let mut program = hovering(two(|part| part), true);
+        let press = InputEvent::PointerPressed(Point::new(50.0, 50.0));
+        let hovered = |program: &Program<(), ()>| {
+            let fills = picture(program).fill_colors();
+            let is_hovered = |color: &&Color| **color == colors.control_hover;
+            fills.iter().filter(is_hovered).count()
+        };
+        move_to(&mut program, 50.0);
+
+        program.handle(press, &mut RecordingCanvas::new());
+        assert_eq!(hovered(&program), 1);
+
+        // The frame reaches both, also from beside them.
+        move_to(&mut program, 150.0);
+        assert_eq!(hovered(&program), 2);
+        move_to(&mut program, 250.0);
+        assert_eq!(hovered(&program), 2);
+    }
+
     #[test]
     fn part_map_shows_a_dim_part_under_a_frame() {
         let part = key().tone(PartTone::Dim);
         let framed = Touch {
-            is_framed: true,
+            is_hovered: true,
             is_pressed: false,
         };
         let (face, _) = map().key_colors(&part, framed, &Theme::dark());
@@ -1307,12 +1631,34 @@ mod tests {
     }
 
     #[test]
+    fn part_map_shows_a_tinted_part_under_a_frame_and_pressed() {
+        let colors = Theme::dark().colors;
+        let part = key().tone(PartTone::Tinted);
+        let faces =
+            [(false, false), (true, false), (false, true)].map(|(is_hovered, is_pressed)| {
+                let touch = Touch {
+                    is_hovered,
+                    is_pressed,
+                };
+                map().key_colors(&part, touch, &Theme::dark()).0
+            });
+
+        let expected = [
+            colors.key_assigned,
+            colors.key_assigned_hover,
+            colors.background,
+        ];
+        assert_eq!(faces, expected);
+        assert_ne!(faces[0], faces[1]);
+    }
+
+    #[test]
     fn part_map_tints_a_tinted_part_and_fills_a_picked_one() {
         let colors = Theme::dark().colors;
         let tinted = key().tone(PartTone::Tinted);
 
         let canvas = painted(tinted.clone(), true);
-        assert_eq!(canvas.fill_colors(), [colors.control, colors.key_assigned]);
+        assert_eq!(canvas.fill_colors(), [colors.key_assigned]);
         assert_eq!(label_colors(&canvas), [colors.text]);
 
         for part in [tinted, key(), key().tone(PartTone::Dim)] {
