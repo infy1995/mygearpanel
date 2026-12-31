@@ -114,7 +114,7 @@ impl TileMap {
         canvas.fill_rect(case, CASE_RADIUS, Fill::Solid(theme.colors.surface));
         let line = theme.metrics.border_width;
         let edge = case.inset(line / 2.0, line / 2.0);
-        canvas.stroke_rect(edge, CASE_RADIUS, Stroke::solid(theme.colors.border, line));
+        canvas.stroke_rect(edge, CASE_RADIUS, Stroke::solid(theme.colors.line, line));
         for (part, color) in self.parts.iter().zip(colors) {
             let Some(part) = part else { continue };
             let place = Rect::new(
@@ -350,7 +350,6 @@ impl Draw for Face {
         canvas.fill_rect(rect, radius, Fill::Solid(face));
         if self.selected {
             let color = if self.enabled {
-                canvas.fill_rect(rect, radius, Fill::Solid(colors.accent_subtle));
                 colors.accent
             } else {
                 colors.text_muted
@@ -570,6 +569,7 @@ mod tests {
             .collect();
         assert_eq!(strokes.len(), 1);
         assert_eq!(strokes[0].1, theme.colors.accent);
+        assert_eq!(canvas.fill_colors(), [theme.colors.control; 3]);
         assert!(strokes[0].0.x > SIZE.width / 2.0, "the second tile");
     }
 

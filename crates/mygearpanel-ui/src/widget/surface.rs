@@ -18,7 +18,7 @@ pub enum SurfaceTone {
     Popup,
     /// A message that needs attention, tinted with the warning color.
     Warning,
-    /// A message about a failure, tinted with the danger color.
+    /// A message about a failure, on a color of its own.
     Danger,
 }
 
@@ -50,7 +50,7 @@ impl Draw for Surface {
             (SurfaceTone::Popup, _) => (colors.control, theme.radii.medium),
             (SurfaceTone::Sidebar, _) => (colors.sidebar, 0.0),
             (SurfaceTone::Warning, _) => (colors.warning_subtle, theme.radii.medium),
-            (SurfaceTone::Danger, _) => (colors.danger_subtle, theme.radii.medium),
+            (SurfaceTone::Danger, _) => (colors.failure_surface, theme.radii.medium),
         };
         canvas.fill_rect(rect, radius, Fill::Solid(color));
         if self.tone == SurfaceTone::Popup {

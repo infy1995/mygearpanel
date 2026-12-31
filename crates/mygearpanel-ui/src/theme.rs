@@ -294,8 +294,11 @@ pub struct Colors {
     pub control_hover: Color,
     /// A control being pressed.
     pub control_pressed: Color,
-    /// Thin borders around cards and controls.
-    pub border: Color,
+    /// The outline of a control, e.g. a secondary button or a field.
+    pub control_outline: Color,
+    /// A thin line that is no control: the grid of a chart, the edge of a swatch,
+    /// a small screen or the window, and the outline of a disabled control.
+    pub line: Color,
     /// Normal text and icons.
     pub text: Color,
     /// Secondary text and icons.
@@ -312,8 +315,12 @@ pub struct Colors {
     pub accent_hover: Color,
     /// Accent being pressed; also the start of accent gradients.
     pub accent_pressed: Color,
-    /// A faint accent tint behind selected or connected items.
-    pub accent_subtle: Color,
+    /// A chosen value that cannot be changed now.
+    pub selected_disabled: Color,
+    /// A key of a drawing that has a function, over the face of the key.
+    pub key_assigned: Color,
+    /// Such a key under the mouse.
+    pub key_assigned_hover: Color,
     /// A good state: charging, fully charged, a setting applied.
     pub success: Color,
     /// A state that needs attention soon, e.g. a low battery.
@@ -328,12 +335,18 @@ pub struct Colors {
     pub link: Color,
     /// Clickable text under the mouse.
     pub link_hover: Color,
+    /// Behind a message about a failure.
+    pub failure_surface: Color,
     /// Unfilled part of progress bars and gauges.
     pub track: Color,
     /// The scroll bar while the mouse is elsewhere.
     pub scroll_bar: Color,
     /// The keyboard focus ring.
     pub focus: Color,
+    /// The line of a chart while the battery is not used.
+    pub chart_rested: Color,
+    /// The battery level in the badge on the taskbar.
+    pub taskbar_level: Color,
 }
 
 /// The spacing scale: gaps and paddings come only from here.
@@ -521,7 +534,8 @@ impl Theme {
                 control: Color::from_hex(0x29_36_37),
                 control_hover: Color::from_hex(0x2e_3c_3d),
                 control_pressed: Color::from_hex(0x22_2e_2f),
-                border: Color::rgba(255, 255, 255, 0x17),
+                control_outline: Color::rgba(255, 255, 255, 0x17),
+                line: Color::rgba(255, 255, 255, 0x17),
                 text: Color::from_hex(0xf2_f2_f2),
                 text_muted: Color::from_hex(0x9c_a7_a7),
                 // Dark teal text: about 7.6:1 on the accent, well above the
@@ -532,18 +546,23 @@ impl Theme {
                 accent: Color::from_hex(0x2b_c4_c4),
                 accent_hover: Color::from_hex(0x4f_d3_d3),
                 accent_pressed: Color::from_hex(0x22_a7_a7),
-                accent_subtle: Color::rgba(0x2b, 0xc4, 0xc4, 0x2a),
+                selected_disabled: Color::rgba(0x2b, 0xc4, 0xc4, 0x2a),
+                key_assigned: Color::rgba(0x2b, 0xc4, 0xc4, 0x2a),
+                key_assigned_hover: Color::rgba(0x2b, 0xc4, 0xc4, 0x2a),
                 success: Color::from_hex(0x6c_c2_4a),
                 warning: Color::from_hex(0xe8_b3_39),
                 danger: Color::from_hex(0xef_64_61),
                 warning_subtle: Color::rgba(0xe8, 0xb3, 0x39, 0x24),
                 danger_subtle: Color::rgba(0xef, 0x64, 0x61, 0x24),
+                failure_surface: Color::rgba(0xef, 0x64, 0x61, 0x24),
                 link: Color::from_hex(0x5e_b1_ff),
                 link_hover: Color::from_hex(0x8c_c8_ff),
                 track: Color::from_hex(0x2f_3d_3e),
                 // About 3.4:1 on the window: seen, but quieter than a text.
                 scroll_bar: Color::from_hex(0x65_73_74),
                 focus: Color::from_hex(0xff_ff_ff),
+                chart_rested: Color::from_hex(0x9c_a7_a7),
+                taskbar_level: Color::from_hex(0x2b_c4_c4),
             },
             spacing: Spacing {
                 xs: 4.0,
@@ -746,11 +765,10 @@ mod tests {
             colors.background,
             colors.surface,
             colors.surface_hover,
+            // Also the detail line of a selected sidebar item.
             colors.control,
             colors.control_hover,
             colors.control_pressed,
-            // The detail line of a selected sidebar item.
-            blend(colors.accent_subtle, colors.sidebar),
         ] {
             let ratio = colors.text_muted.contrast(background);
 

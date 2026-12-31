@@ -1737,7 +1737,7 @@ fn style_title_bar(hwnd: HWND, theme: &Theme) {
         &to_colorref(theme.colors.background),
     );
     set_dwm_attribute(hwnd, DWMWA_TEXT_COLOR, &to_colorref(theme.colors.text));
-    let border = blend_over(theme.colors.border, theme.colors.background);
+    let border = blend_over(theme.colors.line, theme.colors.background);
     set_dwm_attribute(hwnd, DWMWA_BORDER_COLOR, &to_colorref(border));
 }
 

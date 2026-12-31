@@ -160,7 +160,7 @@ impl Draw for NavItemFace {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let colors = &theme.colors;
         let background = match (self.selected, state.pressed, state.hovered) {
-            (true, _, _) => Some(colors.accent_subtle),
+            (true, _, _) => Some(colors.control),
             (false, true, _) => Some(colors.background),
             (false, false, true) => Some(colors.surface),
             (false, false, false) => None,
@@ -258,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn nav_item_selected_paints_accent_subtle_and_accent_icon() {
+    fn nav_item_selected_paints_control_fill_and_accent_icon() {
         let theme = Theme::dark();
         let item = NavItem::<u8>::new(Glyph::MOUSE, "PRO X").selected(true);
 
@@ -274,7 +274,7 @@ mod tests {
             .collect();
         assert_eq!(
             fills[0],
-            (theme.radii.medium, Fill::Solid(theme.colors.accent_subtle))
+            (theme.radii.medium, Fill::Solid(theme.colors.control))
         );
         assert!(canvas.calls().iter().any(|call| matches!(
             call,

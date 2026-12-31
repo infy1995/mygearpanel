@@ -38,14 +38,19 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 | ----- | ------- |
 | `sidebar`, `background`, `surface` | three steps of depth: the sidebar rail, the window, cards. Content sits on `surface`; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `background` pressed |
-| `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab |
+| `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab and the selected sidebar item |
 | `track` | the unfilled part of sliders, progress bars and gauges |
 | `scroll_bar` | the scroll bar at rest; `text_muted` on a `track` under the mouse |
-| `border` | a rare thin outline (a focusable control that needs an edge); cards never use it. A switch that is off has a `text_muted` outline, because its track hardly differs from a card |
+| `control_outline` | the thin outline of a control that needs an edge: secondary buttons and fields; cards never use it. A switch that is off has a `text_muted` outline, because its track hardly differs from a card |
+| `line` | thin lines that are no control: the grid of a chart, the edge of a swatch, a small screen and the frame of the window; also the outline of a disabled control |
 | `accent` and its states | the brand color: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, the selected sidebar item's bar |
-| `accent_subtle` | a faint tint behind a selected or connected item, and on a key of a drawing that has a function (`PartTone::Tinted`) |
+| `selected_disabled` | the chosen value of a choice that cannot be changed now |
+| `key_assigned`, `key_assigned_hover` | a key of a drawing that has a function (`PartTone::Tinted`), painted over its face; a held key of a `PairScene` that does not arrive |
 | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
 | `success`, `warning`, `danger` (and `warning_subtle`, `danger_subtle`) | states with a meaning: charging or applied; needs attention soon; failed or critical |
+| `failure_surface` | the background of a banner about a failure |
+| `chart_rested` | the line of a `LevelChart` while the battery was not used |
+| `taskbar_level` | the level in the badge on the taskbar while the battery is neither low nor charging |
 | `link` | clickable text |
 | `focus` | the keyboard focus ring only |
 
@@ -90,7 +95,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Sidebar**: app name, the "Devices" caption, one `NavItem` per device
   (glyph, name, and a muted line with battery or state), Settings at the
   bottom. With more devices than fit, the list scrolls between the caption
-  and Settings, which stay in place. The selected item has the subtle accent fill and an accent bar on
+  and Settings, which stay in place. The selected item has the `control` fill and an accent bar on
   its left edge.
   Without devices a clickable line in the device list (search or devices
   icon) leads back to the main page.
