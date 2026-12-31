@@ -152,6 +152,7 @@ impl<Msg> NavItem<Msg> {
                 state: None,
                 is_selected: false,
                 is_tight: false,
+                is_beside_scroll_bar: false,
             },
             hint: None,
             on_click: None,
@@ -191,6 +192,7 @@ struct NavItemFace {
     state: Option<BarState>,
     is_selected: bool,
     is_tight: bool,
+    is_beside_scroll_bar: bool,
 }
 
 impl NavItemFace {
@@ -322,7 +324,14 @@ impl Draw for NavItemFace {
             LINE_HEIGHT,
         );
         let style = text_style(self.color(theme), theme);
-        self.name.paint(name, &style, canvas, theme);
+        // A name that would reach the scroll bar ends before it; a shorter one stays put.
+        let short = Rect {
+            width: (name.width - theme.spacing.xs).max(0.0),
+            ..name
+        };
+        let is_short = self.is_beside_scroll_bar && self.name.width(&style, canvas) > short.width;
+        self.name
+            .paint(if is_short { short } else { name }, &style, canvas, theme);
         if let Some(state) = &self.state {
             let line = Rect {
                 y: name.bottom(),
@@ -338,6 +347,10 @@ impl Draw for NavItemFace {
 
     fn show_tight(&mut self, is_tight: bool) {
         self.is_tight = is_tight;
+    }
+
+    fn show_beside_scroll_bar(&mut self, is_beside: bool) {
+        self.is_beside_scroll_bar = is_beside;
     }
 }
 

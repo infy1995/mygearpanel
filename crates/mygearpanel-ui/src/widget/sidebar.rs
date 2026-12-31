@@ -141,6 +141,54 @@ mod tests {
         assert_eq!(row.children()[0].rect().width, 300.0);
     }
 
+    /// Returns the place of every text of the items of a bar with `devices` whose names are
+    /// equal, so each has its number: a long name, and one short enough for any width.
+    fn numbered_texts(devices: usize, name: &str) -> Vec<(String, Rect)> {
+        let view = |(devices, name): &(usize, String)| {
+            let device = |index: usize| {
+                let picture = DevicePicture::new(PictureKind::Mouse);
+                let item = NavItem::device(picture, name.clone()).number(index + 1);
+                Element::from(item.on_click(index)).key(index)
+            };
+            let items = (0..*devices).map(device).collect();
+            let settings = NavItem::glyph(Glyph::SETTINGS, "Settings").on_click(SETTINGS);
+            let page = Element::column(Vec::new()).width(Length::Fill).scrollable();
+            Element::row(vec![Sidebar::new(items, settings).into(), page]).align(Align::Stretch)
+        };
+        let mut program = Program::new((devices, name.to_owned()), |_, _| {}, view, Theme::dark());
+        let mut text = RecordingCanvas::new();
+        program.resize(Size::new(880.0, 520.0), &mut text);
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        let texts = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::Text { text, rect, .. } if text != "Settings" => Some((text.clone(), *rect)),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    #[test]
+    fn sidebar_names_end_before_the_scroll_bar_of_a_list_that_scrolls() {
+        let long = "A name with far more letters than there is room for";
+        // The thumb begins 82 from the left edge.
+        for (devices, end) in [(2, 82.0), (10, 78.0)] {
+            let texts = numbered_texts(devices, long);
+            let numbers = texts.iter().filter(|(text, _)| text.starts_with('('));
+            let ends: Vec<f32> = numbers.map(|(_, rect)| rect.right()).collect();
+            assert!(!ends.is_empty(), "{texts:?}");
+            assert!(
+                ends.iter().all(|&right| (right - end).abs() < 0.01),
+                "{devices}: {ends:?}"
+            );
+        }
+        // What fits does not move to the side; the items only get closer to each other.
+        let place = |devices| {
+            let (text, rect) = numbered_texts(devices, "Pro")[0].clone();
+            (text, rect.x, rect.width)
+        };
+        assert_eq!(place(10), place(2));
+    }
+
     #[test]
     fn sidebar_items_are_80_wide_and_4_away_from_both_edges() {
         let (program, _) = bar(4, 520.0);

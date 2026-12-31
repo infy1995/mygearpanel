@@ -566,6 +566,13 @@ pub trait Draw {
         let _ = is_tight;
     }
 
+    /// Tells the element whether the scroll bar of the region around it lies over its right
+    /// end (see [`Element::scroll_at_edge`]), which it does while the content does not fit.
+    /// Every layout of such a region says it anew. Only what is painted may differ.
+    fn show_beside_scroll_bar(&mut self, is_beside: bool) {
+        let _ = is_beside;
+    }
+
     /// Returns the part of `rect` along which the mouse picks a value, for
     /// adjustable elements (see [`Element::on_adjust`]) and those
     /// whose parts are picked (see [`Element::on_pick`]).
@@ -1589,6 +1596,19 @@ impl<Msg> Element<Msg> {
         }
     }
 
+    /// Tells everything in the element whether a scroll bar lies over it (see
+    /// [`Draw::show_beside_scroll_bar`]).
+    fn show_beside_scroll_bar(&mut self, is_beside: bool) {
+        match &mut self.content {
+            Content::Leaf(draw) => draw.show_beside_scroll_bar(is_beside),
+            Content::Stack(stack) => {
+                for child in &mut stack.children {
+                    child.show_beside_scroll_bar(is_beside);
+                }
+            }
+        }
+    }
+
     /// Tells everything in the element whether it is tight (see [`Draw::show_tight`]).
     fn show_tight(&mut self, is_tight: bool) {
         for other in &mut self.room {
@@ -2378,6 +2398,10 @@ impl<Msg> Element<Msg> {
                 view: rect,
                 ..scroll
             });
+            if scroll.is_at_edge {
+                // Without the noise of adding up heights.
+                self.show_beside_scroll_bar(content > rect.height + 0.01);
+            }
             rect = Rect::new(
                 rect.x + left,
                 rect.y - scroll.offset,
