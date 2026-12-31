@@ -10,14 +10,16 @@ use mygearpanel_ui::widget::{Badge, Banner, Label, Tabs};
 use mygearpanel_ui::{Align, Element, Glyph, Length, Space, TextRole};
 
 use crate::app::{
-    DeviceSummary, DeviceTab, Model, Msg, asked_of_headset, controlled_lights, device_line,
-    full_name, has_low_battery, has_running_app, is_in_use, last_static_color, other_layer,
-    shown_debounce, shown_dpi_xy, shown_key_pairs, shown_keys, shown_lighting, shown_scroll_guard,
-    shown_sleep, shown_stored_light, shown_works,
+    DeviceSummary, DeviceTab, Model, Msg, ShownFailure, asked_of_headset, controlled_lights,
+    device_line, failure_message, full_name, has_low_battery, has_running_app, is_in_use,
+    last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs, shown_keys,
+    shown_lighting, shown_scroll_guard, shown_sleep, shown_stored_light, shown_works,
+    vendor_app_texts,
 };
 use crate::battery_page::{self, BatteryState};
 use crate::control::ControlConfig;
 use crate::controlled_keys::ControlledKeys;
+use crate::data_file::FileProblem;
 use crate::device_tab::{self, DeviceTabState};
 use crate::device_tabs::{tab_name, tabs_of};
 use crate::devices::{DeviceView, MacrosState};
@@ -33,8 +35,9 @@ use crate::snap_tap_page::{self, SnapTapState};
 use crate::stored_light_page::{self, KeysState, StoredState};
 use crate::stored_works::stored_keys_of;
 
-/// Returns the page of `device`, the selected one.
-pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
+/// Returns the parts of the page of `device`, the selected one: the [`banners`], and below
+/// them all that belongs to the device.
+pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
     let strings = model.strings();
     let view = model.device_views.get(model.selected_device);
     let profiles = view
@@ -75,7 +78,58 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     }
     // The same control of another device is another control: the keyboard
     // focus must not move there.
-    Element::column(sections).spacing(Space::L).key(&device.ids)
+    let page = Element::column(sections).spacing(Space::L).key(&device.ids);
+    let mut parts = banners(model);
+    parts.push(page);
+    parts
+}
+
+/// Returns the messages above the page of the selected device, or above the card that no
+/// device was found.
+pub(crate) fn banners(model: &Model) -> Vec<Element<Msg>> {
+    let strings = model.strings();
+    let apps = vendor_app_texts(model).into_iter();
+    let mut banners: Vec<Element<Msg>> = apps.map(|text| Banner::warning(text).into()).collect();
+    if let Some(problem) = model.file_problem {
+        let text = match problem {
+            FileProblem::Damaged => strings.file_damaged,
+            FileProblem::Unreadable => strings.file_unreadable,
+        };
+        banners.push(
+            Element::from(
+                Banner::warning(text).action(strings.dismiss, Msg::DismissFileProblem),
+            )
+            // The banner below has the same button.
+            .key("file problem"),
+        );
+    }
+    if let Some(problem) = model.app_problem {
+        let banner = Banner::danger(mouse_page::problem_text(problem, strings))
+            .action(strings.dismiss, Msg::DismissProblem);
+        // Its own button, whatever failures stand below it.
+        banners.push(Element::from(banner).key("app problem"));
+    }
+    banners.extend(failure_banners(model));
+    banners
+}
+
+/// Returns the messages about failures on the page of the selected device: its own, and
+/// those of devices that are not in the list.
+fn failure_banners(model: &Model) -> impl Iterator<Item = Element<Msg>> {
+    let strings = model.strings();
+    let selected = model.device_views.get(model.selected_device);
+    let selected = selected.map(|view| view.key);
+    let shows = move |shown: &&ShownFailure| {
+        let device = shown.failure.device;
+        selected == Some(device) || model.device_views.iter().all(|view| view.key != device)
+    };
+    model.failures.iter().filter(shows).map(move |shown| {
+        let device = shown.failure.device;
+        let banner = Banner::danger(failure_message(model, shown))
+            .action(strings.dismiss, Msg::DismissFailure(device));
+        // Each has the same button.
+        Element::from(banner).key(device)
+    })
 }
 
 fn tabs_bar(tabs: &[(String, Msg)], selected: usize) -> Option<Element<Msg>> {

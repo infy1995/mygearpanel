@@ -17,8 +17,8 @@ use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    Banner, BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon, IconTone,
-    Label, MapPick, NavItem, Picking, PictureKind, ProgressBar, Sidebar, Switch, is_low,
+    BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon, IconTone, Label,
+    MapPick, NavItem, Picking, PictureKind, ProgressBar, Sidebar, Switch, is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole, Theme};
 
@@ -2407,7 +2407,7 @@ fn failure_over(model: &mut Model, over: DeviceFailure) -> Effect {
 
 /// Returns the message about `shown`. It starts with the name of the device, because it can
 /// show on the pages of other devices once that one has left.
-fn failure_message(model: &Model, shown: &ShownFailure) -> String {
+pub(crate) fn failure_message(model: &Model, shown: &ShownFailure) -> String {
     let strings = model.strings();
     let mut views = model.device_views.iter();
     let view = views.find(|view| view.key == shown.failure.device);
@@ -2416,25 +2416,6 @@ fn failure_message(model: &Model, shown: &ShownFailure) -> String {
         Some(name) => (strings.failure_of_device)(name, &text),
         None => text,
     }
-}
-
-/// Returns the messages about failures on the page of the selected device: its own, and
-/// those of devices that are not in the list.
-fn failure_banners(model: &Model) -> impl Iterator<Item = Element<Msg>> {
-    let strings = model.strings();
-    let selected = model.device_views.get(model.selected_device);
-    let selected = selected.map(|view| view.key);
-    let shows = move |shown: &&ShownFailure| {
-        let device = shown.failure.device;
-        selected == Some(device) || model.device_views.iter().all(|view| view.key != device)
-    };
-    model.failures.iter().filter(shows).map(move |shown| {
-        let device = shown.failure.device;
-        let banner = Banner::danger(failure_message(model, shown))
-            .action(strings.dismiss, Msg::DismissFailure(device));
-        // Each has the same button.
-        Element::from(banner).key(device)
-    })
 }
 
 /// Shows `problem` of a saved file, unless a worse one is shown; `None` hides
@@ -3219,9 +3200,11 @@ fn shell(
     Element::row(vec![sidebar(model), content]).align(Align::Stretch)
 }
 
-fn main_page(model: &Model) -> Element<Msg> {
+/// Returns the messages about the running applications of vendors that concern the selected
+/// device.
+pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
     let strings = model.strings();
-    let mut sections = Vec::new();
+    let mut texts = Vec::new();
     let selected = model.device_views.get(model.selected_device);
     for &app in &model.running_vendor_apps {
         let show = match app {
@@ -3248,34 +3231,20 @@ fn main_page(model: &Model) -> Element<Msg> {
                 VendorApp::TurtleBeachSwarm => strings.turtle_beach_swarm_running,
                 VendorApp::CorsairIcue => strings.icue_running,
             };
-            sections.push(Banner::warning(text).into());
+            texts.push(text);
         }
     }
-    if let Some(problem) = model.file_problem {
-        let text = match problem {
-            FileProblem::Damaged => strings.file_damaged,
-            FileProblem::Unreadable => strings.file_unreadable,
-        };
-        sections.push(
-            Element::from(
-                Banner::warning(text).action(strings.dismiss, Msg::DismissFileProblem),
-            )
-            // The banner below has the same button.
-            .key("file problem"),
-        );
-    }
-    if let Some(problem) = model.app_problem {
-        let banner = Banner::danger(mouse_page::problem_text(problem, strings))
-            .action(strings.dismiss, Msg::DismissProblem);
-        // Its own button, whatever failures stand below it.
-        sections.push(Element::from(banner).key("app problem"));
-    }
-    sections.extend(failure_banners(model));
-    if model.devices.is_empty() {
+    texts
+}
+
+fn main_page(model: &Model) -> Element<Msg> {
+    let sections = if let Some(device) = model.devices.get(model.selected_device) {
+        device_page::view(model, device)
+    } else {
+        let mut sections = device_page::banners(model);
         sections.push(empty_devices_card(model));
-    } else if let Some(device) = model.devices.get(model.selected_device) {
-        sections.push(device_page::view(model, device));
-    }
+        sections
+    };
     // Every device and every tab, so nothing jumps between them.
     let width = if model.devices.is_empty() {
         text_page_width
