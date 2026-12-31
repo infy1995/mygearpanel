@@ -15,7 +15,7 @@ use crate::stored_light_page::stored_effects;
 use crate::stored_works::stored_keys_of;
 
 /// A tab shown for the selected device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DeviceTab {
     /// Sensitivity and lift-off distance of a mouse.
     #[default]

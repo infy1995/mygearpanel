@@ -96,6 +96,12 @@ know nothing about devices, and the drivers know nothing about windows. Only
     element with `Element::kept_in_view` at the first layout in a window with a size, when
     that is another element than before and when the window gets lower, and on no other
     rebuild; a picture without a `Program` (`render_to_png`) does not scroll to it.
+    How far a region is scrolled belongs to its number in the tree and to its name
+    (`Element::scroll_name`): with another name it starts at its top. The name alone is
+    no cause to scroll to the element kept in view. The page of the app names its open tab
+    and device (`shown_on_page`). The name is no key, so the focus outlives it. Only where
+    another name puts its element out of view it is dropped: Enter must not act on something
+    that the user has not seen on this page. A resize that does so leaves the focus.
     `Draw::show_pointed` tells an element whether the user points at its control, so the
     preview on a tile (`Tile::moving`) needs a timer only then.
     A popup is no child of its element, so walks through `Element::children` do not see it. One

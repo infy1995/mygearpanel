@@ -724,6 +724,10 @@ struct Scroll {
     is_at_edge: bool,
     /// See [`Element::under_head`].
     is_under_head: bool,
+    /// See [`Element::scroll_on_surface`].
+    is_on_surface: bool,
+    /// See [`Element::scroll_name`].
+    name: Option<u64>,
 }
 
 impl<Msg> Element<Msg> {
@@ -890,6 +894,38 @@ impl<Msg> Element<Msg> {
     pub fn scroll_at_edge(mut self) -> Self {
         if let Some(scroll) = &mut self.scroll {
             scroll.is_at_edge = true;
+        }
+        self
+    }
+
+    /// Returns the [scrolling region](Self::scrollable) with the soft end of its content in
+    /// the tone of a surface, for a region that lies on one and not on the background of the
+    /// window.
+    #[must_use]
+    pub fn scroll_on_surface(mut self) -> Self {
+        if let Some(scroll) = &mut self.scroll {
+            scroll.is_on_surface = true;
+        }
+        self
+    }
+
+    /// Returns the [scrolling region](Self::scrollable) with the `name` of what it shows,
+    /// e.g. the open tab. [`Program`](crate::Program) keeps how far a region is scrolled
+    /// while the name stays the same; what has another name starts at its top. Without a
+    /// name only the place of the region among the others counts.
+    ///
+    /// This is no [key](Self::key): the elements inside stay the same ones, so the keyboard
+    /// focus outlives another name, unless its element is then out of view.
+    ///
+    /// Only what scrolls has such a name, so call it after `scrollable`.
+    #[must_use]
+    pub fn scroll_name(mut self, name: impl Hash) -> Self {
+        debug_assert!(
+            self.scroll.is_some(),
+            "an element has a name but does not scroll: call scroll_name after scrollable"
+        );
+        if let Some(scroll) = &mut self.scroll {
+            scroll.name = Some(hash_of(&name));
         }
         self
     }
@@ -1697,6 +1733,7 @@ impl<Msg> Element<Msg> {
                 content: self.rect.height,
                 offset: viewport.y - self.rect.y,
                 is_at_edge: false,
+                is_on_surface: false,
             }];
         }
         let scrolls = regions.into_iter().filter_map(|region| region.scroll);
@@ -1705,8 +1742,21 @@ impl<Msg> Element<Msg> {
             content: scroll.content,
             offset: scroll.offset,
             is_at_edge: scroll.is_at_edge,
+            is_on_surface: scroll.is_on_surface,
         };
         scrolls.map(bar).collect()
+    }
+
+    /// Returns the [name](Self::scroll_name) of every region, in the order of
+    /// [`Element::regions`]. A page without regions scrolls as a whole and has one without a
+    /// name.
+    pub(crate) fn scroll_names(&self) -> Vec<Option<u64>> {
+        let regions = self.regions();
+        if regions.is_empty() {
+            return vec![None];
+        }
+        let scrolls = regions.into_iter().filter_map(|region| region.scroll);
+        scrolls.map(|scroll| scroll.name).collect()
     }
 
     /// Sets how far each of the [`Element::regions`] is scrolled up, in the
@@ -3454,6 +3504,15 @@ mod tests {
         // Also where the content of the region would be without the head.
         let point = head.rect().center();
         assert_eq!(page.hit_test(point), Some(head.id()));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "has a name but does not scroll")]
+    fn element_named_before_it_scrolls_panics() {
+        let _ = Element::column(vec![block(10.0, 10.0)])
+            .scroll_name("Lighting")
+            .scrollable();
     }
 
     #[test]

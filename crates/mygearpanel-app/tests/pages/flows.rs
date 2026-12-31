@@ -69,6 +69,7 @@ mod macro_replay;
 mod mouse_buttons;
 mod profiles;
 mod programmed_keys;
+mod scroll_offset;
 mod snap_tap;
 mod stored_keys;
 mod stored_macros;

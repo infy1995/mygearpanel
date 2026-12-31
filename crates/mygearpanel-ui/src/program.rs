@@ -336,6 +336,8 @@ pub struct Program<Model, Msg> {
     /// How far each scrolling region is scrolled up, in tree order. A page
     /// without regions scrolls as a whole and has one entry.
     scrolls: Vec<f32>,
+    /// What each of `scrolls` belongs to (see [`Element::scroll_name`]).
+    scroll_names: Vec<Option<u64>>,
     /// The element kept in view (see [`Element::kept_in_view`]) and the height of the
     /// window, both as of the last layout in a window with a size.
     kept: (Option<Identity>, f32),
@@ -405,6 +407,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             root,
             viewport: Size::ZERO,
             scrolls: Vec::new(),
+            scroll_names: Vec::new(),
             kept: (None, 0.0),
             pointer: None,
             interaction: Interaction::default(),
@@ -789,7 +792,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if let Some(owner) = self.open_hint_owner() {
             self.root.set_hint(Some(owner));
         }
-        self.arrange(text);
+        let others = self.arrange(text);
         // The numbers are new, so the focus looks for the same control. So does what is under
         // the mouse, until `settle` knows better, or its preview would start anew.
         let before = self.focused;
@@ -797,6 +800,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if let Some(owner) = left_menu {
             self.keep_focus_near_menu(owner);
         }
+        self.drop_unseen_focus(&others);
         self.interaction.hovered = hovered.and_then(|identity| self.root.find_identity(identity));
         self.show_picture();
         // So does a press, or a drag would end when something appears before
@@ -1894,8 +1898,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Lays the tree out, which gives the elements their numbers, and scrolls to the one
     /// that is kept in view when there is a cause.
-    fn arrange(&mut self, text: &mut dyn TextMeasure) {
+    ///
+    /// Returns the numbers of the regions that show something else than before.
+    fn arrange(&mut self, text: &mut dyn TextMeasure) -> Vec<usize> {
+        let others = self.forget_other_offsets();
         self.lay_out(text);
+        if !others.is_empty() {
+            self.hold_bar_again();
+        }
         if let Some((region, scroll)) = self.scroll_to_kept()
             && let Some(offset) = self.scrolls.get_mut(region)
         {
@@ -1903,6 +1913,36 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             self.lay_out(text);
             self.hold_bar_again();
         }
+        others
+    }
+
+    /// Forgets how far each region was scrolled that shows something else now (see
+    /// [`Element::scroll_name`]) and returns their numbers.
+    fn forget_other_offsets(&mut self) -> Vec<usize> {
+        let names = self.root.scroll_names();
+        let before = mem::replace(&mut self.scroll_names, names);
+        let mut others = Vec::new();
+        let names = self.scroll_names.iter().zip(&before).enumerate();
+        for (offset, (region, (name, before))) in self.scrolls.iter_mut().zip(names) {
+            if name != before {
+                *offset = 0.0;
+                others.push(region);
+            }
+        }
+        others
+    }
+
+    /// Drops the focus of an element that is out of view in one of `regions`, which show
+    /// something else now: Enter must not act on what the user does not see.
+    fn drop_unseen_focus(&mut self, regions: &[usize]) {
+        self.focused = self.focused.filter(|&id| {
+            let region = self.region_of(id).filter(|region| regions.contains(region));
+            let rect = self.root.find(id).map(Element::rect);
+            region.zip(rect).is_none_or(|(region, rect)| {
+                let view = self.view_of(region);
+                rect.intersection(view).is_some()
+            })
+        });
     }
 
     /// Returns the region with the element that is kept in view (see
@@ -5524,6 +5564,191 @@ mod tests {
             let width = |bar: ScrollBar| bar.thumb(theme).width;
             assert_eq!([width(edge), width(usual)], [8.0, 12.0]);
             assert_eq!(edge.thumb(theme).right(), 88.0);
+        }
+    }
+
+    /// A list without a name beside a page that says by a name what it shows (see
+    /// [`Element::scroll_name`]). Each is 400 DIPs higher than the window.
+    mod named_region {
+        use super::*;
+
+        #[derive(Debug, Clone, Copy, Default)]
+        struct Shown {
+            name: Option<&'static str>,
+            /// Whether the end of the page is kept in view.
+            keeps_end: bool,
+        }
+
+        type Page = Program<Shown, Shown>;
+
+        const WINDOW: Size = Size::new(200.0, 100.0);
+
+        fn block(height: f32) -> Element<Shown> {
+            Element::leaf(Block).height(Length::Fixed(height))
+        }
+
+        fn view(shown: &Shown) -> Element<Shown> {
+            let list = Element::column(vec![block(500.0)])
+                .width(Length::Fixed(50.0))
+                .scrollable();
+            let end = block(20.0).key("end").on_click(*shown);
+            let end = if shown.keeps_end {
+                end.kept_in_view()
+            } else {
+                end
+            };
+            let tab = block(20.0).key("tab").on_click(Shown {
+                name: Some("other"),
+                ..*shown
+            });
+            let page = Element::column(vec![tab, block(460.0), end])
+                .width(Length::Fill)
+                .scrollable()
+                .scroll_on_surface();
+            let page = match shown.name {
+                Some(name) => page.scroll_name(name),
+                None => page,
+            };
+            Element::row(vec![list, page]).align(Align::Stretch)
+        }
+
+        /// Returns a page called `name`, with the list scrolled by one step of the wheel
+        /// and the page by two.
+        fn scrolled(name: Option<&'static str>) -> (Page, RecordingCanvas) {
+            let mut text = RecordingCanvas::new();
+            let shown = Shown {
+                name,
+                ..Shown::default()
+            };
+            let update = |shown: &mut Shown, msg| *shown = msg;
+            let mut program = Program::new(shown, update, view, Theme::dark());
+            program.resize(WINDOW, &mut text);
+            for (x, notches) in [(10.0, -1.0), (100.0, -2.0)] {
+                program.handle(InputEvent::PointerMoved(Point::new(x, 50.0)), &mut text);
+                program.handle(InputEvent::Wheel { notches }, &mut text);
+            }
+            assert_eq!(program.scrolls(), [WHEEL_STEP, 2.0 * WHEEL_STEP]);
+            (program, text)
+        }
+
+        #[test]
+        fn region_with_another_name_starts_at_its_top_and_the_others_stay() {
+            for (before, now) in [
+                (Some("one"), Some("other")),
+                (None, Some("one")),
+                (Some("one"), None),
+            ] {
+                let (mut program, mut text) = scrolled(before);
+
+                let shown = Shown {
+                    name: now,
+                    ..Shown::default()
+                };
+                program.dispatch(shown, &mut text);
+
+                assert_eq!(program.scrolls(), [WHEEL_STEP, 0.0], "{before:?} {now:?}");
+                let page = program.root().regions()[1];
+                assert_eq!(page.rect().y, 0.0, "it is painted there too");
+            }
+        }
+
+        #[test]
+        fn region_with_the_same_name_keeps_its_offset() {
+            for name in [None, Some("one")] {
+                let (mut program, mut text) = scrolled(name);
+                let before = program.scrolls().to_vec();
+
+                program.dispatch(*program.model(), &mut text);
+                assert_eq!(program.scrolls(), before, "{name:?}");
+                program.resize(Size::new(300.0, 150.0), &mut text);
+                assert_eq!(program.scrolls(), before, "{name:?}");
+                program.resize(WINDOW, &mut text);
+                assert_eq!(program.scrolls(), before, "{name:?}");
+            }
+        }
+
+        #[test]
+        fn name_of_a_region_leaves_the_focus_where_it_is() {
+            let (mut program, mut text) = scrolled(Some("one"));
+            let name_of = |program: &Page| program.focused.and_then(|id| program.root.identity(id));
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+            let tab = name_of(&program);
+            assert!(tab.is_some());
+            // The tab stays in view in part.
+            program.handle(InputEvent::Wheel { notches: -0.25 }, &mut text);
+            assert!(program.scrolls()[1] > 0.0);
+
+            program.handle(InputEvent::Key(Key::Activate), &mut text);
+
+            assert_eq!(program.model().name, Some("other"));
+            assert_eq!((name_of(&program), program.scrolls()[1]), (tab, 0.0));
+            program.handle(InputEvent::Key(Key::Tab), &mut text);
+            assert_eq!(program.scrolls()[1], 400.0, "the focus still scrolls");
+        }
+
+        /// Something unseen would act on Enter.
+        #[test]
+        fn focus_that_a_region_with_another_name_puts_out_of_view_is_dropped() {
+            let (mut program, mut text) = scrolled(Some("one"));
+            for _ in 0..2 {
+                program.handle(InputEvent::Key(Key::Tab), &mut text);
+            }
+            let end = program.focused.unwrap();
+            assert_eq!(
+                program.scrolls()[1],
+                400.0,
+                "the end of the page is in view"
+            );
+
+            let same = *program.model();
+            program.dispatch(same, &mut text);
+            assert_eq!(program.focused, Some(end), "it shows the same");
+            let shown = Shown {
+                name: Some("other"),
+                ..Shown::default()
+            };
+            program.dispatch(shown, &mut text);
+
+            assert_eq!((program.focused, program.scrolls()[1]), (None, 0.0));
+        }
+
+        #[test]
+        fn element_kept_in_view_is_shown_in_a_region_with_another_name() {
+            let (mut program, mut text) = scrolled(Some("one"));
+
+            let shown = Shown {
+                name: Some("other"),
+                keeps_end: true,
+            };
+            program.dispatch(shown, &mut text);
+
+            assert_eq!(program.scrolls(), [WHEEL_STEP, 400.0]);
+        }
+
+        #[test]
+        fn held_scroll_bar_of_a_region_with_another_name_does_not_jump_back() {
+            let (mut program, mut text) = scrolled(Some("one"));
+            let thumb = program.bars()[1].thumb(program.theme()).center();
+            program.handle(InputEvent::PointerPressed(thumb), &mut text);
+            assert!(program.held_bar.is_some());
+
+            let shown = Shown {
+                name: Some("other"),
+                ..Shown::default()
+            };
+            program.dispatch(shown, &mut text);
+            program.handle(InputEvent::PointerMoved(thumb), &mut text);
+
+            assert!(program.scrolls()[1].abs() < 0.01);
+        }
+
+        #[test]
+        fn scroll_bar_knows_the_ground_of_its_region() {
+            let (program, _) = scrolled(None);
+
+            let grounds: Vec<_> = program.bars().iter().map(|bar| bar.is_on_surface).collect();
+
+            assert_eq!(grounds, [false, true]);
         }
     }
 
