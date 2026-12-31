@@ -503,6 +503,13 @@ product string of its HID collections is empty. All of this was observed on 2026
   its time change. The level rose by one point in two to four minutes with the cable, and
   stayed the same for some minutes without it. It did not jump when the cable was pulled out,
   nor within a minute and a half after it was plugged in again.
+- **No firmware version.** Read once on 2026-12-31 [O]: the standard device information service
+  (`0x180A`) answers with the placeholders of a template, "Firmware Revision" (`0x2A26`),
+  "Hardware Revision" (`0x2A27`), "Model Number" (`0x2A24`) and "Manufacturer Name" (`0x2A29`).
+  Only the software revision (`0x2A28`) holds a value, "2024.07.26 SVN0138"; the PnP ID
+  (`0x2A50`) has the same `0x0138` as its product version. That is not the 1.25 of the
+  device info, probably the version of the Bluetooth part alone, so the driver tells none. The
+  serial number (`0x2A25`) and the system ID (`0x2A23`) were not read.
 - **When the switch leaves Bluetooth** its HID collections are gone from Windows within about
   2 seconds. When it comes back, a listener that was kept gets the notifications again.
 
