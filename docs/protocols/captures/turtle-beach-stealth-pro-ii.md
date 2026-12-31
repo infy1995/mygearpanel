@@ -6,16 +6,18 @@ Requests and answers recorded from the owner's Stealth Pro II. Meaning and
 sources: [turtle-beach.md](../turtle-beach.md). Tests copy bytes from here as
 arrays, with a `// capture:` comment naming the entry.
 
-- Date: 2026-12-25.
+- Date: 2026-12-25; "Firmware versions" 2026-12-31.
 - Tool: USBPcap 1.5.4.0, only the port of the transmitter.
 - Connection: USB transmitter (`10F5:2287`), interface 3, collection `FF13`
   usage `0x0001`.
-- Firmware: not recorded.
+- Firmware: not recorded on 2026-12-25; headset and transmitter 4.107.703 on 2026-12-31
+  ("Firmware versions").
 - Software running alongside: Swarm II; it sent every request below.
-- Requests sent: reads, and writes of the settings named below. Every value
-  was put back afterwards.
+- Requests sent on 2026-12-25: reads, and writes of the settings named below. Every value
+  was put back afterwards. On 2026-12-31: see "Firmware versions".
 - Left out: the name of the headset (`xx`), and the records `Inf`, `BT` and
-  `TX1` to `TX4` except for `control`, because they hold device addresses.
+  `TX1` to `TX4` except for `control` and what "Firmware versions" shows, because they hold
+  device addresses.
 
 ## Bytes
 
@@ -291,4 +293,24 @@ Answers to reads:
 {"OR":"AQG","KVP":{"1200":"0","1210":"1","1220":"0","1230":"0","1240":"0","1250":"0","1260":"0","1270":"0","1280":"0","1290":"0","12a0":"0","12b0":"0","12c0":"Signature Sound"}}
 {"OR":"AQM","KVP":{"1300":"0","1310":"1","1320":"0","1330":"0","1340":"0","1350":"0","1360":"0","1370":"0","1380":"0","1390":"0","13a0":"0","13b0":"0","13c0":"Signature Sound"}}
 {"OR":"TX1","KVP":{"400":{"info":[left out],"control":["0","100","100"]}}}
+```
+
+## Firmware versions
+
+Recorded 2026-12-31 while Swarm II started and connected to the headset. It shows V4.107.703
+for the headset and for the transmitter. The recording was deleted afterwards, because it held
+device addresses. On its start Swarm II read every record and wrote one setting, `500` from 0
+to 1; this was not put back.
+
+Read of `Inf`, with the message ID (`mm`) and the token (`tt`) left out:
+
+```text
+> 48 01 mm mm tt tt tt tt tt tt tt tt 61 00 53 49 6e 66
+```
+
+The answers to the reads of `Inf` and `TX1`. What is not needed for the versions is left out:
+
+```text
+{"OR":"Inf","KVP":{"100":[vendor ID],"110":"2289","120":[left out],"130":"4.107.703.0","140":[left out],"150":[left out],"160":[left out]}}
+{"OR":"TX1","KVP":{"400":{"info":[[left out],[left out],[left out],[left out],[left out],"10F5","2287","4.107.703.0"],"control":[left out]}}}
 ```
