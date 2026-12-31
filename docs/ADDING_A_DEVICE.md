@@ -227,7 +227,9 @@ returned by `Device::keyboard_layout`:
 
 - Take the common keys from `FullSizeKeys` in `mygearpanel-core` and add what is
   different: the row of the space bar, extra keys and lights. A roller or another
-  part without a light goes into `scenery`, a small screen into `screen`.
+  part without a light goes into `scenery`, a small screen into `screen`. A label too
+  long for a key of its width gets shorter forms (`KeyboardPart::shorter`); a test in
+  `crates/mygearpanel-win/src/text.rs` says what each key shows at which width.
 - Take the places as plain facts from photos or the manual of the maker, never
   from the table of another project. Write their sources and what was not
   compared with the real keyboard into the protocol notes.

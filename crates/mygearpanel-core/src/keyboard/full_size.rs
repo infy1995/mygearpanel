@@ -73,11 +73,11 @@ impl FullSizeKeys {
             key(39, "0", letters + 1000, y),
             key(45, "-", letters + 1100, y),
             key(46, "=", letters + 1200, y),
-            KeyboardPart::key(42, "Back", letters + 1300, y, 200, 100),
+            KeyboardPart::key(42, "Back", letters + 1300, y, 200, 100).shorter(&["Bsp"]),
             key(73, "Ins", arrows, y),
-            key(74, "Home", arrows + 100, y),
-            key(75, "PgUp", arrows + 200, y),
-            key(83, "Num", numbers, y),
+            key(74, "Home", arrows + 100, y).shorter(&["Hom", "Hm"]),
+            key(75, "PgUp", arrows + 200, y).shorter(&["PgU"]),
+            key(83, "Num", numbers, y).shorter(&["Nm"]),
             key(84, "/", numbers + 100, y),
             key(85, "*", numbers + 200, y),
             key(86, "-", numbers + 300, y),
@@ -106,7 +106,7 @@ impl FullSizeKeys {
             KeyboardPart::key(49, "\\", letters + 1350, y, 150, 100),
             key(76, "Del", arrows, y),
             key(77, "End", arrows + 100, y),
-            key(78, "PgDn", arrows + 200, y),
+            key(78, "PgDn", arrows + 200, y).shorter(&["PgD"]),
             key(95, "7", numbers, y),
             key(96, "8", numbers + 100, y),
             key(97, "9", numbers + 200, y),
@@ -119,7 +119,7 @@ impl FullSizeKeys {
     pub const fn home_row(self) -> [KeyboardPart; 16] {
         let (y, letters, numbers) = (self.digits + 200, self.letters, self.numbers);
         [
-            KeyboardPart::key(57, "Caps", letters, y, 175, 100),
+            KeyboardPart::key(57, "Caps", letters, y, 175, 100).shorter(&["Cap"]),
             key(4, "A", letters + 175, y),
             key(22, "S", letters + 275, y),
             key(7, "D", letters + 375, y),
@@ -131,7 +131,7 @@ impl FullSizeKeys {
             key(15, "L", letters + 975, y),
             key(51, ";", letters + 1075, y),
             key(52, "'", letters + 1175, y),
-            KeyboardPart::key(40, "Enter", letters + 1275, y, 225, 100),
+            KeyboardPart::key(40, "Enter", letters + 1275, y, 225, 100).shorter(&["Ent"]),
             key(92, "4", numbers, y),
             key(93, "5", numbers + 100, y),
             key(94, "6", numbers + 200, y),
@@ -145,7 +145,7 @@ impl FullSizeKeys {
         let y = self.digits + 300;
         let (letters, arrows, numbers) = (self.letters, self.arrows, self.numbers);
         [
-            KeyboardPart::key(shifts[0].0, "Shift", letters, y, 225, 100),
+            KeyboardPart::key(shifts[0].0, "Shift", letters, y, 225, 100).shorter(&["Shf"]),
             key(29, "Z", letters + 225, y),
             key(27, "X", letters + 325, y),
             key(6, "C", letters + 425, y),
@@ -156,7 +156,7 @@ impl FullSizeKeys {
             key(54, ",", letters + 925, y),
             key(55, ".", letters + 1025, y),
             key(56, "/", letters + 1125, y),
-            KeyboardPart::key(shifts[1].0, "Shift", letters + 1225, y, 275, 100),
+            KeyboardPart::key(shifts[1].0, "Shift", letters + 1225, y, 275, 100).shorter(&["Shf"]),
             key(82, "↑", arrows + 100, y),
             key(89, "1", numbers, y),
             key(90, "2", numbers + 100, y),
@@ -189,6 +189,7 @@ const fn key(id: u8, label: &'static str, x: u16, y: u16) -> KeyboardPart {
 mod tests {
     use std::collections::BTreeSet;
 
+    use super::super::PartLabel;
     use super::*;
 
     #[test]
@@ -212,5 +213,35 @@ mod tests {
         // A US keyboard has 104 keys, 8 of them in the row of the space bar.
         assert_eq!(ids.len(), 96);
         assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), 96);
+    }
+
+    #[test]
+    fn full_size_keys_with_a_long_label_have_shorter_ones() {
+        let keys = FullSizeKeys {
+            letters: 0,
+            arrows: 1525,
+            numbers: 1850,
+            function: 0,
+            digits: 125,
+        };
+        let parts: Vec<KeyboardPart> = keys
+            .digit_row()
+            .into_iter()
+            .chain(keys.upper_row())
+            .collect();
+
+        for (label, shorter) in [
+            ("Home", &["Hom", "Hm"][..]),
+            ("Back", &["Bsp"]),
+            ("Num", &["Nm"]),
+            ("PgUp", &["PgU"]),
+            ("PgDn", &["PgD"]),
+            ("Ins", &[]),
+        ] {
+            let part = parts
+                .iter()
+                .find(|part| part.label == PartLabel::Printed(label));
+            assert_eq!(part.map(|part| part.short), Some(shorter), "{label}");
+        }
     }
 }

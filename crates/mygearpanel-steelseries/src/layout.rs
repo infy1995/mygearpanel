@@ -44,10 +44,10 @@ const MEDIA_KEY: Place = Place {
 
 const BOTTOM: u16 = KEYS.bottom();
 const BOTTOM_LEFT: &[KeyboardPart] = &[
-    KeyboardPart::key(0xE0, "Ctrl", 0, BOTTOM, 125, 100),
+    KeyboardPart::key(0xE0, "Ctrl", 0, BOTTOM, 125, 100).shorter(&["Ctl"]),
     KeyboardPart::key(0xE3, "Win", 125, BOTTOM, 125, 100),
     KeyboardPart::key(0xE2, "Alt", 250, BOTTOM, 125, 100),
-    KeyboardPart::key(0x2C, "Space", 375, BOTTOM, 625, 100),
+    KeyboardPart::key(0x2C, "Space", 375, BOTTOM, 625, 100).shorter(&["Spc"]),
     KeyboardPart::key(0xE6, "Alt", 1000, BOTTOM, 125, 100),
     KeyboardPart::key(0xE7, "Win", 1125, BOTTOM, 125, 100),
     // The SteelSeries key, which has the logo of the maker on it.
@@ -55,7 +55,7 @@ const BOTTOM_LEFT: &[KeyboardPart] = &[
         kind: PartKind::Fixed,
         ..KeyboardPart::key(0xF0, "SS", 1250, BOTTOM, 125, 100)
     },
-    KeyboardPart::key(0xE4, "Ctrl", 1375, BOTTOM, 125, 100),
+    KeyboardPart::key(0xE4, "Ctrl", 1375, BOTTOM, 125, 100).shorter(&["Ctl"]),
 ];
 
 /// The original full-size Apex Pro.

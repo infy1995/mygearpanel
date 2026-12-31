@@ -40,6 +40,7 @@ control has in which state is in [States](#states).
 | ------- | ----- | ------- |
 | Surfaces | `background` | the window, also behind the bar with the devices: the two are one, without a line between them |
 | | `surface`, `surface_hover` | a card, and a clickable card under the mouse. Content sits on a card; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
+| | `drawing_ground` | the body of a drawing of a device, darker than the window, with a `line` outline; what a drawing leaves free between and beside its parts |
 | Controls | `control`, `control_hover`, `control_pressed` | what the user operates on a card. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
 | | `control_outline` | the outline of a control without a fill; cards never have one |
 | | `track` | the unfilled part of sliders, gauges and equalizer bands |
@@ -84,25 +85,25 @@ A state changes the look like this; "-" means that there is no such state.
 | Thumb and filled part of a slider or an equalizer | `accent` | thumb `accent_hover` | thumb `accent_pressed` | - | `mark_quiet` | - |
 | Filled bars of `Steps` | `accent` | `accent_hover` | `accent_pressed` | - | `text_muted` | - |
 | Key of a drawing (`PartTone::Plain`) | `control`, `text` | `control_hover` | `background` | picked key | `control`, `text_muted` | - |
-| Quiet key (`PartTone::Dim`) | `surface` mixed with `control` by 0.4, `text_muted` | `control_hover` | `background` | picked key | the face of rest, `text_muted` | - |
+| Quiet key (`PartTone::Dim`) | `drawing_ground` mixed with `control` by 0.62, `text_muted` | `control_hover` | `background` | picked key | the face of rest, `text_muted` | - |
 | Key with a function | `key_assigned`, `text` | `key_assigned_hover` | `background` | picked key | `control`, `text_muted` | - |
 | Picked key without a light | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `control`, `text_muted` outline inside |
-| Key with a light | dark face tinted by the light | lighter face, `text_muted` outline inside | `background` | `focus` outline inside | face `control`, `text_muted` | `text_muted` outline inside |
+| Key with a light | `drawing_ground` mixed with `control` by 0.62, tinted by the light, no channel darker than without | lighter face, `text_muted` outline inside | `background` | `focus` outline inside | face `control`, `text_muted` | `text_muted` outline inside |
 | Light strip or ring of a drawing | its light | `text_muted` ring outside | - | `focus` ring outside | light faded | `text_muted` ring outside |
 | `ColorSwatch` | the color with a `line` edge (`text_muted` where the card would hide it) | `text_muted` outline inside | as hover | smaller, `focus` ring outside, check mark | color faded | smaller, color faded, `text_muted` ring outside |
 | Handle of a `GradientBar` | its color, white ring with a dark edge | and `text_muted` ring outside | - | and `focus` ring outside | faded, `text_muted` in place of the white | faded, and `text_muted` ring outside |
 
 Rings and outlines are `focus_width` wide. A ring outside has a gap of the same
-width: the gap of a swatch, handle or light strip is painted in `background`, or
-the ring would melt into a white light. On a drawing all gaps are painted
-first, then all rings, then all lights. A key with a light has its outline
-inside its edge, without a gap, because keys lie too close for one. A color
-field and its strip mark their color like a handle at rest.
+width: the gap of a swatch or handle is painted in `background`, of a light strip
+on a drawing in `drawing_ground`, or the ring would melt into a white light. On a
+drawing all gaps are painted first, then all rings, then all lights. A key with a
+light has its outline inside its edge, without a gap, because keys lie too close
+for one. A color field and its strip mark their color like a handle at rest.
 
 The **keyboard focus** is a `focus` ring outside the element, with a gap that
 shows what is behind; in joined choices the gap is `control_pressed`, so the
 ring does not melt into the chosen value beside it; on a drawing it is
-`surface`, and the ring lies outside every outline of the part; on a link it
+`drawing_ground`, and the ring lies outside every outline of the part; on a link it
 lies around the face that the link has under the mouse; on an item of a menu it
 lies inside the edge, because the items touch each other and nearly the outline.
 
@@ -115,6 +116,7 @@ the mouse.
 
 - `radii.medium`: controls, tiles, banners and focus rings. `radii.large`:
   cards, items of the bar with the devices, popups and the badge on the taskbar.
+  `radii.drawing`: the body of a drawing.
   `radii.small`: values inside a trough, keys and other small parts.
   `radii.full`: round ends (tabs, progress bars, switches, tracks).
 - Buttons, choices, tabs, fields and swatches are `control_height` high, with
@@ -153,6 +155,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the content panel. The page and the list in the bar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no bar.
+  Another device, another tab and Settings open at their top; a choice, a message or
+  another size of the window leaves the page where it is (`Element::scroll_name`).
 - **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
   line `head_height` high that stays in view while the page scrolls below it
   (`Element::under_head`). It begins and ends in line with the cards, and the wheel over it
@@ -185,7 +189,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   one that does it is a secondary button at the right of it. Its right end may lie where the
   item was, so a double click on the item must not reach it: `Menu::question` sees to that.
 - **Scroll bar**: while something does not fit, a slim bar at its right edge
-  shows that and where one is, and what goes on below ends in a soft fade.
+  shows that and where one is, and what goes on below ends in a soft fade to the
+  tone of the ground (`Element::scroll_on_surface` where the region lies on a surface).
   Every region gets both by itself. The bar is always seen then, not only under
   the mouse, and lies in the margin (`Element::scroll_at_edge` where the content comes
   close to the edge), so nothing moves when it comes or goes. It can be
@@ -290,6 +295,20 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   A button that asks for confirmation never has the confirming button at its
   own place: a double click must not answer the question. The exception is a
   menu, where the question keeps a double click away (`Menu::question`).
+- **The body of a drawing**: the parts lie on a body of `drawing_ground`
+  (`PartMap::body`), as wide as the drawing. It reaches 45 units of the layout (a
+  letter key is 100) beyond the keys, on a keyboard with lights on its edge 20
+  beyond those. Units, not DIPs, so a drawing has one proportion at every width.
+  The focus ring of a light on the edge is drawn closer to it, to stay on the body.
+- **Labels** on the keys of a drawing are at least `label_min_size`. A word of more
+  than three letters that has a shorter word stands only with 3 free at each side of
+  its key; the short forms and every other label need 1. Where the
+  label does not fit into its key at that size, a shorter form stands there, step
+  by step ("Home", "Hom", "Hm"; "Num", "Nm"; "PgUp", "PgU"; "PgDn", "PgD"; "Menu",
+  its sign), and where none fits the key has its light and face alone
+  (`MapPart::shorter`). The forms are in the layouts. A key that does the work of
+  another one shows that key's forms ("Spc", "Ent", "Shf"), and a sign of its
+  work where none fits (`MapPart::or_icon`): it is never empty.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the one card below it belongs to the
   picked part: names in a column on the left, controls beside them. A part with
@@ -441,6 +460,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `background` | `181B1F` |
 | `surface` | `25292E` |
 | `surface_hover` | `2D3238` |
+| `drawing_ground` | `101215` |
 | `control` | `343A41` |
 | `control_hover` | `3E454D` |
 | `control_pressed` | `2B3036` |
@@ -473,6 +493,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `radii.small` | `4` |
 | `radii.medium` | `6` |
 | `radii.large` | `8` |
+| `radii.drawing` | `12` |
 | `radii.full` | `1000` |
 | `font_sizes.caption` | `12` |
 | `font_sizes.body` | `14` |
@@ -485,6 +506,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.control_height` | `32` |
 | `metrics.control_padding` | `14` |
 | `metrics.head_height` | `56` |
+| `metrics.label_min_size` | `11` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |
 | `metrics.nav_margin_tight` | `6` |

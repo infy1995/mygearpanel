@@ -99,6 +99,9 @@ pub struct KeyboardPart {
     pub label: PartLabel,
     /// Where it is.
     pub place: Place,
+    /// Shorter forms of a printed label, the longest first, for a drawing too narrow for
+    /// the label.
+    pub short: &'static [&'static str],
 }
 
 impl KeyboardPart {
@@ -116,7 +119,15 @@ impl KeyboardPart {
                 width,
                 height,
             },
+            short: &[],
         }
+    }
+
+    /// Returns the key with shorter forms of its label, the longest first.
+    #[must_use]
+    pub const fn shorter(mut self, short: &'static [&'static str]) -> Self {
+        self.short = short;
+        self
     }
 }
 

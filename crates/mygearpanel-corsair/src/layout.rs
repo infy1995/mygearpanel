@@ -200,17 +200,17 @@ const BOTTOM: u16 = KEYS.bottom();
 const BOTTOM_ROW: &[KeyboardPart] = &joined::<9, 5, 14>(
     [
         key(136, "G6", G_KEYS, BOTTOM),
-        KeyboardPart::key(105, "Ctrl", LETTERS, BOTTOM, 150, 100),
+        KeyboardPart::key(105, "Ctrl", LETTERS, BOTTOM, 150, 100).shorter(&["Ctl"]),
         key(108, "Win", LETTERS + 150, BOTTOM),
         KeyboardPart::key(107, "Alt", LETTERS + 250, BOTTOM, 125, 100),
-        KeyboardPart::key(44, "Space", LETTERS + 375, BOTTOM, 650, 100),
+        KeyboardPart::key(44, "Space", LETTERS + 375, BOTTOM, 650, 100).shorter(&["Spc"]),
         KeyboardPart::key(111, "Alt", LETTERS + 1025, BOTTOM, 125, 100),
         KeyboardPart {
             kind: PartKind::Fixed,
             ..key(122, "Fn", LETTERS + 1150, BOTTOM)
         },
         key(101, "≡", LETTERS + 1250, BOTTOM),
-        KeyboardPart::key(109, "Ctrl", LETTERS + 1350, BOTTOM, 150, 100),
+        KeyboardPart::key(109, "Ctrl", LETTERS + 1350, BOTTOM, 150, 100).shorter(&["Ctl"]),
     ],
     KEYS.bottom_right(),
 );

@@ -14,8 +14,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, HelpButton, Label, MapPart, MapPick, PartMap, PixelScreen, Switch,
-    Toggles, card_width_around, wide_tiles_width,
+    Button, Card, Choices, EDGE_LIGHTS_BODY_MARGIN, HelpButton, KEYS_BODY_MARGIN, Label, MapPart,
+    MapPick, PartMap, PixelScreen, Switch, Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -383,6 +383,11 @@ pub(crate) const fn ui_color(color: RgbColor) -> Color {
 
 /// Returns the drawing of `layout` with `parts` on it.
 pub(crate) fn keyboard_map(layout: &KeyboardLayout, parts: Vec<MapPart>) -> PartMap {
+    let margin = if has_edge_lights(layout) {
+        EDGE_LIGHTS_BODY_MARGIN
+    } else {
+        KEYS_BODY_MARGIN
+    };
     let (width, height) = layout.size;
     let map = PartMap::new(Size::new(f32::from(width), f32::from(height)), parts)
         .scenery(layout.scenery.iter().copied().map(map_rect).collect());
@@ -390,6 +395,7 @@ pub(crate) fn keyboard_map(layout: &KeyboardLayout, parts: Vec<MapPart>) -> Part
         Some(screen) => map.screen(map_rect(screen), SCREEN),
         None => map,
     }
+    .body(margin)
 }
 
 /// A drawing to pick parts on.
@@ -447,7 +453,7 @@ fn face_of(part: &KeyboardPart, strings: &Strings) -> MapPart {
         _ => {}
     }
     let PartLabel::Named(name) = part.label else {
-        return MapPart::new(rect, part_label(part.label, strings));
+        return MapPart::new(rect, part_label(part.label, strings)).shorter(part.short);
     };
     if name == PartName::WheelRing {
         return MapPart::ring(rect, rect.width * RING_PART);
@@ -1240,6 +1246,7 @@ fn metric_label(metric: OledMetric, strings: &Strings) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
     use mygearpanel_i18n::Language;
 
     use super::*;
@@ -1261,6 +1268,35 @@ mod tests {
         ] {
             assert_eq!(part_glyph(name), Some(glyph));
             assert_eq!(part_label(PartLabel::Named(name), strings), label);
+        }
+    }
+
+    #[test]
+    fn drawing_of_a_keyboard_has_a_body_with_room_round_every_part() {
+        let strings = Language::English.strings();
+        // Width and height of the layout with its body, and the body's margin.
+        for (layout, (width, height), margin) in [
+            (&K100_LAYOUT, (2505.0, 840.0), 20.0),
+            (&ALU104_LAYOUT, (2390.0, 715.0), 45.0),
+            (&APEX_PRO_LAYOUT, (2340.0, 735.0), 45.0),
+        ] {
+            let parts = layout.parts().map(|part| map_part(part, strings));
+            let map = keyboard_map(layout, parts.collect());
+
+            assert!((map.proportion() - height / width).abs() < 1e-5, "{width}");
+            // At the narrowest width of the design.
+            let unit = 602.0 / width;
+            for part in layout.parts() {
+                let place = map_rect(part.place);
+                let nearest = [
+                    place.x + margin,
+                    place.y + margin,
+                    width - margin - place.right(),
+                    height - margin - place.bottom(),
+                ];
+                let nearest = nearest.into_iter().fold(f32::INFINITY, f32::min);
+                assert!(nearest * unit >= 4.0, "{:?}: {}", part.id, nearest * unit);
+            }
         }
     }
 }

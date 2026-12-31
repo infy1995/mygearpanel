@@ -11,11 +11,11 @@ use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, Card, ChoiceButton, Choices,
-    ColorField, ColorStrip, ColorSwatch, DevicePicture, Equalizer, GradientBar, GradientStop,
-    HelpButton, HexField, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign,
-    Menu, MenuItem, NavItem, PageHead, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar,
-    Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, TextField, Tile, TileMap, Tiles,
-    TimeBar, TimeLine, Toggles,
+    ColorField, ColorStrip, ColorSwatch, DevicePicture, EDGE_LIGHTS_BODY_MARGIN, Equalizer,
+    GradientBar, GradientStop, HelpButton, HexField, KEYS_BODY_MARGIN, KeyCaps, Label, LevelChart,
+    LevelLine, LevelPoint, MapPart, MapSign, Menu, MenuItem, NavItem, PageHead, PartMap, PartTone,
+    PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch,
+    Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
@@ -859,10 +859,12 @@ fn part_maps() -> Element<Msg> {
         PartMap::new(size, parts())
             .scenery(scenery())
             .screen(Rect::new(800.0, 5.0, 180.0, 80.0), "OLED")
+            .body(EDGE_LIGHTS_BODY_MARGIN)
             .into(),
         PartMap::new(size, parts())
             .scenery(scenery())
             .enabled(false)
+            .body(EDGE_LIGHTS_BODY_MARGIN)
             .into(),
     ])
 }
@@ -963,7 +965,7 @@ fn part_map_signs() -> Element<Msg> {
         ];
         let signs = (0..).zip(signs.clone());
         parts.extend(signs.map(|(column, sign)| tinted(column, 1).sign(sign)));
-        PartMap::new(Size::new(990.0, 132.0), parts)
+        PartMap::new(Size::new(990.0, 132.0), parts).body(KEYS_BODY_MARGIN)
     };
     equal_row(vec![map().into(), map().enabled(false).into()])
 }

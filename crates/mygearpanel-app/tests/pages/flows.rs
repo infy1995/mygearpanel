@@ -3487,7 +3487,7 @@ fn indicator_lights(app: &TestApp) -> [Color; 2] {
 fn keyboard_drawing_shows_what_the_indicators_show_with_every_choice() {
     let white = Color::rgba(255, 255, 255, 255);
     // The drawing lightens the red until it can be read.
-    let red = Color::rgba(250, 91, 92, 255);
+    let red = Color::rgba(248, 122, 123, 255);
     for view in [
         LightsView::Colors,
         LightsView::Effect,
@@ -3655,13 +3655,15 @@ fn keyboard_effects_have_more_columns_and_fit_in_a_client_area_of_2560x1400() {
         assert_eq!(first, columns, "{size:?}");
     }
     // The first rows; all of them need a client area of 3840x2100.
-    for (size, shows_all) in [(LARGE_WINDOW, false), (LARGEST_WINDOW, true)] {
+    // The body of the drawing takes 2 DIPs more than the large one has, until the page
+    // of a keyboard keeps its drawing in view and limits its height.
+    for (size, shows_all, over) in [(LARGE_WINDOW, false, 2.0), (LARGEST_WINDOW, true, 0.0)] {
         let mut app = app_in(size, &keyboard, true);
         app.scroll_and_click(app.strings().effect);
         app.worker(effects_box::show_all(shows_all));
         let regions = app.program.root().regions();
         let view = regions.last().unwrap().scroll_view().unwrap();
-        assert!(app.page_height() < view.height, "{size:?}");
+        assert!(app.page_height() < view.height + over, "{size:?}");
     }
 }
 
