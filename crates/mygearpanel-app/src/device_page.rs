@@ -7,12 +7,12 @@
 
 use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Badge, Banner, Label, Tabs};
-use mygearpanel_ui::{Align, Element, Glyph, Length, Replay, Space, TextRole};
+use mygearpanel_ui::widget::{Badge, Banner, PageHead, Tabs};
+use mygearpanel_ui::{Element, Glyph, Replay, Space};
 
 use crate::app::{
-    DeviceSummary, DeviceTab, Model, Msg, ShownFailure, asked_of_headset, controlled_lights,
-    device_line, failure_message, full_name, has_low_battery, has_running_app, is_in_use,
+    DeviceSummary, DeviceTab, Model, Msg, ShownFailure, asked_of_headset, bar_number,
+    controlled_lights, device_line, failure_message, has_low_battery, has_running_app, is_in_use,
     last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs, shown_keys,
     shown_lighting, shown_scroll_guard, shown_sleep, shown_stored_light, shown_works,
     vendor_app_texts,
@@ -68,50 +68,65 @@ impl From<TabContent> for Element<Msg> {
     }
 }
 
-/// Returns the parts of the page of `device`, the selected one: the head with the tabs, then
-/// the [`banners`] and what the open tab shows. A message moves only what is below the tabs.
-pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
+/// Returns the head of the page of `device`, the selected one: its name, its state with the
+/// badges, and its profiles.
+pub(crate) fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let strings = model.strings();
     let view = model.device_views.get(model.selected_device);
-    let profiles = view
-        .filter(|view| view.control.is_some())
-        .map(|view| model.preferences.control_profiles(view.key));
-    let name = Label::new(full_name(model, model.selected_device)).role(TextRole::PageTitle);
-    let mut title = vec![Element::from(name).width(Length::Fill)];
-    if let Some((view, profiles)) = view.zip(profiles.as_ref())
+    let mut head = PageHead::new(&device.name);
+    if let Some(number) = bar_number(model, model.selected_device) {
+        head = head.number(number);
+    }
+    let low = view.filter(|view| has_low_battery(model, view));
+    head = if let Some(battery) = low.and_then(|view| view.battery) {
+        head.badge(Badge::warning((strings.low_battery_badge)(battery.percent)))
+    } else {
+        // Until the worker has reported the device there is nothing to say about it.
+        match view {
+            Some(view) => head.state(device_line(model, view, mouse_page::head_state)),
+            None => head,
+        }
+    };
+    if view.is_some_and(headset_page::is_mic_muted) {
+        head = head.badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));
+    }
+    if let Some(view) = view
+        && let Some(profiles) = profiles_of(model, view)
         && profiles.is_enabled()
     {
         let asks = model.asks_delete_profile == Some(view.key);
-        title.push(keyboard_page::profile_row(view, profiles, asks, strings));
+        head = head.end(keyboard_page::profile_row(view, &profiles, asks, strings));
     }
-    let mut header = vec![Element::row(title).spacing(Space::M)];
-    let low = view.filter(|view| has_low_battery(model, view));
-    let state: Element<Msg> = if let Some(battery) = low.and_then(|view| view.battery) {
-        Badge::warning((strings.low_battery_badge)(battery.percent)).into()
-    } else {
-        let line = view.map_or_else(
-            || device.ids.clone(),
-            |view| device_line(model, view, mouse_page::head_state),
-        );
-        Label::new(line).role(TextRole::Caption).into()
-    };
-    let mut states = vec![state];
-    if view.is_some_and(headset_page::is_mic_muted) {
-        states.push(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted).into());
-    }
-    header.push(Element::row(states).spacing(Space::M).align(Align::Center));
-    let mut top = vec![Element::column(header).spacing(Space::Xs)];
+    // The same control of another device is another control: the keyboard focus must not
+    // move there.
+    Element::from(head).key(&device.ids)
+}
+
+/// Returns the profiles of the keyboard `view`, if MyGearPanel can control it.
+fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlProfiles> {
+    let can_control = view.control.is_some();
+    can_control.then(|| model.preferences.control_profiles(view.key))
+}
+
+/// Returns what is below the [`head`] of the page of `device`, the selected one: the tabs,
+/// then the [`banners`] and what the open tab shows. A message moves only what is below the
+/// tabs.
+pub(crate) fn sections(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
+    let strings = model.strings();
+    let mut sections = Vec::new();
     let mut below = banners(model);
-    if let Some(view) = view {
+    if let Some(view) = model.device_views.get(model.selected_device) {
         let tabs = tabs_of(view);
         let tab_items: Vec<(String, Msg)> = tabs
             .iter()
             .enumerate()
             .map(|(index, tab)| (tab_name(*tab, strings).to_owned(), Msg::SelectTab(index)))
             .collect();
+        let profiles = profiles_of(model, view);
         let control = profiles.as_ref().map(ControlProfiles::current);
         if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
-            top.push(bar);
+            // As in the head, those of another device are others.
+            sections.push(bar.key((&device.ids, "tabs")));
         }
         let active = tabs.get(model.selected_tab).copied();
         let content = active.map(|active| {
@@ -123,14 +138,11 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
                 ..content
             }
         });
-        // The same control of another device is another control: the keyboard focus must not
-        // move there. The banners belong to no device.
+        // The banners belong to no device.
         below.extend(content.map(|content| Element::from(content).key((&device.ids, "tab"))));
     }
-    vec![
-        Element::column(top).spacing(Space::L).key(&device.ids),
-        Element::column(below).spacing(Space::M),
-    ]
+    sections.push(Element::column(below).spacing(Space::M));
+    sections
 }
 
 /// Returns the messages above the cards of the selected device, or above the card that no

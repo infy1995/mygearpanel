@@ -18,7 +18,7 @@ use mygearpanel_ui::shell::{
 };
 use mygearpanel_ui::widget::{
     BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon, IconTone, Label,
-    MapPick, NavItem, Picking, PictureKind, ProgressBar, Sidebar, Switch, is_low,
+    MapPick, NavItem, PageHead, Picking, PictureKind, ProgressBar, Sidebar, Switch, is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole, Theme};
 
@@ -3117,7 +3117,7 @@ fn bar_name(model: &Model, index: usize, device: &DeviceSummary) -> &'static str
 
 /// Returns the number of the device at `index` among those with the same name in the bar, in
 /// their order there; `None` if no other one has it.
-fn bar_number(model: &Model, index: usize) -> Option<usize> {
+pub(crate) fn bar_number(model: &Model, index: usize) -> Option<usize> {
     let name = |(index, device)| bar_name(model, index, device);
     let own = name((index, model.devices.get(index)?));
     let devices = model.devices.iter().enumerate();
@@ -3182,22 +3182,28 @@ fn sidebar(model: &Model) -> Element<Msg> {
     Sidebar::new(items, settings).into()
 }
 
-/// Returns the window with `sections` beside the bar with the devices, never wider than
-/// `width` (see [`Element::content_width`]).
+/// Returns the window: beside the bar with the devices the `head` of the page, which stays in
+/// view, and `sections`, which scroll below it. Both are never wider than `width` (see
+/// [`Element::content_width`]).
 fn shell(
     model: &Model,
+    head: impl Into<Element<Msg>>,
     sections: Vec<Element<Msg>>,
     width: fn(&Theme, Size) -> f32,
 ) -> Element<Msg> {
     let sections = Element::column(sections).spacing(Space::L);
+    // The page begins right below the head; only its end has a margin.
+    let end = Element::column(Vec::new());
     // The margin scrolls too, so the mouse wheel works all over the content.
-    let content = Element::column(vec![sections])
-        .key(model.page)
-        .padding(Space::Xxl, Space::Xl)
+    let page = Element::column(vec![sections, end])
+        .spacing(Space::Xl)
+        .padding(Space::Xxl, Space::None)
         .width(Length::Fill)
         .scrollable()
-        .content_width(width);
-    Element::row(vec![sidebar(model), content]).align(Align::Stretch)
+        .content_width(width)
+        .under_head(head.into())
+        .key(model.page);
+    Element::row(vec![sidebar(model), page]).align(Align::Stretch)
 }
 
 /// Returns the messages about the running applications of vendors that concern the selected
@@ -3238,20 +3244,22 @@ pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
 }
 
 fn main_page(model: &Model) -> Element<Msg> {
-    let sections = if let Some(device) = model.devices.get(model.selected_device) {
-        device_page::view(model, device)
+    let page = if let Some(device) = model.devices.get(model.selected_device) {
+        let head = device_page::head(model, device);
+        // Every device and every tab, so nothing jumps between them.
+        shell(
+            model,
+            head,
+            device_page::sections(model, device),
+            device_page_width,
+        )
     } else {
-        let mut sections = device_page::banners(model);
-        sections.push(empty_devices_card(model));
-        sections
+        let mut cards = device_page::banners(model);
+        cards.push(empty_devices_card(model));
+        let sections = vec![Element::column(cards).spacing(Space::M)];
+        let head = PageHead::new(model.strings().devices);
+        shell(model, head, sections, text_page_width)
     };
-    // Every device and every tab, so nothing jumps between them.
-    let width = if model.devices.is_empty() {
-        text_page_width
-    } else {
-        device_page_width
-    };
-    let page = shell(model, sections, width);
     let is_choosing = model.pair_pick.new_pair().is_some();
     if model.takes_color.is_some() {
         return page.on_escape(Msg::TakeColor(None));
@@ -3341,9 +3349,6 @@ fn settings_page(model: &Model) -> Element<Msg> {
                 .into(),
         ]));
     let sections = vec![
-        Label::new(strings.settings)
-            .role(TextRole::PageTitle)
-            .into(),
         Element::column(vec![
             // Not by its title, which changes with the language just picked.
             Element::from(language).key("language"),
@@ -3353,7 +3358,8 @@ fn settings_page(model: &Model) -> Element<Msg> {
         ])
         .spacing(Space::M),
     ];
-    shell(model, sections, text_page_width).on_escape(Msg::ShowPage(Page::Main))
+    let head = PageHead::new(strings.settings);
+    shell(model, head, sections, text_page_width).on_escape(Msg::ShowPage(Page::Main))
 }
 
 fn empty_devices_card(model: &Model) -> Element<Msg> {
@@ -4870,7 +4876,7 @@ mod tests {
     }
 
     #[test]
-    fn view_marks_a_low_battery_in_the_bar_and_under_the_name() {
+    fn view_marks_a_low_battery_in_the_bar_and_beside_the_name() {
         let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::BATTERY_LOW);
         for (percent, charging, connected, is_marked) in [
             (31, false, true, false),
@@ -4891,7 +4897,7 @@ mod tests {
             let badge = (model.strings().low_battery_badge)(percent);
             let is_named = texts(&model).contains(&badge);
 
-            // The sign stands in the bar alone: the badge under the name has none.
+            // The sign stands in the bar alone: the badge beside the name has none.
             assert_eq!(marks, usize::from(is_marked), "{percent} {charging}");
             assert_eq!(is_named, is_marked, "{percent} {charging}");
         }
@@ -4901,7 +4907,7 @@ mod tests {
     fn view_headset_says_that_the_microphone_is_muted() {
         let (mut model, mut headset) = model_with_headset(DeviceTab::Microphone);
         let text = model.strings().mic_muted.to_owned();
-        // Beside the headset in the bar, under its name and on the card of the microphone.
+        // Beside the headset in the bar, beside its name and on the card of the microphone.
         let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::MIC_OFF);
         let marks = |model: &Model| painted(model).calls().iter().filter(is_mark).count();
         assert_eq!(marks(&model), 0);
@@ -5642,8 +5648,8 @@ mod tests {
         use mygearpanel_core::Connection::{Wired, Wireless};
 
         for language in Language::ALL {
-            // The connection, the battery with whether it charges, and what the line under
-            // the name then says. "low" stands for the badge in place of it.
+            // The connection, the battery with whether it charges, and what stands beside
+            // the name then. "low" stands for the badge in place of it.
             for (connection, battery, expected) in [
                 (Some(Wireless), Some((85, false)), "85%"),
                 (Some(Wired), Some((64, true)), "charging"),
@@ -5677,7 +5683,7 @@ mod tests {
 
                 let texts = content_texts(&model);
 
-                // The name, then the line under it.
+                // The name, then what stands beside it.
                 assert_eq!(texts[1], expected, "{connection:?} {battery:?}: {texts:?}");
             }
         }
@@ -5744,7 +5750,7 @@ mod tests {
         let texts = content_texts(&model);
 
         let strings = model.strings();
-        // The name, then the line under it.
+        // The name, then what stands beside it.
         assert_eq!(texts[0], "Test Mouse", "{texts:?}");
         assert_eq!(
             texts[1],

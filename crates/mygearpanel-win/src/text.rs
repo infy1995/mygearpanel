@@ -338,8 +338,10 @@ fn text_alignment(align: TextAlign) -> DWRITE_TEXT_ALIGNMENT {
 #[cfg(test)]
 mod tests {
     use mygearpanel_i18n::Language;
+    use mygearpanel_ui::Element;
     use mygearpanel_ui::Theme;
-    use mygearpanel_ui::theme::TextRole;
+    use mygearpanel_ui::theme::{Glyph, TextRole};
+    use mygearpanel_ui::widget::{Badge, PageHead};
 
     use super::*;
 
@@ -494,6 +496,55 @@ mod tests {
                 let size = system.measure_text(text, &style, f32::INFINITY);
                 let width = size.width + f32::from(*signs) * sign;
                 assert!(width <= room, "{text}, {signs} signs, {family:?}: {width}");
+            }
+        }
+    }
+
+    /// Returns the whole name of every model.
+    fn whole_names() -> Vec<&'static str> {
+        let mut names: Vec<&str> = mygearpanel_logitech::MODELS
+            .iter()
+            .map(|model| model.name)
+            .collect();
+        names.extend(mygearpanel_corsair::MODELS.iter().map(|it| it.name));
+        names.extend(mygearpanel_sonix::MODELS.iter().map(|it| it.name));
+        names.extend(mygearpanel_steelseries::MODELS.iter().map(|it| it.name));
+        names.extend(mygearpanel_turtlebeach::MODELS.iter().map(|it| it.name));
+        names
+    }
+
+    #[test]
+    fn head_of_the_page_shows_every_name_and_state_whole_in_the_smallest_window() {
+        const WINDOW: f32 = 880.0;
+
+        let mut theme = Theme::dark();
+        let page = WINDOW - theme.metrics.sidebar_width - 2.0 * theme.spacing.xxl;
+        for family in [theme.fonts.display, &["Segoe UI"]] {
+            theme.fonts.display = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            let pairs = |name| Language::ALL.map(|language| (name, language));
+            for (name, language) in whole_names().into_iter().flat_map(pairs) {
+                let strings = language.strings();
+                let head = || PageHead::<()>::new(name).number(2);
+                let last = (strings.battery_last)(100);
+                let mut heads: Vec<_> = [strings.in_use, strings.not_connected, strings.restarting]
+                    .into_iter()
+                    .map(|why| head().state(format!("{why} · {last}")))
+                    .collect();
+                heads.push(
+                    head()
+                        .badge(Badge::warning((strings.low_battery_badge)(100)))
+                        .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted)),
+                );
+                for head in heads {
+                    let endless = Size::new(f32::INFINITY, f32::INFINITY);
+                    let head = Element::from(head);
+                    let width = head.measure(endless, &mut system, &theme).width;
+                    assert!(
+                        width > 0.0 && width <= page,
+                        "{name}, {language:?}: {width}"
+                    );
+                }
             }
         }
     }

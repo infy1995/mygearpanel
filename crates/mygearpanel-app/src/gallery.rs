@@ -13,9 +13,9 @@ use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, Card, ChoiceButton, Choices,
     ColorField, ColorStrip, ColorSwatch, DevicePicture, Equalizer, GradientBar, GradientStop,
     HelpButton, HexField, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign,
-    Menu, MenuItem, NavItem, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout,
-    RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar,
-    TimeLine, Toggles,
+    Menu, MenuItem, NavItem, PageHead, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar,
+    Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, TextField, Tile, TileMap, Tiles,
+    TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
@@ -277,6 +277,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             ),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("BatteryBadge", battery_badges()),
+            section("PageHead", page_heads(strings)),
             section("Badge", state_badges(strings)),
             section("Card, Badge, Choices", settings(gallery, strings)),
             section("Choices with samples", sample_choices(strings)),
@@ -402,7 +403,18 @@ fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![tiles, too_much.into()]).spacing(Space::M)
 }
 
-/// The badges of a state that needs attention, as under the name of a device.
+/// Heads of pages: with a state and a control at the end, and with badges.
+fn page_heads(strings: &Strings) -> Element<Msg> {
+    let known = PageHead::new("K100 RGB")
+        .state(strings.connection_cable)
+        .end(Label::new(strings.profile).role(TextRole::Muted));
+    let attention = PageHead::new("Arctis Nova 7 Wireless")
+        .badge(Badge::warning((strings.low_battery_badge)(15)))
+        .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));
+    Element::column(vec![known.into(), attention.into()]).spacing(Space::M)
+}
+
+/// The badges of a state that needs attention, as beside the name of a device.
 fn state_badges(strings: &Strings) -> Element<Msg> {
     Element::row(vec![
         Badge::warning((strings.low_battery_badge)(15)).into(),

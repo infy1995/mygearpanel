@@ -117,6 +117,7 @@ fn size_values(
             border_width,
             focus_width,
             trough_room,
+            head_height,
             menu_min_width,
             control_height,
             control_padding,

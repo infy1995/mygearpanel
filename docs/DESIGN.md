@@ -133,13 +133,13 @@ it keeps the family, and is measured and painted in it.
 
 | Role | Where |
 | ---- | ----- |
-| `PageTitle` | the page title: the device name, "Settings" |
+| `PageTitle` | the title in the head of a page: the device name, "Settings", "Devices" |
 | `SectionTitle` | the semibold title at the top of a card (body size) |
 | `CardTitle` | what the picked key does, at the top of its card |
 | `Body` | normal text and values |
-| `Muted` | explanations and notes |
+| `Muted` | explanations and notes, the state of a device beside its name |
 | `Warning` | a short warning about the chosen value, next to a warning icon |
-| `Caption` | the muted line under the device name, the name and the state of a device in the bar (centred), group captions |
+| `Caption` | the name and the state of a device in the bar (centred), group captions |
 | `Display` | one large number, e.g. a DPI value in a tile |
 | `Control`, `ControlSelected` | text inside buttons, choices and tabs (the selected one is semibold) |
 | `Link` | clickable text: as neutral as other text, always underlined, with a face under the mouse like a button without a fill, `spacing.xs` wider than the text on each side |
@@ -150,9 +150,17 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 ## Layout and spacing
 
 - **Window**: the bar with the devices (`Sidebar`, `sidebar_width`) and
-  the content panel. The content panel and the list in the bar
+  the content panel. The page and the list in the bar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no bar.
+- **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
+  line `head_height` high that stays in view while the page scrolls below it
+  (`Element::under_head`). It begins and ends in line with the cards, and the wheel over it
+  moves the page. After the name, `spacing.m` apart, stand the state in `Muted` and the
+  badges; what belongs to the whole device (the profiles) stands at the right end. Where
+  the room ends, the state gets an ellipsis first and then the name; the number of an equal
+  name, the badges and the controls stay whole. A message never changes the head and never
+  moves the tabs.
 - **Two densities**: a part of the window whose height counts
   (`Element::tightens`) is roomy where all of it fits, and tight where it would be
   higher than its place; only below that it scrolls. Both have the same elements in
@@ -346,8 +354,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   `Xs` between lines of one text block and between the items of the bar; `S`
   between a title and its controls and between separate buttons of a choice; `M`
   between controls inside a card and between cards; `L` inside a card
-  (padding) and between the header, the tabs and the cards; `Xxl` and `Xl`
-  for the page margin. Use the same step for the same job on every page.
+  (padding) and between the tabs and the cards; `Xxl` and `Xl`
+  for the page margin (the head brings the space above the page). Use the same step for the same job on every page.
 - **Large windows** show everything larger, text and controls alike, on top of the scale
   of the screen: 8/7 from 2200x1200 on, 9/7 from 3200x1800 on (DIPs of the screen, both
   width and height). The rule is `content_dpi` in `mygearpanel-ui/src/growth.rs`; the window
@@ -384,13 +392,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | actions that are seldom needed, or a choice that has no room as joined values | `Menu` with a `MenuItem` for each, on `Button::square` with `MORE`, or on a button that names what is in force, with an arrow (`Button::chevron`) |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the `Sidebar`, the bar at the left |
+| what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::under_head` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text |
 | a group of related controls | `Card` with a title |
 | a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin, grey and without an area below it, and below the low level it is red; nothing is drawn where nobody knows. What is expected after "Now" is a dashed grey line. The mouse shows the time and the level; dragging moves the chart in time, Ctrl and the wheel (or plus and minus) zoom it. Once it shows another time than the usual one, the period and a "Now" button stand beside the ranges |
 | what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which turns white and gets a ring (only above and below while another bar of the row is so near that the ring would hide it); what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it. Both show what was recorded, also of a macro that keeps its keys down until it is pressed again |
 | which of two keys works, now and in an example | `PairScene`: two big keys and a ball on a line below them, which rolls to the one that works; one line says the same in words. It shows what arrives from the keyboard, so it needs no message of the app. The key that works is filled with the accent color, held or in the example; one that is held in vain is only a little lighter |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge`. A bar that shows how much room is taken has the warning color (`ProgressBar::warning`) while something does not fit, and a line beside it says what helps |
-| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device: `Badge::warning`, filled with `warning`, without a sign, for a low battery; `Badge::quiet`, a sign in `warning` on `control`, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) |
+| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or beside the name of the device with `PageHead::badge`: `Badge::warning`, filled with `warning`, without a sign, for a low battery; `Badge::quiet`, a sign in `warning` on `control`, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) |
 | a state that only the device can change (Snap Tap is on or off) | `Icon` and `Label` at the end of the row of the title, without a background, so that nobody takes it for a switch; the line below says which key changes it |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
 | a glyph next to text | `Icon` |
@@ -518,6 +527,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.trough_room` | `2` |
 | `metrics.control_height` | `32` |
 | `metrics.control_padding` | `14` |
+| `metrics.head_height` | `56` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |
 | `metrics.nav_margin_tight` | `6` |

@@ -6,6 +6,7 @@ use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 use crate::widget::help_button::popup_text;
+use crate::widget::numbered_name::{NumberedName, width_of};
 use crate::widget::{DevicePicture, paint_outer_ring};
 
 /// Room left and right of the texts: the names just fit.
@@ -110,7 +111,7 @@ impl<Msg> NavItem<Msg> {
     /// name is cut before the number is.
     #[must_use]
     pub const fn number(mut self, number: usize) -> Self {
-        self.face.number = Some(number);
+        self.face.name.number = Some(number);
         self
     }
 
@@ -147,8 +148,7 @@ impl<Msg> NavItem<Msg> {
         Self {
             face: NavItemFace {
                 sign,
-                name,
-                number: None,
+                name: NumberedName { name, number: None },
                 state: None,
                 is_selected: false,
                 is_tight: false,
@@ -161,7 +161,7 @@ impl<Msg> NavItem<Msg> {
 
 impl<Msg: 'static> From<NavItem<Msg>> for Element<Msg> {
     fn from(item: NavItem<Msg>) -> Self {
-        let key = item.face.name.clone();
+        let key = item.face.name.name.clone();
         let element = Self::leaf(item.face).key(key).width(Length::Fill);
         let element = match item.on_click {
             Some(msg) => element.on_click(msg),
@@ -187,8 +187,7 @@ enum Sign {
 #[derive(Debug, Clone)]
 struct NavItemFace {
     sign: Sign,
-    name: String,
-    number: Option<usize>,
+    name: NumberedName,
     state: Option<BarState>,
     is_selected: bool,
     is_tight: bool,
@@ -228,31 +227,6 @@ impl NavItemFace {
         } else {
             theme.colors.text_muted
         }
-    }
-
-    /// Paints the name in `line`, cut before its number.
-    fn paint_name(&self, line: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
-        let style = text_style(self.color(theme), theme);
-        let Some(number) = self.number else {
-            canvas.text_trimmed(&self.name, line, &style);
-            return;
-        };
-        let number = format!("({number})");
-        let whole = format!("{} {number}", self.name);
-        if width_of(&whole, &style, canvas) <= line.width {
-            canvas.text_trimmed(&whole, line, &style);
-            return;
-        }
-        let width = width_of(&number, &style, canvas);
-        let place = Rect::new(line.right() - width, line.y, width, line.height);
-        let name_width = (place.x - theme.spacing.xs - line.x).max(0.0);
-        let name = Rect {
-            width: name_width,
-            ..line
-        };
-        // The ellipsis stands beside the number.
-        canvas.text_trimmed(&self.name, name, &style.aligned(TextAlign::End));
-        canvas.text_trimmed(&number, place, &style);
     }
 
     /// Paints `state` with its signs in the middle of `line`.
@@ -312,7 +286,7 @@ impl Draw for NavItemFace {
             + self.picture_gap(theme)
             + self.texts_height();
         let style = text_style(self.color(theme), theme);
-        let width = width_of(&self.name, &style, text) + 2.0 * PADDING_X;
+        let width = width_of(&self.name.name, &style, text) + 2.0 * PADDING_X;
         Size::new(width.min(available.width), height)
     }
 
@@ -347,7 +321,8 @@ impl Draw for NavItemFace {
             (rect.width - 2.0 * PADDING_X).max(0.0),
             LINE_HEIGHT,
         );
-        self.paint_name(name, canvas, theme);
+        let style = text_style(self.color(theme), theme);
+        self.name.paint(name, &style, canvas, theme);
         if let Some(state) = &self.state {
             let line = Rect {
                 y: name.bottom(),
@@ -370,11 +345,6 @@ impl Draw for NavItemFace {
 fn text_style(color: Color, theme: &Theme) -> TextStyle {
     let style = theme.text_style(TextRole::Caption);
     TextStyle { color, ..style }.aligned(TextAlign::Center)
-}
-
-/// Returns how wide `content` is on one line.
-fn width_of(content: &str, style: &TextStyle, text: &mut (impl TextMeasure + ?Sized)) -> f32 {
-    text.measure_text(content, style, f32::INFINITY).width
 }
 
 #[cfg(test)]

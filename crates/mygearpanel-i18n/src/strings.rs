@@ -93,7 +93,7 @@ pub struct Strings {
     pub battery_not_connected: fn(&str, u8) -> String,
     /// Level of a device that is not connected, after its state: "last 85%".
     pub battery_last: fn(u8) -> String,
-    /// Badge under the name of a device whose battery is low, in place of the level:
+    /// Badge beside the name of a device whose battery is low, in place of the level:
     /// "Low battery, 15%".
     pub low_battery_badge: fn(u8) -> String,
     /// Note above the settings of a headset that is switched off:

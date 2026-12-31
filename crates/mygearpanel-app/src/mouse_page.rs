@@ -116,7 +116,7 @@ pub(crate) fn with_battery(state: &str, view: &DeviceView, strings: &Strings) ->
     )
 }
 
-/// Returns what stands under the name of a device while no badge stands there in its
+/// Returns what stands beside the name of a device while no badge stands there in its
 /// place: how full its battery is; how it is connected if it has no battery; and while it
 /// is not connected the same as its [state](state_line).
 pub(crate) fn head_state(view: &DeviceView, strings: &Strings) -> String {

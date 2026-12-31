@@ -60,6 +60,7 @@ mod colors;
 mod debounce;
 mod effects_box;
 mod firmware;
+mod head;
 mod held_keys;
 mod key_recording;
 mod macro_correction;
@@ -1155,7 +1156,8 @@ fn scroll_and_focus_stay_when_the_notice_comes_and_goes() {
     let page = app.program.root().regions()[1];
     let middle = page.scroll_view().expect("it is a region").center();
     app.event(InputEvent::PointerMoved(middle));
-    app.event(InputEvent::Wheel { notches: -1.0 });
+    // Only so far that the tab stays in view, with its ring.
+    app.event(InputEvent::Wheel { notches: -0.25 });
     let scrolls = app.program.scrolls().to_vec();
     assert!(scrolls[1] > 0.0);
 
@@ -1812,7 +1814,9 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     assert_ne!(app.painted().fill_colors(), shown);
     app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Edge(EdgeLight::Own)));
     app.key(Key::Activate);
-    // The page has scrolled, so the mouse is on another tile, whose drawing moves.
+    // The mouse is on another tile, whose drawing moves.
+    let (_, wave) = app.clickables(strings.effect_wave)[0];
+    app.event(InputEvent::PointerMoved(wave));
     assert!(app.program.next_picture().is_some());
     app.event(InputEvent::PointerLeft);
     assert_eq!(app.program.next_picture(), None);

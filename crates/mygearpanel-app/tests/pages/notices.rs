@@ -198,8 +198,8 @@ fn parts(model: &Model) -> Vec<(Part, Rect)> {
     let mut root = app::view(model);
     let window = Rect::new(0.0, 0.0, WINDOW.width, WINDOW.height);
     root.layout(window, &mut RecordingCanvas::new(), &theme);
-    let regions = root.regions();
-    let page = regions.last().expect("the page is a region");
+    // Beside the bar: the head and the page below it.
+    let page = root.children().last().expect("a page");
     let mut canvas = RecordingCanvas::new();
     page.paint(&mut canvas, &theme, &Interaction::default());
     let tab_names = tab_names(model.strings());
