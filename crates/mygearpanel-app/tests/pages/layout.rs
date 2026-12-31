@@ -20,8 +20,8 @@ use mygearpanel_ui::{
     TextRole, Theme,
 };
 
-use crate::sizes::{BAR_WINDOWS, WINDOWS};
-use crate::states::{State, mouse, states};
+use crate::sizes::WINDOWS;
+use crate::states::{mouse, states};
 
 /// How far something may reach over an edge, for rounding.
 const TOLERANCE: f32 = 0.5;
@@ -590,18 +590,6 @@ fn check_finds_a_control_without_size() {
     );
 }
 
-/// Returns the windows in which `state` is checked. The bar with the devices depends on
-/// the height, so its states and the smallest page also get the windows of its design.
-fn windows_of(state: &State) -> Vec<Size> {
-    if state.name.starts_with("bar-") {
-        BAR_WINDOWS.to_vec()
-    } else if state.name == "no-device" {
-        [WINDOWS, BAR_WINDOWS].concat()
-    } else {
-        WINDOWS.to_vec()
-    }
-}
-
 #[test]
 fn bar_is_roomy_tight_or_scrolls_as_the_height_of_the_window_allows() {
     let density = |state, window| {
@@ -615,8 +603,10 @@ fn bar_is_roomy_tight_or_scrolls_as_the_height_of_the_window_allows() {
     };
     let (roomy, tight, scrolls) = ((78.0, false), (64.0, false), (64.0, true));
 
-    let ten = [scrolls, scrolls, scrolls, tight, roomy, roomy, roomy, roomy];
-    for (window, ten) in BAR_WINDOWS.into_iter().zip(ten) {
+    let ten: [_; WINDOWS.len()] = [
+        scrolls, scrolls, scrolls, tight, roomy, roomy, roomy, roomy, tight, tight,
+    ];
+    for (window, ten) in WINDOWS.into_iter().zip(ten) {
         for few in [BarSample::One, BarSample::Four] {
             let density = density(SampleState::Bar(few), window);
             assert_eq!(density, roomy, "{few:?}, {window:?}");
@@ -632,7 +622,7 @@ fn every_state_fits_in_every_language_and_window_size() {
     let mut seen = vec![false; KNOWN.len()];
     for language in Language::ALL {
         for state in states(language) {
-            for window in windows_of(&state) {
+            for window in WINDOWS {
                 let program = shown(&state.model, window);
                 for finding in check(program.root(), window, program.theme()) {
                     let known = KNOWN

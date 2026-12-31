@@ -4,7 +4,6 @@
 use mygearpanel_app::app::DeviceSummary;
 
 use super::*;
-use crate::sizes::BAR_WINDOWS;
 use crate::states::states;
 
 /// Height of the head.
@@ -106,7 +105,7 @@ fn page_begins_right_below_the_head() {
 fn head_and_cards_begin_and_end_in_line_in_every_state_and_window() {
     let mut scrolling = [0, 0];
     for state in states(Language::Polish) {
-        for window in WINDOWS.into_iter().chain(BAR_WINDOWS) {
+        for window in WINDOWS {
             let mut app = TestApp::new(Vec::new());
             app.program = Program::new(
                 state.model.clone(),
