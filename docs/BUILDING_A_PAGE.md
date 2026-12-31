@@ -157,7 +157,7 @@ inside is in its doc comment.
 | on or off | `Switch`, for a setting of its own | `mouse_page.rs` |
 | a value from a range | `Slider` plus `NumberField` for the exact value; `percent_row`, `stepped_percent_row`, or `steps_row` for a number in steps (a time, for example). The thumb is a dot in a ring; between them the card is seen, because the track ends at the ring | `mouse_page.rs`, `setting_rows.rs` |
 | an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name | `keys_page.rs` |
-| one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) | `stored_light_page.rs`, `device_tab.rs` |
+| one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) | `stored_light_page.rs`, `keys_page.rs` |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the title | `headset_page.rs` |
 | an action | `Button`: one filled primary per group at most, the others secondary | `restore_card.rs` |
 | parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). A text that comes and goes stands last, with room for the longest one | `keyboard_page.rs`, `keys_page.rs` |
@@ -190,7 +190,8 @@ inside is in its doc comment.
 | a level that can only be seen | `ProgressBar`, in `level_row` after its name. A bar of how much room is taken is `ProgressBar::warning` while something does not fit, with a line beside it that says what helps | `setting_rows.rs`, `keys_page.rs` |
 | one measured value as a tile or a ring | `StatTile`, `RingGauge`; no page uses them now | `gallery.rs` |
 | a battery | the Battery tab: nothing to build once the driver declares `Capabilities::battery` | `battery_page.rs` |
-| a polling rate, a sleep time, a debounce level, another setting of no part of the device | the tab "Device", for all kinds. The first three need no group of their own: offer the setting; a polling rate also needs `Capabilities::polling_rates`, a debounce level `Capabilities::debounce_levels` | `device_tab.rs` |
+| a polling rate, a sleep time, another setting of no part of the device | the tab "Device", for all kinds. The first two need no group of their own: offer the setting; a polling rate also needs `Capabilities::polling_rates` | `device_tab.rs` |
+| a debounce level | the last group on the tab "Keys", nothing to build: offer the setting and set `Capabilities::debounce_levels`. A keyboard with nothing else about its keys gets the tab for it | `keys_page.rs`, `device_page.rs` |
 | DPI, or one of a few values of a mouse | `dpi_card`; a group with `setting_choices`, on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel | `mouse_page.rs` |
 | sound, a microphone, an equalizer of a headset | the tabs of the headset. The equalizer offers only the presets of `EqualizerSpec::presets`, in their order, plus "Custom" while it is active | `headset_page.rs` |
 | a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`. Read the version only, never a unit ID or a serial number | `device_tab.rs` |

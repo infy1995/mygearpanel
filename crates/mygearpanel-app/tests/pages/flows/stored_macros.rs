@@ -865,6 +865,21 @@ fn row_that_saves_says_when_the_macro_is_in_the_keyboard() {
 }
 
 #[test]
+fn row_that_saves_keeps_no_room_for_what_goes_wrong() {
+    for size in WINDOWS {
+        let size = Size::new(size.width, 1400.0);
+        let app = app_as(StoredMacroState::Saved, Language::Polish, size);
+        let below = place(&app, app.strings().debounce_of_all_keys).y;
+        let saved = place(&app, app.strings().macro_is_saved);
+        // Room for the longest text of a failure would make it 66 beside the drawing.
+        assert!(
+            below - saved.bottom() < 50.0,
+            "{saved:?} to {below}, {size:?}"
+        );
+    }
+}
+
+#[test]
 fn save_button_stays_where_it_is_in_every_state() {
     for language in Language::ALL {
         let place_in = |state| {

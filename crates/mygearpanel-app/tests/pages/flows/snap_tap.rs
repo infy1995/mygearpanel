@@ -748,8 +748,8 @@ fn tab_is_there_only_for_a_keyboard_with_pairs() {
         let shown = [strings.snap_tap, strings.snap_tap_title].map(|text| app.shows(text));
         assert_eq!(shown, [expected; 2]);
         assert!(
-            !app.shows(strings.debounce),
-            "it is on the tab of the device"
+            !app.shows(strings.debounce_of_all_keys),
+            "it is on the tab with the keys"
         );
     }
 }

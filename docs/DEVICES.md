@@ -238,9 +238,9 @@ until you press Fn+S again. Two keyboards of this model on one computer share wh
 If both keys of a pair arrive while you hold them on this page, a line says that it seems to be off.
 Some games and tournaments forbid such pairs. The pairs are read when the tab is opened.
 
-The tab "Device" has the debounce level: a worn switch can report one press twice, and a higher
-level is meant to filter that. What the five levels do exactly is not known, and on quick taps
-no difference between them could be measured.
+The debounce level stands last on the tab "Keys": a worn switch can report one press twice, and
+a higher level is meant to filter that. What the five levels do exactly is not known, and on
+quick taps no difference between them could be measured.
 
 The tab "Keys" changes what a key does, by itself ("Without Fn") and while Fn is held ("With Fn"):
 another key or a shortcut with the left Ctrl, Shift, Alt and Windows keys, a media key, a button

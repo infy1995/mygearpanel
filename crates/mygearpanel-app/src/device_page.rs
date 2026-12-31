@@ -293,12 +293,13 @@ fn sensor_tab(model: &Model, view: &DeviceView) -> TabContent {
     mouse_page::settings(view, dpi, separate, model.open_help, model.strings())
 }
 
-/// Returns the tab with the keys that the keyboard `view` stores, if it stores any.
+/// Returns the tab with the keys that the keyboard `view` stores, if it stores any, and the
+/// layer in view, if it has more than one.
 fn stored_keys_tab(
     model: &Model,
     view: &DeviceView,
     tab: keyboard_page::TabState<'_>,
-) -> Option<TabContent> {
+) -> Option<(TabContent, Option<KeyLayer>)> {
     let strings = model.strings();
     let (spec, layout) = stored_keys_of(view)?;
     let editor = &model.key_editor;
@@ -317,7 +318,56 @@ fn stored_keys_tab(
         strings,
     };
     let keys = keys.view();
-    Some(keys_page::keys_tab(layout, &keys, editor, tab, strings))
+    let tab = keys_page::keys_tab(layout, &keys, editor, tab, strings);
+    Some((tab, keys.layer))
+}
+
+/// Returns how the keyboard `view` filters double presses, if it has levels for that.
+fn debounce(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
+    let levels = view.capabilities.debounce_levels?;
+    let (level, help) = (shown_debounce(model, view), model.open_help);
+    let strings = model.strings();
+    Some(keys_page::debounce_group(
+        view, level, levels, help, strings,
+    ))
+}
+
+/// Returns the tab "Keys" of the keyboard `view`, which MyGearPanel may `control`. How its keys
+/// react stands last, but not on the layer with Fn: that is only about what they do there.
+fn keys_tab(model: &Model, view: &DeviceView, control: Option<ControlConfig>) -> TabContent {
+    let strings = model.strings();
+    let state = keyboard_tab_state(model);
+    let control = control.unwrap_or_default();
+    let layout = view.controlled_layout().filter(|_| control.enabled);
+    let mut tab = if let Some((tab, layer)) = stored_keys_tab(model, view, state) {
+        if layer == Some(KeyLayer::WithFn) {
+            return tab;
+        }
+        tab
+    } else if !view.control.is_some_and(|can| can.keys) {
+        // Nothing can be taken over.
+        TabContent::new([])
+    } else if let Some(layout) = layout {
+        let editor = &model.key_editor;
+        let keys = ControlledKeys {
+            device: view,
+            layout,
+            control: &control,
+            editor,
+            is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
+            replay: model.macro_replay.as_ref(),
+            strings,
+        };
+        keys_page::keys_tab(layout, &keys.view(), editor, state, strings)
+    } else {
+        TabContent::new([keyboard_page::take_over_card(
+            view,
+            model.open_help,
+            strings,
+        )])
+    };
+    tab.groups.extend(debounce(model, view));
+    tab
 }
 
 /// Returns what the tab with the pairs of keys of `view` shows.
@@ -416,27 +466,7 @@ fn tab_content(
                 .map(|control| controlled_lights(model, control));
             keyboard_page::lighting_tab(view, lighting, lights, keyboard, strings)
         }
-        DeviceTab::Keys => {
-            if let Some(tab) = stored_keys_tab(model, view, keyboard) {
-                return tab;
-            }
-            let control = control.unwrap_or_default();
-            let Some(layout) = view.controlled_layout().filter(|_| control.enabled) else {
-                let card = keyboard_page::take_over_card(view, model.open_help, strings);
-                return TabContent::new([card]);
-            };
-            let keys = ControlledKeys {
-                device: view,
-                layout,
-                control: &control,
-                editor: &model.key_editor,
-                is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
-                replay: model.macro_replay.as_ref(),
-                strings,
-            };
-            let editor = &model.key_editor;
-            keys_page::keys_tab(layout, &keys.view(), editor, keyboard, strings)
-        }
+        DeviceTab::Keys => keys_tab(model, view, control),
         DeviceTab::SnapTap => {
             let state = snap_tap_state(model, view);
             snap_tap_page::snap_tap_tab(view, &state, keyboard, strings)
@@ -445,7 +475,6 @@ fn tab_content(
             let state = DeviceTabState {
                 is_controlled: control.map(|control| control.enabled),
                 sleep: shown_sleep(model, view),
-                debounce: shown_debounce(model, view),
                 headset: headset_page::shown_settings(view, &asked_of_headset(model, view.key)),
                 connection: connection_text(model, view),
                 help: model.open_help,

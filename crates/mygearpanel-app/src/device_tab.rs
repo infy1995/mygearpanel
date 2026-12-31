@@ -6,12 +6,10 @@
 //! setting of the device itself gets its card here and its tab in
 //! [`device_tabs`](crate::device_tabs).
 
-use mygearpanel_core::{
-    DebounceLevel, DeviceKind, FirmwarePart, HeadsetSetting, Setting, SettingKind, SleepTime,
-};
+use mygearpanel_core::{DeviceKind, FirmwarePart, HeadsetSetting, Setting, SettingKind, SleepTime};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Choices, Group, Steps, Switch};
+use mygearpanel_ui::widget::{Choices, Group, Switch};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::ControlChange;
@@ -20,9 +18,7 @@ use crate::devices::DeviceView;
 use crate::headset_page;
 use crate::keyboard_page::control_hint;
 use crate::restore_card::restore_card;
-use crate::setting_rows::{
-    NumberSteps, muted, named_row, steps_row, titled_row, warning, with_help,
-};
+use crate::setting_rows::{NumberSteps, muted, named_row, steps_row, warning, with_help};
 use crate::settings_store::DeviceKey;
 
 /// From this polling rate on, the computer has noticeably more to do.
@@ -44,8 +40,6 @@ pub(crate) struct DeviceTabState {
     pub is_controlled: Option<bool>,
     /// When it sleeps, if that is known.
     pub sleep: Option<SleepState>,
-    /// How it filters double presses, if that is known.
-    pub debounce: Option<DebounceLevel>,
     /// The settings of a headset.
     pub headset: Vec<HeadsetSetting>,
     /// How it is connected, or why it is not.
@@ -62,7 +56,6 @@ pub(crate) fn device_tab(
 ) -> TabContent {
     let help = state.help;
     let enabled = view.can_change();
-    let levels = view.capabilities.debounce_levels;
     let own = [
         state
             .is_controlled
@@ -71,7 +64,6 @@ pub(crate) fn device_tab(
         state
             .sleep
             .map(|sleep| sleep_card(view, sleep, enabled, help, strings)),
-        levels.map(|levels| debounce_card(view, state.debounce, levels, help, strings)),
     ];
     let headset = headset_page::device_cards(view, state.headset, help, strings);
     let backup = restore_card(view, help, strings);
@@ -194,34 +186,6 @@ fn sleep_control(key: DeviceKey, minutes: u8, enabled: bool, strings: &Strings) 
         let time = SleepTime::after_minutes(minutes).unwrap_or(SleepTime::DEFAULT);
         Msg::ApplySetting(key, Setting::Sleep(time))
     })
-}
-
-/// Returns the card with how strictly the keyboard `view` filters double presses, with
-/// one bar for each of its `levels`. No bar is filled while the `level` is unknown.
-fn debounce_card(
-    view: &DeviceView,
-    level: Option<DebounceLevel>,
-    levels: u8,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let key = view.key;
-    let position = level.map_or(0, |level| usize::from(level.get() - DebounceLevel::MIN));
-    let steps = Steps::new(position, usize::from(levels), move |position| {
-        let level = u8::try_from(position).unwrap_or(levels);
-        let level = DebounceLevel::new(level.saturating_add(DebounceLevel::MIN));
-        let level = level.unwrap_or(DebounceLevel::LOWEST);
-        Msg::ApplySetting(key, Setting::Debounce(level))
-    })
-    .chosen(level.is_some())
-    .enabled(view.can_change());
-    let row = titled_row(vec![
-        muted(strings.debounce_faster),
-        steps.into(),
-        muted(strings.debounce_safer),
-    ]);
-    let card = Group::new().title(strings.debounce).child(row);
-    with_help(card, HelpTopic::Debounce, strings.debounce_help, help).into()
 }
 
 /// Returns who keeps the settings of `view`, if it keeps them itself. While MyGearPanel
