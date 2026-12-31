@@ -17,30 +17,28 @@ use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    Badge, Banner, BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon,
-    IconTone, Label, MapPick, NavItem, Picking, PictureKind, ProgressBar, Sidebar, Switch, Tabs,
-    is_low,
+    Banner, BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon, IconTone,
+    Label, MapPick, NavItem, Picking, PictureKind, ProgressBar, Sidebar, Switch, is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole, Theme};
 
 use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
-use crate::battery_page::{self, BatteryState};
 use crate::battery_view::{BatteryView, Bounds, Look};
 use crate::blend_card::{self, BlendEdit, FillMsg};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_card::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::color_from_key;
 use crate::control::{ControlChange, ControlConfig};
-use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
-use crate::device_tab::{self, DeviceTabState, SleepState};
+use crate::device_page;
+use crate::device_tab::SleepState;
 pub use crate::device_tabs::DeviceTab;
-use crate::device_tabs::{tab_name, tabs_of};
+use crate::device_tabs::tabs_of;
 use crate::devices::curve::equalizer_of_custom;
 use crate::devices::{
-    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacroTask, MacrosState,
-    PairChange, RestoreTask, SaveFailure, Shown, VendorApp,
+    BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacroTask, PairChange,
+    RestoreTask, SaveFailure, Shown, VendorApp,
 };
 use crate::effects::{EffectKind, LightsPicture};
 use crate::effects_box::{EffectFilter, EffectsMsg};
@@ -51,25 +49,23 @@ use crate::key_actions::{KeyAction, KeyPress, code_of};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_recording::{self, KeyRecording, MacroKey, RecordedMacro};
 use crate::keyboard_page::{self, ControlledLights, LightsView, device_page_width};
-use crate::keys_page;
 use crate::light_preview::Presses;
 use crate::links::Link;
 use crate::low_battery::LowBatteryWatch;
 use crate::macro_drafts::{self, MacroDrafts, MacroRequest, can_change_keys};
-use crate::macro_rows::MacroRows;
 use crate::macros::{MAX_RECORDING, Macro, MacroReplay, PressChange};
 use crate::mouse_page::{self, ScrollGuardState};
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPair, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
-use crate::profiles::{ControlProfiles, ProfileMsg};
-use crate::programmed_keys::{ProgrammedKeys, press_with};
+use crate::profiles::ProfileMsg;
+use crate::programmed_keys::press_with;
 use crate::selection::{DrawingMsg, Selection, StepsOf};
 use crate::setting_rows::warning;
 use crate::settings_store::DeviceKey;
-use crate::snap_tap_page::{self, SnapTapState};
+use crate::snap_tap_page;
 use crate::stored_keys::{PendingKeyColors, ShownKeys};
-use crate::stored_light_page::{self, KeysState, ShownLight, StoredState};
+use crate::stored_light_page::{self, ShownLight};
 use crate::stored_works::{ShownWorks, stored_keys_of, usage_of};
 use crate::updates::{self, UpdateResult, UpdateStatus};
 
@@ -1814,7 +1810,7 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
 
 /// Returns the X and Y sensitivity to show for `view`: the one asked for
 /// and not reported yet, else the reported one.
-fn shown_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi)> {
+pub(crate) fn shown_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi)> {
     model
         .pending_dpi
         .iter()
@@ -1907,7 +1903,7 @@ fn brings_curve_back(model: &Model, device: DeviceKey, setting: Setting) -> bool
 }
 
 /// Returns the settings asked of the headset `device` that it has not reported yet.
-fn asked_of_headset(model: &Model, device: DeviceKey) -> Vec<HeadsetSetting> {
+pub(crate) fn asked_of_headset(model: &Model, device: DeviceKey) -> Vec<HeadsetSetting> {
     let pending = model.pending_headset.iter();
     let asked = pending.filter(|(key, _)| *key == device);
     asked.map(|&(_, setting)| setting).collect()
@@ -2008,7 +2004,7 @@ pub(crate) fn changeable_keys(model: &Model, device: DeviceKey) -> Option<(Shown
 }
 
 /// Returns the colors of the keys that the page of `view` shows, once they are read.
-fn shown_keys(model: &Model, view: &DeviceView) -> Option<ShownKeys> {
+pub(crate) fn shown_keys(model: &Model, view: &DeviceView) -> Option<ShownKeys> {
     let layout = stored_light_page::key_colors_layout(view)?;
     let asked = pending_key_colors(model, view.key);
     Some(ShownKeys::new(layout, view.key_colors.as_ref()?, asked))
@@ -2180,7 +2176,7 @@ pub(crate) fn shown_light(model: &Model, view: &DeviceView) -> Option<ShownLight
 }
 
 /// Returns the light to display for a keyboard that stores it.
-fn shown_stored_light(model: &Model, view: &DeviceView) -> Option<StoredLight> {
+pub(crate) fn shown_stored_light(model: &Model, view: &DeviceView) -> Option<StoredLight> {
     let mut pending = model.pending_stored_light.iter();
     pending_key_colors(model, view.key)
         .and_then(PendingKeyColors::light)
@@ -2192,7 +2188,7 @@ fn shown_stored_light(model: &Model, view: &DeviceView) -> Option<StoredLight> {
 }
 
 /// Returns the last color of the device `key`, or the one to start with.
-fn last_static_color(model: &Model, key: DeviceKey) -> RgbColor {
+pub(crate) fn last_static_color(model: &Model, key: DeviceKey) -> RgbColor {
     let mut colors = model.last_static_color.iter();
     colors
         .find(|(device, _)| *device == key)
@@ -2206,7 +2202,7 @@ fn remember_static_color(model: &mut Model, device: DeviceKey, color: RgbColor) 
 }
 
 /// Returns the lighting state to display for `view`.
-fn shown_lighting(model: &Model, view: &DeviceView) -> keyboard_page::LightingState {
+pub(crate) fn shown_lighting(model: &Model, view: &DeviceView) -> keyboard_page::LightingState {
     let mode = model
         .pending_lighting
         .iter()
@@ -2239,7 +2235,7 @@ fn remember_sleep(model: &mut Model, device: DeviceKey, time: SleepTime) {
 }
 
 /// Returns the sleep time to display for `view`, once it is known.
-fn shown_sleep(model: &Model, view: &DeviceView) -> Option<SleepState> {
+pub(crate) fn shown_sleep(model: &Model, view: &DeviceView) -> Option<SleepState> {
     let find = |times: &[(DeviceKey, SleepTime)]| {
         let mut times = times.iter();
         times
@@ -2253,7 +2249,7 @@ fn shown_sleep(model: &Model, view: &DeviceView) -> Option<SleepState> {
 
 /// Returns the filter for a single scroll step to display for `view`. The mouse cannot
 /// tell it, so without a saved one it is shown off, as in the profiles from the factory.
-fn shown_scroll_guard(model: &Model, view: &DeviceView) -> ScrollGuardState {
+pub(crate) fn shown_scroll_guard(model: &Model, view: &DeviceView) -> ScrollGuardState {
     let find = |guards: &[(DeviceKey, ScrollGuard)]| {
         let mut guards = guards.iter();
         let found = guards.find(|(key, _)| *key == view.key);
@@ -2267,7 +2263,7 @@ fn shown_scroll_guard(model: &Model, view: &DeviceView) -> ScrollGuardState {
 }
 
 /// Returns the debounce level to display for `view`, once it is known.
-fn shown_debounce(model: &Model, view: &DeviceView) -> Option<DebounceLevel> {
+pub(crate) fn shown_debounce(model: &Model, view: &DeviceView) -> Option<DebounceLevel> {
     let mut asked = model.pending_debounce.iter();
     let asked = asked.find(|(key, _)| *key == view.key);
     asked
@@ -2760,7 +2756,7 @@ pub(crate) fn shown_works(model: &Model, view: &DeviceView, layer: KeyLayer) -> 
 }
 
 /// Returns the layer that is not `layer`.
-const fn other_layer(layer: KeyLayer) -> KeyLayer {
+pub(crate) const fn other_layer(layer: KeyLayer) -> KeyLayer {
     match layer {
         KeyLayer::Plain => KeyLayer::WithFn,
         KeyLayer::WithFn => KeyLayer::Plain,
@@ -2863,40 +2859,8 @@ fn change_key_pair(model: &mut Model, device: DeviceKey, change: PairChange) -> 
     Effect::ChangeKeyPair(device, change)
 }
 
-/// Returns what the tab with the pairs of keys of `view` shows.
-fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
-    let pairs = shown_key_pairs(model, view);
-    let shows = |device, pair| {
-        let shown = pairs.as_ref().and_then(|it| model.pair_pick.shown_in(it));
-        let is_shown = shown.is_some_and(|it| it.is(pair));
-        device == view.key && is_shown && model.pair_pick.new_pair().is_none()
-    };
-    let example = model.pair_example;
-    let example = example.filter(|example| shows(example.device, example.pair));
-    let macros = view.macros.as_ref();
-    let is_unfinished = macros.is_some_and(|macros| macros.state == MacrosState::Unfinished);
-    let mut tabs = tabs_of(view).into_iter();
-    let keys_tab = tabs.position(|tab| tab == DeviceTab::Keys);
-    let both_arrive = model.both_arrive;
-    let both_arrive = both_arrive.is_some_and(|(device, pair)| shows(device, pair));
-    SnapTapState {
-        pairs,
-        pick: model.pair_pick,
-        works: [KeyLayer::Plain, KeyLayer::WithFn].map(|layer| shown_works(model, view, layer)),
-        example: example.map(|example| example.number),
-        both_arrive: both_arrive && view.pairs_on != Some(false),
-        can_change: can_change_keys(model, view),
-        open_keys: is_unfinished
-            .then_some(keys_tab)
-            .flatten()
-            .map(Msg::SelectTab),
-        has_asked: model.asked_keys.of(view.key).next().is_some(),
-        switched: model.pairs_switched,
-    }
-}
-
 /// Returns the pairs of keys that the page of `view` shows, once they are read.
-fn shown_key_pairs(model: &Model, view: &DeviceView) -> Option<ShownPairs> {
+pub(crate) fn shown_key_pairs(model: &Model, view: &DeviceView) -> Option<ShownPairs> {
     let most = view.capabilities.key_pairs?;
     let asked = model.asked_keys.of(view.key);
     Some(ShownPairs::new(view.key_pairs.as_ref()?, most, asked))
@@ -3029,15 +2993,8 @@ fn selected_device_tab_count(model: &Model) -> usize {
         .map_or(0, |view| tabs_of(view).len())
 }
 
-fn tabs_bar(tabs: &[(String, Msg)], selected: usize) -> Option<Element<Msg>> {
-    if tabs.len() < 2 {
-        return None;
-    }
-    Some(Tabs::new(tabs.iter().cloned(), selected).into())
-}
-
 /// Returns whether the vendor application of `view` runs.
-fn has_running_app(model: &Model, view: &DeviceView) -> bool {
+pub(crate) fn has_running_app(model: &Model, view: &DeviceView) -> bool {
     model
         .running_vendor_apps
         .iter()
@@ -3047,7 +3004,7 @@ fn has_running_app(model: &Model, view: &DeviceView) -> bool {
 /// Returns whether the worker leaves `view` alone because its vendor
 /// application runs. It may work all the same, so "not connected" would be
 /// wrong.
-fn is_in_use(model: &Model, view: &DeviceView) -> bool {
+pub(crate) fn is_in_use(model: &Model, view: &DeviceView) -> bool {
     view.keeps_settings
         && view.connection.is_none()
         && model
@@ -3056,18 +3013,9 @@ fn is_in_use(model: &Model, view: &DeviceView) -> bool {
             .any(|app| app.leaves_device_alone() && app.vendor_id() == view.info.vendor_id)
 }
 
-/// Returns how `view` is connected, or why it is not, as its page says it.
-fn connection_text(model: &Model, view: &DeviceView) -> &'static str {
-    if is_in_use(model, view) {
-        model.strings().in_use
-    } else {
-        mouse_page::connection_text(view, model.strings())
-    }
-}
-
 /// Returns the line about how `view` is and how full its battery is: `otherwise`, or the
 /// same with what keeps the device away in place of its connection.
-fn device_line(
+pub(crate) fn device_line(
     model: &Model,
     view: &DeviceView,
     otherwise: fn(&DeviceView, &Strings) -> String,
@@ -3082,7 +3030,7 @@ fn device_line(
 
 /// Tells whether the battery of `view` is at the level the user chose as low, or below.
 /// While the device is not connected or charges, that needs no attention.
-fn has_low_battery(model: &Model, view: &DeviceView) -> bool {
+pub(crate) fn has_low_battery(model: &Model, view: &DeviceView) -> bool {
     let low_at = model.preferences.low_battery(view.key);
     view.connection.is_some()
         && view
@@ -3200,7 +3148,7 @@ fn bar_number(model: &Model, index: usize) -> Option<usize> {
 }
 
 /// Returns the whole name of the device at `index`, with the number that it has in the bar.
-fn full_name(model: &Model, index: usize) -> String {
+pub(crate) fn full_name(model: &Model, index: usize) -> String {
     let device = model.devices.get(index);
     let name = device.map_or("", |device| device.name.as_str());
     bar_number(model, index).map_or_else(|| name.to_owned(), |number| format!("{name} ({number})"))
@@ -3326,7 +3274,7 @@ fn main_page(model: &Model) -> Element<Msg> {
     if model.devices.is_empty() {
         sections.push(empty_devices_card(model));
     } else if let Some(device) = model.devices.get(model.selected_device) {
-        sections.push(device_sections(model, device));
+        sections.push(device_page::view(model, device));
     }
     // Every device and every tab, so nothing jumps between them.
     let width = if model.devices.is_empty() {
@@ -3379,213 +3327,6 @@ pub(crate) fn controlled_lights<'a>(
         profile: shown.map_or(0, |view| active_profile(model, view.key)),
         has_edge,
     }
-}
-
-/// Returns the tab with the keys that the keyboard `view` stores, if it stores any.
-fn stored_keys_tab(
-    model: &Model,
-    view: &DeviceView,
-    tab: keyboard_page::TabState<'_>,
-) -> Option<Element<Msg>> {
-    let strings = model.strings();
-    let (spec, layout) = stored_keys_of(view)?;
-    let editor = &model.key_editor;
-    let layer = editor.layer();
-    let works = shown_works(model, view, layer);
-    let others = shown_works(model, view, other_layer(layer));
-    let keys = ProgrammedKeys {
-        device: view,
-        spec,
-        layout,
-        works: works.as_ref(),
-        others: others.as_ref(),
-        editor,
-        can_change: can_change_keys(model, view),
-        macros: MacroRows::new(model, view, layout),
-        strings,
-    };
-    let keys = keys.view();
-    Some(keys_page::keys_tab(
-        view, layout, &keys, editor, tab, strings,
-    ))
-}
-
-/// Returns what the tabs of the keyboard `view` need besides it.
-fn keyboard_tab_state<'a>(model: &'a Model, view: &DeviceView) -> keyboard_page::TabState<'a> {
-    keyboard_page::TabState {
-        // The banner about its application says what to do.
-        app_runs: has_running_app(model, view),
-        shows_animations: !model.without_animations,
-        help: model.open_help,
-        pick: model.color_pick.as_ref(),
-        last_colors: &model.preferences.last_colors,
-        gradient: &model.preferences.gradient,
-        blend: &model.blend,
-        takes_color: model.takes_color.is_some(),
-        effect_filter: &model.effect_filter,
-    }
-}
-
-/// Returns the tab "Sensor" of the mouse `view`.
-fn sensor_tab(model: &Model, view: &DeviceView) -> Element<Msg> {
-    let separate = model.separate_xy.contains(&view.key);
-    let dpi = shown_dpi_xy(model, view);
-    mouse_page::settings(view, dpi, separate, model.open_help, model.strings())
-}
-
-/// Returns what the tab `active` of `view` shows.
-fn tab_content(
-    model: &Model,
-    view: &DeviceView,
-    control: Option<ControlConfig>,
-    active: DeviceTab,
-) -> Element<Msg> {
-    let strings = model.strings();
-    let keyboard = keyboard_tab_state(model, view);
-    let app_runs = keyboard.app_runs;
-    match active {
-        DeviceTab::Sensor => sensor_tab(model, view),
-        DeviceTab::Buttons => {
-            let guard = shown_scroll_guard(model, view);
-            mouse_page::buttons_tab(view, guard, model.open_help, strings)
-        }
-        DeviceTab::Lighting => {
-            if let Some(effects) = stored_light_page::stored_effects(view) {
-                let layout = stored_light_page::key_colors_layout(view);
-                let state = StoredState {
-                    light: shown_stored_light(model, view),
-                    last_color: last_static_color(model, view.key),
-                    keys: layout.map(|layout| KeysState {
-                        layout,
-                        colors: shown_keys(model, view),
-                        selection: &model.selection,
-                        shown: model.lights_view,
-                    }),
-                };
-                return stored_light_page::stored_light_tab(
-                    view, effects, &state, keyboard, strings,
-                );
-            }
-            let lighting = shown_lighting(model, view);
-            let lights = control
-                .as_ref()
-                .map(|control| controlled_lights(model, control));
-            keyboard_page::lighting_tab(view, lighting, lights, keyboard, strings)
-        }
-        DeviceTab::Keys => {
-            if let Some(tab) = stored_keys_tab(model, view, keyboard) {
-                return tab;
-            }
-            let control = control.unwrap_or_default();
-            let Some(layout) = view.controlled_layout().filter(|_| control.enabled) else {
-                let card = keyboard_page::take_over_card(view, model.open_help, strings);
-                return keyboard_page::tab_section(view, [card], keyboard, strings);
-            };
-            let keys = ControlledKeys {
-                device: view,
-                layout,
-                control: &control,
-                editor: &model.key_editor,
-                is_recording: model.recording.is_some_and(|(key, _)| key == view.key),
-                replay: model.macro_replay.as_ref(),
-                strings,
-            };
-            let editor = &model.key_editor;
-            keys_page::keys_tab(view, layout, &keys.view(), editor, keyboard, strings)
-        }
-        DeviceTab::SnapTap => {
-            let state = snap_tap_state(model, view);
-            snap_tap_page::snap_tap_tab(view, &state, keyboard, strings)
-        }
-        DeviceTab::Device => {
-            let state = DeviceTabState {
-                is_controlled: control.map(|control| control.enabled),
-                sleep: shown_sleep(model, view),
-                debounce: shown_debounce(model, view),
-                headset: headset_page::shown_settings(view, &asked_of_headset(model, view.key)),
-                connection: connection_text(model, view),
-                app_runs,
-                help: model.open_help,
-            };
-            device_tab::device_tab(view, state, strings)
-        }
-        DeviceTab::Display => {
-            let oled = model.preferences.oled_config(view.key);
-            let picture = model.oled_picture.as_ref();
-            let picture = picture.filter(|picture| picture.device == view.key);
-            keyboard_page::oled_tab(view, (&oled, picture), keyboard, strings)
-        }
-        DeviceTab::Battery => {
-            let past = model.battery_past.as_ref();
-            let state = BatteryState {
-                past: past.filter(|past| past.device == view.key),
-                view: model.battery_view,
-                preferences: &model.preferences,
-                help: model.open_help,
-            };
-            // This tab opens first. A keyboard is away often, and a headset may be on
-            // though it seems off; the others need no explanation there.
-            let notice = match view.info.kind {
-                DeviceKind::Keyboard => keyboard_page::battery_notice(view, app_runs, strings),
-                _ if view.answers_one_computer => {
-                    headset_page::away_text(view, app_runs, strings).map(Banner::note)
-                }
-                _ => None,
-            };
-            battery_page::battery_tab(view, state, notice, strings)
-        }
-        DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls => {
-            let asked = asked_of_headset(model, view.key);
-            let settings = headset_page::shown_settings(view, &asked);
-            let notice = headset_page::away_text(view, app_runs, strings);
-            headset_page::tab(active, view, settings, notice, model.open_help, strings)
-        }
-    }
-}
-
-/// Returns the part of the main page about `device`, the selected one.
-fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
-    let strings = model.strings();
-    let view = model.device_views.get(model.selected_device);
-    let profiles = view
-        .filter(|view| view.control.is_some())
-        .map(|view| model.preferences.control_profiles(view.key));
-    let name = Label::new(full_name(model, model.selected_device)).role(TextRole::PageTitle);
-    let mut title = vec![Element::from(name).width(Length::Fill)];
-    if let Some((view, profiles)) = view.zip(profiles.as_ref())
-        && profiles.is_enabled()
-    {
-        let asks = model.asks_delete_profile == Some(view.key);
-        title.push(keyboard_page::profile_row(view, profiles, asks, strings));
-    }
-    let mut header = vec![Element::row(title).spacing(Space::M)];
-    let line = view.map_or_else(
-        || device.ids.clone(),
-        |view| device_line(model, view, mouse_page::header_line),
-    );
-    let mut state = vec![Label::new(line).role(TextRole::Caption).into()];
-    if view.is_some_and(|view| has_low_battery(model, view)) {
-        state.push(Badge::new(Glyph::BATTERY_LOW, strings.low_battery_title).into());
-    }
-    header.push(Element::row(state).spacing(Space::M).align(Align::Center));
-    let mut sections = vec![Element::column(header).spacing(Space::Xs)];
-    if let Some(view) = view {
-        let tabs = tabs_of(view);
-        let tab_items: Vec<(String, Msg)> = tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| (tab_name(*tab, strings).to_owned(), Msg::SelectTab(index)))
-            .collect();
-        let control = profiles.as_ref().map(ControlProfiles::current);
-        if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
-            sections.push(bar);
-        }
-        let active = tabs.get(model.selected_tab).copied();
-        sections.extend(active.map(|active| tab_content(model, view, control, active)));
-    }
-    // The same control of another device is another control: the keyboard
-    // focus must not move there.
-    Element::column(sections).spacing(Space::L).key(&device.ids)
 }
 
 /// Returns the settings page: language, running in the background, update
@@ -6644,36 +6385,6 @@ mod tests {
         update(&mut model, Msg::SelectTab(9));
 
         assert_eq!(model.selected_tab, 0);
-    }
-
-    #[test]
-    fn tabs_bar_shown_only_with_two_or_more_tabs() {
-        assert!(tabs_bar(&[], 0).is_none());
-        assert!(tabs_bar(&[("Settings".to_owned(), Msg::SelectTab(0))], 0).is_none());
-
-        let mut bar = tabs_bar(
-            &[
-                ("Settings".to_owned(), Msg::SelectTab(0)),
-                ("Lighting".to_owned(), Msg::SelectTab(1)),
-            ],
-            0,
-        )
-        .expect("tab bar for two tabs");
-        let theme = Theme::dark();
-        let mut canvas = RecordingCanvas::new();
-        bar.layout(
-            mygearpanel_ui::Rect::new(0.0, 0.0, 600.0, 100.0),
-            &mut canvas,
-            &theme,
-        );
-        bar.paint(
-            &mut canvas,
-            &theme,
-            &mygearpanel_ui::element::Interaction::default(),
-        );
-        let rendered = canvas.texts();
-        assert!(rendered.contains(&"Settings"), "{rendered:?}");
-        assert!(rendered.contains(&"Lighting"), "{rendered:?}");
     }
 
     #[test]

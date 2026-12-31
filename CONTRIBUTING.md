@@ -91,6 +91,8 @@ crates/
                         choices of the app
     src/gallery.rs      the `--gallery` page: every widget with sample values
     src/devices.rs      the device worker: the thread that talks to devices
+    src/device_page.rs  the page of the selected device, the same for every kind: head,
+                        tabs, and what the open tab shows
     src/device_tabs.rs  which tabs a device has, and which one shows a setting
     src/device_tab.rs   the Device tab, the same for every kind of device
     src/mouse_page.rs   the settings of the selected mouse on the main page
