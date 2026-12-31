@@ -40,7 +40,9 @@ Each of these records has one key: `400`, `420`, `440` or `460`. Its value is
 | ----- | ---------- |
 | 1 | 0 for an empty place, 2 if the sound was switched to this transmitter, else 1 |
 | 4 | the spare battery of the hub in %, 255 without one; the small transmitter has 0 |
+| 6 | the vendor ID of the transmitter in hexadecimal digits [S9] |
 | 7 | the product ID of the transmitter in hexadecimal digits |
+| 8 | the version of its firmware (see "Firmware versions"), empty for an empty place [S9] |
 
 `control` has the lights of the hub as values 2 and 3. The small
 transmitter has them too, at 100, but no lights. Source: [S8].
@@ -236,6 +238,28 @@ only read them.
   audio driver mode 1 (Waves).
 - Source: [S6]
 
+### Firmware versions
+
+| Record | Key | Version of |
+| ------ | --- | ---------- |
+| `Inf` | `130` | the headset |
+| `TX1` | `400`, eighth value of `info` | the transmitter that answers |
+
+- Read both records with the usual request. `Inf` was seen only with Observe, so the driver
+  reads it that way too.
+- A version is a text of four numbers. The vendor application leaves out a fourth number
+  that is 0: `4.107.703.0` is its V4.107.703. We do the same, and nothing else is left out.
+- **Which version belongs to which part is inferred from the record**: both were the same on
+  our device. `Inf` describes the headset (`110` is its product ID), and in `TX1` the
+  product ID of the transmitter stands beside the version.
+- `TX2` to `TX4` were empty places with an empty text there. The version of a paired
+  transmitter that does not answer was not seen.
+- `120` of `Inf` identifies the device. It is never decoded, shown, logged or kept. The driver takes
+  `130` and nothing else from the record.
+- The vendor application also shows a version of its Waves software. That is a program on the
+  computer, and its number was not in the traffic.
+- Source: [S9]
+
 ### Backup
 
 Before its first change, the app saves every setting of the table above that it can write,
@@ -276,6 +300,8 @@ Observed but not understood. Never send these to a device.
 - What `500` does while the vendor application is not running. It was 0 then, and 1 in the
   capture. Opening the page of the headset in the application sets it to 1, and it stays 1
   when the application is closed [S6].
+- `Ver` has the key `0` with `2.0.0`, which the vendor application does not show [S9].
+- `140`, `150` and `160` of `Inf` were 1, 1 and 2 [S9].
 - `290` goes from 3 to 5 while the charging cable is connected. It was 2 with the Bluetooth of
   the phone off and 3 with it on [S8].
 - The record `CEC`: `1600` and `1620` became 1 with the first preset of the user's own for
@@ -330,3 +356,7 @@ from it.
   between them, each unplugged, the headset switched off and on, the spare battery taken out
   and put back, and Bluetooth of a phone switched off and on. Then only the small one, with
   the monitoring of the microphone written five times and read back.
+- [S9] Own USB capture, 2026-12-31: Swarm II started and connected to the headset through the
+  charging hub, about 80 s:
+  [captures/turtle-beach-stealth-pro-ii.md](captures/turtle-beach-stealth-pro-ii.md),
+  "Firmware versions".
