@@ -3491,12 +3491,9 @@ mod tests {
             &mut canvas,
             &theme,
         );
-        root.paint(
-            &mut canvas,
-            &theme,
-            &mygearpanel_ui::element::Interaction::default(),
-        );
-        root.paint_popup(&mut canvas, &theme);
+        let untouched = mygearpanel_ui::element::Interaction::default();
+        root.paint(&mut canvas, &theme, &untouched);
+        root.paint_popup(&mut canvas, &theme, &untouched);
         canvas
     }
 

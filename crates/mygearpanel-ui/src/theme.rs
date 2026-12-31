@@ -115,6 +115,7 @@ const METRICS: Metrics = Metrics {
     group_min_width: 500.0,
     title_width: 280.0,
     popup_max_width: 360.0,
+    menu_min_width: 200.0,
     row_label_width: 160.0,
     key_sample_width: 52.0,
     sidebar_width: 88.0,
@@ -200,6 +201,10 @@ impl Glyph {
     pub const DEVICES: Self = Self('\u{E772}');
     /// An arrow pointing right, for "more".
     pub const CHEVRON_RIGHT: Self = Self('\u{E76C}');
+    /// An arrow pointing down, for a button that opens a list.
+    pub const CHEVRON_DOWN: Self = Self('\u{E70D}');
+    /// Three dots, for more actions.
+    pub const MORE: Self = Self('\u{E712}');
     /// An arrow pointing left, for going back a page.
     pub const BACK: Self = Self('\u{E72B}');
     /// Microphone.
@@ -492,6 +497,8 @@ pub struct Metrics {
     pub title_width: f32,
     /// Largest width of a popup.
     pub popup_max_width: f32,
+    /// Smallest width of a menu.
+    pub menu_min_width: f32,
     /// Width of the labels before sliders, so all sliders start in one line.
     pub row_label_width: f32,
     /// Width of the sample of one key of a keyboard; it is as large as on the

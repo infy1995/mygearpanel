@@ -13,8 +13,9 @@ use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, Card, ChoiceButton, Choices,
     ColorField, ColorStrip, ColorSwatch, DevicePicture, Equalizer, GradientBar, GradientStop,
     HelpButton, HexField, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign,
-    NavItem, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
-    StatTile, Steps, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
+    Menu, MenuItem, NavItem, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout,
+    RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar,
+    TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
@@ -60,6 +61,23 @@ const DEVICES: [(PictureKind, &str, Option<usize>); 5] = [
 const ROOMY_BAR: f32 = 492.0;
 const TIGHT_BAR: f32 = 390.0;
 
+/// Number of profiles in the sample menu.
+const PROFILES: usize = 3;
+
+/// Room left of the sample menu and below its button, so that it covers nothing.
+const MENU_ROOM: (f32, f32) = (120.0, 200.0);
+
+/// What the sample menu shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GalleryMenu {
+    /// Nothing.
+    Closed,
+    /// Its items.
+    Items,
+    /// The question that one of them asks.
+    Question,
+}
+
 /// What the user changed on the gallery page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gallery {
@@ -79,6 +97,10 @@ pub struct Gallery {
     pub switch: bool,
     /// Whether the sample explanation is open.
     pub help: bool,
+    /// What the sample menu shows.
+    pub menu: GalleryMenu,
+    /// Selected index of the profiles in it.
+    pub profile: usize,
     /// Selected index of the sample color swatches.
     pub swatch: usize,
     /// Color of the sample color field and strip.
@@ -106,6 +128,9 @@ impl Default for Gallery {
             level: 2,
             switch: false,
             help: false,
+            // A picture of the page shows it too.
+            menu: GalleryMenu::Items,
+            profile: 1,
             swatch: 3,
             picked: Hsv::new(195, 85, 90),
             places: [0, 40, 100],
@@ -136,6 +161,10 @@ pub enum GalleryMsg {
     ToggleSwitch,
     /// The help button of a sample card was clicked.
     ToggleHelp,
+    /// The sample menu shows something else.
+    ShowMenu(GalleryMenu),
+    /// A profile of the sample menu was picked.
+    SelectProfile(usize),
     /// A color swatch was picked.
     SelectSwatch(usize),
     /// A color was chosen on the sample field or strip.
@@ -190,6 +219,14 @@ pub fn update(gallery: &mut Gallery, msg: GalleryMsg) {
             gallery.help = !gallery.help;
             return;
         }
+        GalleryMsg::ShowMenu(menu) => {
+            gallery.menu = menu;
+            return;
+        }
+        GalleryMsg::SelectProfile(index) => {
+            gallery.menu = GalleryMenu::Closed;
+            (index, PROFILES, &mut gallery.profile)
+        }
         GalleryMsg::SetGain(band, tenths) => {
             if let Some(gain) = gallery.gains.get_mut(band) {
                 *gain = tenths;
@@ -243,6 +280,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Card, Badge, Choices", settings(gallery, strings)),
             section("Choices with samples", sample_choices(strings)),
             section("ChoiceButton", choice_buttons(gallery, strings)),
+            section("Menu, MenuItem", menus(gallery, strings)),
             section("Banner", banners(strings)),
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
             section("Steps", steps(gallery)),
@@ -451,6 +489,57 @@ fn choice_buttons(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         .child(row(enabled.map(Element::from).into()).key("choice buttons"))
         .child(row(disabled.map(Element::from).into()).key("choice buttons disabled"))
         .into()
+}
+
+fn menus(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let show = |menu| gallery_msg(GalleryMsg::ShowMenu(menu));
+    let name = |index: usize| format!("{} {}", strings.profile, index + 1);
+    let is_open = gallery.menu != GalleryMenu::Closed;
+    let toggle = show(if is_open {
+        GalleryMenu::Closed
+    } else {
+        GalleryMenu::Items
+    });
+    let button = Button::secondary(name(gallery.profile)).chevron();
+    let mut menu = Menu::new(button, is_open, toggle);
+    for index in 0..PROFILES {
+        let item = MenuItem::new(name(index), gallery_msg(GalleryMsg::SelectProfile(index)));
+        menu = menu.item(item.selected(index == gallery.profile));
+    }
+    let add = MenuItem::new(strings.add, show(GalleryMenu::Closed));
+    let mut menu = menu
+        .line()
+        .item(add.note(format!("{PROFILES} / {PROFILES}")).enabled(false))
+        .item(MenuItem::new(strings.delete, show(GalleryMenu::Question)));
+    if gallery.menu == GalleryMenu::Question {
+        let answer = |text| Button::secondary(text).on_click(show(GalleryMenu::Closed));
+        let question = (strings.ask_delete_profile)(gallery.profile + 1);
+        menu = menu.question(
+            gallery.profile,
+            Label::new(question),
+            answer(strings.cancel),
+            answer(strings.delete),
+        );
+    }
+    let more = |enabled: bool| {
+        let menu = Menu::new(
+            Button::square(Glyph::MORE),
+            false,
+            gallery_msg(GalleryMsg::DismissSample),
+        );
+        Element::from(menu.enabled(enabled)).key(("more", enabled))
+    };
+    let (left, below) = MENU_ROOM;
+    let buttons = Element::row(vec![
+        Element::spacer().width(Length::Fixed(left)),
+        menu.into(),
+        more(true),
+        more(false),
+    ]);
+    Element::column(vec![
+        buttons.spacing(Space::S),
+        Element::spacer().height(Length::Fixed(below)),
+    ])
 }
 
 fn banners(strings: &Strings) -> Element<Msg> {
@@ -959,8 +1048,9 @@ fn percent(level: u8) -> String {
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_ui::canvas::DrawCall;
     use mygearpanel_ui::element::Interaction;
-    use mygearpanel_ui::{RecordingCanvas, Rect, Theme};
+    use mygearpanel_ui::{InputEvent, Key, Program, RecordingCanvas, Rect, Size, Theme};
 
     use super::*;
     use crate::app::WINDOW_MIN_SIZE;
@@ -1042,6 +1132,66 @@ mod tests {
         update(&mut gallery, GalleryMsg::ToggleSwitch);
 
         assert!(gallery.switch);
+    }
+
+    #[test]
+    fn gallery_menu_shows_its_items_then_the_question_and_closes_with_a_choice() {
+        let theme = Theme::dark();
+        let texts = |gallery: &Gallery| {
+            let mut canvas = RecordingCanvas::new();
+            let mut root = view(gallery, Language::English.strings());
+            // High enough to have the button in view.
+            root.layout(Rect::new(0.0, 0.0, 1100.0, 6000.0), &mut canvas, &theme);
+            root.paint_popup(&mut canvas, &theme, &Interaction::default());
+            canvas.texts().join(", ")
+        };
+        let mut gallery = Gallery::default();
+        assert_eq!(
+            texts(&gallery),
+            "Profile 1, Profile 2, Profile 3, 3 / 3, Add, Delete"
+        );
+
+        update(&mut gallery, GalleryMsg::ShowMenu(GalleryMenu::Question));
+        assert_eq!(texts(&gallery), "Delete profile 2?, Cancel, Delete");
+
+        update(&mut gallery, GalleryMsg::SelectProfile(2));
+        assert_eq!((gallery.profile, gallery.menu), (2, GalleryMenu::Closed));
+        assert_eq!(texts(&gallery), "");
+    }
+
+    #[test]
+    fn gallery_question_that_enter_opens_has_the_focus_on_cancel() {
+        let mut text = RecordingCanvas::new();
+        let view = |gallery: &Gallery| view(gallery, Language::English.strings());
+        let update = |gallery: &mut Gallery, msg| {
+            if let Msg::Gallery(msg) = msg {
+                update(gallery, msg);
+            }
+        };
+        let mut program = Program::new(Gallery::default(), update, view, Theme::dark());
+        // High enough to have the button in view.
+        program.resize(Size::new(1100.0, 6000.0), &mut text);
+
+        for key in [Key::Down, Key::End, Key::Activate] {
+            program.handle(InputEvent::Key(key), &mut text);
+        }
+
+        assert_eq!(program.model().menu, GalleryMenu::Question);
+        let mut canvas = RecordingCanvas::new();
+        program.paint(&mut canvas);
+        let place_of = |wanted| {
+            let mut calls = canvas.calls().iter().rev();
+            calls.find_map(|call| match call {
+                DrawCall::Text { text, rect, .. } if text == wanted => Some(*rect),
+                _ => None,
+            })
+        };
+        let Some(DrawCall::StrokeRect { rect: ring, .. }) = canvas.calls().last() else {
+            panic!("the ring comes last");
+        };
+        let strings = Language::English.strings();
+        assert!(ring.contains(place_of(strings.cancel).unwrap().center()));
+        assert!(!ring.contains(place_of(strings.delete).unwrap().center()));
     }
 
     #[test]

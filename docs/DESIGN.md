@@ -75,6 +75,7 @@ A state changes the look like this; "-" means that there is no such state.
 | Tile, choice with a picture of colors | `control_pressed`, `text` | `control_hover` | `control` | `control`, `accent` ring inside, semibold; hover `control_hover`, pressed `control_pressed` | `control_pressed`, `text_muted` | `control`, `text_muted` ring inside, `text_muted`, semibold |
 | Tab | no fill, `text_muted` | `surface_hover`, `text` | `surface`, `text` | `control`, `text`, semibold | - | - |
 | Item of the bar with the devices | no fill, `text_muted` | `surface` | `control_pressed` | `control`, `text`, also under the mouse and pressed; regular weight, no stripe | - | - |
+| Item of a menu | no fill, `text` | `control_hover` | `control_pressed` | semibold | `text_muted` | `text_muted`, semibold |
 | Switch off | no fill, `control_outline`, thumb `text_muted` | `control_hover`, thumb `text` | `control_pressed`, thumb `text` | - | outline `line`, thumb `text_muted` | - |
 | Switch on | `accent`, thumb `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `selected_disabled`, thumb `text_muted` |
 | Primary button | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | `control`, `text_muted` | - |
@@ -103,7 +104,8 @@ The **keyboard focus** is a `focus` ring outside the element, with a gap that
 shows what is behind; in joined choices the gap is `control_pressed`, so the
 ring does not melt into the chosen value beside it; on a drawing it is
 `surface`, and the ring lies outside every outline of the part; on a link it
-lies around the face that the link has under the mouse.
+lies around the face that the link has under the mouse; on an item of a menu it
+lies inside the edge, because the items touch each other and nearly the outline.
 
 Also: the rows of a `TimeLine` have bars in `text_muted`, `text` under the
 mouse and `focus` when picked; the fill of a `ProgressBar` is flat,
@@ -164,6 +166,17 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Popup beside**: a popup is above its owner, or below it without room there. In
   a narrow bar it is on the right with the tops in line (`Element::popup_beside`),
   so it covers no other item. It moves left or up to stay inside the window.
+- **Menu**: a popup that takes clicks and keys (`Menu`, which uses
+  `Element::popup_takes_input`). It is `spacing.s` below its button with their right
+  edges in line, above it only without room below, and never leaves the window. It is
+  `menu_min_width` to `popup_max_width` wide. Items are 36 high; the one in force is
+  semibold, and a short note in `Caption` stands at the right, at least `spacing.xl` after
+  the label. An item that can do nothing now is off, not hidden: the menu keeps its height
+  and the others their places, and the note says why ("5 of 5"). A line parts groups. An
+  item that asks shows the question in the menu, `popup_max_width` wide, in place of the
+  items (`Menu::question`). The answer that changes nothing comes first and has the focus; the
+  one that does it is a secondary button at the right of it. Its right end may lie where the
+  item was, so a double click on the item must not reach it: `Menu::question` sees to that.
 - **Scroll bar**: while something does not fit, a slim bar at its right edge
   shows that and where one is, and what goes on below ends in a soft fade.
   Every region gets both by itself. The bar is always seen then, not only under
@@ -260,7 +273,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   when something else is chosen. A choice between whole views, like the colors, the
   effect and the indicators of a keyboard, keeps no room for the others. The
   last card of a page may end below its last row instead, with that room kept under it. A button that can do
-  nothing now (one profile more than there can be) is not shown; where buttons
+  nothing now is not shown, except as an item of a menu; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
   own place: a double click must not answer the question.
@@ -365,6 +378,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
 | a problem that concerns the whole app (another program is running, a file was not saved), or a device | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color. `Banner::button` gives it the one thing to do about it as a filled button, e.g. "Turn on". A failure of a device (see [Layout and spacing](#layout-and-spacing)) shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices and on the page without devices |
+| actions that are seldom needed, or a choice that has no room as joined values | `Menu` with a `MenuItem` for each, on `Button::square` with `MORE`, or on a button that names what is in force, with an arrow (`Button::chevron`) |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the `Sidebar`, the bar at the left |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text |
@@ -405,10 +419,16 @@ its page, with the controls disabled and a note why.
   and leaves it when it is empty. The focused element shows the `focus`
   ring; after a click on something to pick on (a drawing, a color field or strip) only
   once a key is pressed. It keeps the focus when the page changes around it; when the element
-  itself goes away, no other element gets the focus. Choices and tabs take no arrow keys: each
+  itself goes away, no other element gets the focus, except in a menu. Choices and tabs take no arrow keys: each
   button or tab is a stop of its own. The signs that explain tiles are no stops,
   except that of the chosen one: the right arrow key goes from a tile to its sign, the
-  left one back. A `PartMap` to pick on is one stop: the arrow
+  left one back. A menu that a key opened has the focus at once, on the item in force or the
+  first that is on; one opened by the mouse gets it with the first arrow key. Up, Down, Home and End
+  move on past what is off, Enter or Space clicks, Escape closes it and the button has
+  the focus again. Tab closes it too and goes on from the button. A held Enter or
+  Space clicks nothing in a menu, and a held Escape counts once everywhere. In a question
+  Left and Right move between the answers as Up and Down do; in a list of items they do
+  nothing. A `PartMap` to pick on is one stop: the arrow
   keys move inside it, Space picks and Escape drops the selection.
 - Meaning is never carried by color alone (see [Colors](#colors)).
 
@@ -496,6 +516,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.trough_room` | `2` |
 | `metrics.control_height` | `32` |
 | `metrics.control_padding` | `14` |
+| `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |
 | `metrics.nav_margin_tight` | `6` |
 | `metrics.nav_gap_tight` | `2` |
