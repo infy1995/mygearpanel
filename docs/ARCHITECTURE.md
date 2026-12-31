@@ -175,7 +175,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which
     there are, from what the device
     declares) and one column of cards. `device_page.rs` alone builds it, for every kind of
-    device: the messages, the head, the tabs, one notice and the cards. A tab hands over a
+    device: the head, the tabs, the messages, one notice and the cards. A tab hands over a
     `TabContent`: its cards, what it plays once and what it alone has to say;
     `device_page::notice` says why the settings cannot be changed; its message then stands in
     place of the tab's own.

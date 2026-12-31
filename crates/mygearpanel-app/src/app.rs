@@ -5764,12 +5764,12 @@ mod tests {
             &theme,
         );
 
-        // The window is a row of the bar and the content; in its margin
-        // are the sections, here only the part of the device: the header,
-        // the tabs, then the cards of the open one.
-        let content = &root.children()[1];
-        let device = &content.children()[0].children()[0];
-        let settings = &device.children()[2];
+        // In the margin of the page are its sections; the last one ends with the cards of the
+        // open tab.
+        let regions = root.regions();
+        let device = &regions[1].children()[0];
+        let below = device.children().last().unwrap();
+        let settings = below.children().last().unwrap();
         let cards: Vec<mygearpanel_ui::Rect> =
             settings.children().iter().map(Element::rect).collect();
 

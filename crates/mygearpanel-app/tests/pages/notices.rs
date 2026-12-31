@@ -180,12 +180,14 @@ fn app_of(device: &DeviceView) -> Option<VendorApp> {
 /// A part of the page of a device, as it is painted.
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
-    /// A message with its tone, its text and the name of its button.
-    Message(String),
     /// The name of the device.
     Head,
     /// The names of the tabs.
     Tabs(Vec<String>),
+    /// A message about a failure or the application of a vendor.
+    Banner,
+    /// The notice above the cards with its tone, its text and the name of its button.
+    Notice(String),
     /// The background of a card.
     Card,
 }
@@ -204,7 +206,7 @@ fn parts(model: &Model) -> Vec<(Part, Rect)> {
     let mut found: Vec<(Part, Rect)> = Vec::new();
     let mut calls = canvas.calls();
     while let [call, rest @ ..] = calls {
-        found.extend(message_at(calls, &theme));
+        found.extend(message_at(calls, &theme, model.strings()));
         calls = rest;
         match call {
             DrawCall::FillRect {
@@ -234,7 +236,7 @@ fn parts(model: &Model) -> Vec<(Part, Rect)> {
 
 /// Returns the message that `calls` start with: its background, the
 /// sign of its tone, its text and maybe a button on it.
-fn message_at(calls: &[DrawCall], theme: &Theme) -> Option<(Part, Rect)> {
+fn message_at(calls: &[DrawCall], theme: &Theme, strings: &Strings) -> Option<(Part, Rect)> {
     let [
         DrawCall::FillRect {
             rect,
@@ -251,10 +253,19 @@ fn message_at(calls: &[DrawCall], theme: &Theme) -> Option<(Part, Rect)> {
     if ![theme.colors.control, theme.colors.failure_surface].contains(color) {
         return None;
     }
+    let apps = [
+        strings.g_hub_running,
+        strings.steelseries_gg_running,
+        strings.turtle_beach_swarm_running,
+        strings.icue_running,
+    ];
+    // No notice is about a failure.
+    if *glyph == Glyph::ERROR || apps.contains(&text.as_str()) {
+        return Some((Part::Banner, *rect));
+    }
     let tone = match *glyph {
         Glyph::INFO => "note",
         Glyph::WARNING => "warning",
-        Glyph::ERROR => "danger",
         _ => return None,
     };
     let button = rest
@@ -270,7 +281,7 @@ fn message_at(calls: &[DrawCall], theme: &Theme) -> Option<(Part, Rect)> {
             _ => None,
         });
     let button = button.unwrap_or_default();
-    Some((Part::Message(format!("{tone}: {text}{button}")), *rect))
+    Some((Part::Notice(format!("{tone}: {text}{button}")), *rect))
 }
 
 fn tab_names(strings: &Strings) -> [&'static str; 11] {
@@ -360,13 +371,12 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-/// Returns what the page says below the name of the device: usually one thing or nothing.
+/// Returns what the page says above its cards: usually one thing or nothing.
 fn notice(case: &Case) -> String {
     let parts = case.parts.iter().map(|(part, _)| part);
-    let below_head = parts.skip_while(|part| **part != Part::Head);
-    let messages: Vec<&str> = below_head
+    let messages: Vec<&str> = parts
         .filter_map(|part| match part {
-            Part::Message(message) => Some(message.as_str()),
+            Part::Notice(message) => Some(message.as_str()),
             _ => None,
         })
         .collect();
@@ -457,26 +467,24 @@ fn battery_of_a_mouse_never_has_a_notice() {
 }
 
 /// Returns the places in the order in which they have to stand one below the other.
-const fn order(part: &Part, is_below_head: bool) -> usize {
+const fn order(part: &Part) -> usize {
     match part {
-        Part::Message(_) if !is_below_head => 0,
-        Part::Head => 1,
-        Part::Tabs(_) => 2,
-        Part::Message(_) => 3,
+        Part::Head => 0,
+        Part::Tabs(_) => 1,
+        Part::Banner => 2,
+        Part::Notice(_) => 3,
         Part::Card => 4,
     }
 }
 
 #[test]
-fn messages_head_tabs_notice_and_cards_stand_in_this_order_for_every_device() {
+fn head_tabs_messages_notice_and_cards_stand_in_this_order_for_every_device() {
     for case in cases() {
         let name = format!("{} on {}, {:?}", case.sample, case.tab, case.situation);
-        let mut is_below_head = false;
         let mut seen = Vec::new();
         let mut bottom = 0.0;
         for (part, rect) in &case.parts {
-            let place = order(part, is_below_head);
-            is_below_head |= *part == Part::Head;
+            let place = order(part);
             let is_first = seen.last() != Some(&place);
             // Cards may lie on another one, every other part is below the one before it.
             assert!(
@@ -494,8 +502,8 @@ fn messages_head_tabs_notice_and_cards_stand_in_this_order_for_every_device() {
         // Before anything was read of a headset, its settings have no cards.
         let has_cards = case.sample != "headset-simple-off" || case.tab == "Device";
         let count = |place| seen.iter().filter(|&&other| other == place).count();
-        assert_eq!(count(1), 1, "{name}: {seen:?}");
+        assert_eq!(count(0), 1, "{name}: {seen:?}");
         assert!(count(4) > 0 || !has_cards, "{name}: no cards");
-        assert!(count(2) <= 1 && count(3) <= 1, "{name}: {seen:?}");
+        assert!(count(1) <= 1 && count(3) <= 1, "{name}: {seen:?}");
     }
 }

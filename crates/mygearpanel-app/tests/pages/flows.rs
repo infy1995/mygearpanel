@@ -15,7 +15,7 @@ use mygearpanel_app::color_card::{ColorPlace, Picked};
 use mygearpanel_app::control::{ControlChange, WheelAction};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
-    DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure,
+    DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
 use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect, LightsPicture};
 use mygearpanel_app::indicators::{Indicator, IndicatorStates};
@@ -1045,6 +1045,50 @@ fn dismissing_a_problem_removes_the_banner() {
     assert!(!app.shows(strings.dismiss));
     assert_eq!(app.model().failures, []);
     assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn messages_never_push_the_tabs_away() {
+    for state in [
+        SampleState::Connected,
+        SampleState::KeyboardLight,
+        SampleState::Headset,
+    ] {
+        let devices = devices_in(state);
+        let name = &devices[0].info.name;
+        let mut app = TestApp::new(devices.clone());
+        app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+        let tab = Msg::SelectTab(0);
+        let before = sender(&app, &tab);
+        for msg in [
+            Msg::ApplyFailed(DeviceFailure {
+                device: devices[0].key,
+                ..timed_out()
+            }),
+            Msg::SaveFailed(SaveFailure::NoLocation),
+            Msg::FileProblem(FileProblem::Damaged),
+            Msg::VendorAppsRunning(vec![VendorApp::LogitechGHub, VendorApp::TurtleBeachSwarm]),
+        ] {
+            app.worker(msg.clone());
+            assert_eq!(sender(&app, &tab), before, "{name}, {msg:?}");
+        }
+    }
+}
+
+#[test]
+fn failure_shows_without_devices_too_but_not_in_the_settings() {
+    let mut app = app_with_mouse();
+    let dismiss = app.strings().dismiss;
+    app.worker(Msg::ApplyFailed(timed_out()));
+    app.worker(Msg::SaveFailed(SaveFailure::NoLocation));
+    app.worker(Msg::ShowPage(Page::Settings));
+    assert!(!app.shows(dismiss));
+
+    app.worker(Msg::ShowPage(Page::Main));
+    app.worker(Msg::DevicesChanged(Vec::new()));
+
+    // The device left, so each message has its own button above the card.
+    assert_eq!(app.clickables(dismiss).len(), 2);
 }
 
 #[test]
