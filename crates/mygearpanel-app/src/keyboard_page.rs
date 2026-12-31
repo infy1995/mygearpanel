@@ -34,7 +34,6 @@ use crate::indicators::{Indicator, IndicatorStates};
 use crate::light_preview::{Presses, effect_tile, preview as moving_lights, tile_map};
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
 use crate::part_colors::{PickingCard, common_color, views_head};
-use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{
@@ -165,56 +164,6 @@ pub(crate) fn take_over_card(
 pub(crate) fn device_page_width(theme: &Theme, room: Size) -> f32 {
     let inside = wide_tiles_width(EFFECT_COLUMNS, theme).max(wide_groups_width(theme));
     theme.drawing_page_width(room, card_width_around(inside, theme))
-}
-
-/// Returns the profiles of the keyboard `view` for the head of its page:
-/// their numbers and the buttons to add and delete one. While `asks` the
-/// question before deleting takes their place.
-///
-/// The row ends at the edge of the page, so what comes last keeps its place.
-/// "Delete" and "Add" always have the same places there, also when they are
-/// not shown: more clicks at one place then never open or answer the question.
-pub(crate) fn profile_row(
-    view: &DeviceView,
-    profiles: &ControlProfiles,
-    asks: bool,
-    strings: &Strings,
-) -> Element<Msg> {
-    let enabled = view.connection.is_some();
-    let msg = |msg| Msg::Profile(view.key, msg);
-    let asks = asks && enabled;
-    let add = button_when(enabled, strings.add, msg(ProfileMsg::Add));
-    let delete = button_when(enabled, strings.delete, msg(ProfileMsg::AskDelete(true)));
-    let row: Vec<Element<Msg>> = if asks {
-        vec![
-            Label::new((strings.ask_delete_profile)(profiles.active() + 1)).into(),
-            button_when(true, strings.delete, msg(ProfileMsg::Delete)),
-            button_when(true, strings.cancel, msg(ProfileMsg::AskDelete(false))),
-            delete.only_place(),
-            add.only_place(),
-        ]
-    } else {
-        let options = (0..profiles.all().len())
-            .map(|index| ((index + 1).to_string(), msg(ProfileMsg::Choose(index))));
-        let mut row = vec![
-            Label::new(strings.profile).role(TextRole::Muted).into(),
-            Choices::new(options, profiles.active())
-                .enabled(enabled)
-                .into(),
-        ];
-        if profiles.can_delete() {
-            row.push(delete);
-        }
-        row.push(if profiles.can_add() {
-            add
-        } else {
-            add.only_place()
-        });
-        row
-    };
-    // With a key of its own for the question, the keyboard focus does not go
-    // from one "Delete" to the other.
-    titled_row(row).key(if asks { "question" } else { "buttons" })
 }
 
 /// Which controls the card below the drawing of the lights shows.

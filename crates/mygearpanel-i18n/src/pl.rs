@@ -477,9 +477,14 @@ pub(crate) const PL: Strings = Strings {
                                 5, są zapisane w MyGearPanel, a nie w klawiaturze; każdy ma \
                                 własne kolory i efekt.",
     profile: "Profil",
-    add: "Dodaj",
+    profile_named,
+    add_profile: "Dodaj profil",
+    copy_of_profile,
+    count_of,
+    delete_profile,
     delete: "Usuń",
     ask_delete_profile,
+    keyboard_profiles_stay: "Profile w pamięci klawiatury zostają bez zmian.",
     keys: "Klawisze",
     wheel_key_brightness: "Jasność klawiszy",
     wheel_volume: "Głośność",
@@ -830,8 +835,24 @@ pub(crate) const PL: Strings = Strings {
                     stały kolor.",
 };
 
-fn ask_delete_profile(number: usize) -> String {
-    format!("Usunąć profil {number}?")
+fn profile_named(name: &str) -> String {
+    format!("Profil {name}")
+}
+
+fn copy_of_profile(name: &str) -> String {
+    format!("Kopia profilu {name}")
+}
+
+fn count_of(count: usize, most: usize) -> String {
+    format!("{count} z {most}")
+}
+
+fn delete_profile(name: &str) -> String {
+    format!("Usuń profil {name}")
+}
+
+fn ask_delete_profile(name: &str) -> String {
+    format!("Usunąć profil {name}? Jego kolory, klawisze i makra znikną na zawsze.")
 }
 
 fn stored_shows_effect(effect: &str) -> String {

@@ -515,7 +515,7 @@ fn choice_buttons(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
 
 fn menus(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let show = |menu| gallery_msg(GalleryMsg::ShowMenu(menu));
-    let name = |index: usize| format!("{} {}", strings.profile, index + 1);
+    let name = |index: usize| (strings.profile_named)(&(index + 1).to_string());
     let is_open = gallery.menu != GalleryMenu::Closed;
     let toggle = show(if is_open {
         GalleryMenu::Closed
@@ -528,14 +528,20 @@ fn menus(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         let item = MenuItem::new(name(index), gallery_msg(GalleryMsg::SelectProfile(index)));
         menu = menu.item(item.selected(index == gallery.profile));
     }
-    let add = MenuItem::new(strings.add, show(GalleryMenu::Closed));
+    let add = MenuItem::new(strings.add_profile, show(GalleryMenu::Closed));
     let mut menu = menu
         .line()
-        .item(add.note(format!("{PROFILES} / {PROFILES}")).enabled(false))
-        .item(MenuItem::new(strings.delete, show(GalleryMenu::Question)));
+        .item(
+            add.note((strings.count_of)(PROFILES, PROFILES))
+                .enabled(false),
+        )
+        .item(MenuItem::new(
+            (strings.delete_profile)(&(gallery.profile + 1).to_string()),
+            show(GalleryMenu::Question),
+        ));
     if gallery.menu == GalleryMenu::Question {
         let answer = |text| Button::secondary(text).on_click(show(GalleryMenu::Closed));
-        let question = (strings.ask_delete_profile)(gallery.profile + 1);
+        let question = (strings.ask_delete_profile)(&(gallery.profile + 1).to_string());
         menu = menu.question(
             gallery.profile,
             Label::new(question),
@@ -1170,11 +1176,12 @@ mod tests {
         let mut gallery = Gallery::default();
         assert_eq!(
             texts(&gallery),
-            "Profile 1, Profile 2, Profile 3, 3 / 3, Add, Delete"
+            "Profile 1, Profile 2, Profile 3, 3 of 3, Add profile, Delete profile 2"
         );
 
         update(&mut gallery, GalleryMsg::ShowMenu(GalleryMenu::Question));
-        assert_eq!(texts(&gallery), "Delete profile 2?, Cancel, Delete");
+        let question = (Language::English.strings().ask_delete_profile)("2");
+        assert_eq!(texts(&gallery), format!("{question}, Cancel, Delete"));
 
         update(&mut gallery, GalleryMsg::SelectProfile(2));
         assert_eq!((gallery.profile, gallery.menu), (2, GalleryMenu::Closed));

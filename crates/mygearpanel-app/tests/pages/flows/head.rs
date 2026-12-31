@@ -167,6 +167,27 @@ fn controls_of_the_head_end_with_the_cards_and_come_before_the_tabs() {
 }
 
 #[test]
+fn control_of_the_profiles_ends_with_the_cards_however_many_and_with_the_question() {
+    let mut app = small(SampleState::KeyboardControlled);
+    let key = app.model().device_views[0].key;
+    for count in 1..=MAX_PROFILES {
+        if count > 1 {
+            app.worker(Msg::Profile(key, ProfileMsg::Add));
+        }
+        let closed = sender(&app, &Msg::Profile(key, ProfileMsg::Open(true)));
+        assert_eq!(closed.right(), first_card(&app).right(), "{count}");
+        if count > 1 {
+            app.worker(Msg::Profile(key, ProfileMsg::AskDelete(true)));
+            let asking = sender(&app, &Msg::Profile(key, ProfileMsg::Open(false)));
+            assert_eq!(asking, closed, "{count}");
+            let menu = app.program.root().open_popup().expect("the question");
+            assert_eq!(menu.rect().right(), closed.right(), "{count}");
+            app.worker(Msg::Profile(key, ProfileMsg::Open(false)));
+        }
+    }
+}
+
+#[test]
 fn ring_of_a_tab_is_whole_below_the_head() {
     let mut app = small(SampleState::Connected);
     app.focus(|msg| *msg == Msg::SelectTab(0));

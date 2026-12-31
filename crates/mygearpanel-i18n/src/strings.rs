@@ -990,16 +990,26 @@ pub struct Strings {
     /// Explanation of the card "Controlled by" for a keyboard whose lights are
     /// all MyGearPanel controls (no G keys, wheel or key presses).
     pub controlled_by_lights_hint: &'static str,
-    /// Name before the buttons with the numbers of the profiles of a keyboard,
-    /// 1 to 5: "Profile".
+    /// Name before the joined numbers of the profiles of a keyboard: "Profile".
     pub profile: &'static str,
-    /// Button after the profiles that adds one: "Add".
-    pub add: &'static str,
-    /// Button that deletes the chosen profile, and the answer to
-    /// `ask_delete_profile`: "Delete".
+    /// A profile by its name, in the menu of the profiles and on its button:
+    /// "Profile 4".
+    pub profile_named: fn(&str) -> String,
+    /// Item of that menu that adds a profile: "Add profile".
+    pub add_profile: &'static str,
+    /// What `add_profile` will make: "Copy of profile 2".
+    pub copy_of_profile: fn(&str) -> String,
+    /// Why nothing can be added: "5 of 5", the profiles there are and the most.
+    pub count_of: fn(usize, usize) -> String,
+    /// Item of that menu that asks to delete the profile in force: "Delete profile 2".
+    pub delete_profile: fn(&str) -> String,
+    /// The answer to `ask_delete_profile` that deletes: "Delete".
     pub delete: &'static str,
-    /// Question after the numbers of the profiles: "Delete profile 2?".
-    pub ask_delete_profile: fn(usize) -> String,
+    /// Question in the menu of the profiles: "Delete profile 2? Its colors, keys
+    /// and macros are gone for good."
+    pub ask_delete_profile: fn(&str) -> String,
+    /// Below that question: what deleting leaves alone.
+    pub keyboard_profiles_stay: &'static str,
     /// Tab with the G keys and the wheel of a keyboard: "Keys".
     pub keys: &'static str,
     /// Wheel function: the brightness of the keyboard. "Key brightness".

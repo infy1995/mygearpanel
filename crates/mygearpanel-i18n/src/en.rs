@@ -467,9 +467,14 @@ pub(crate) const EN: Strings = Strings {
                                 kept by MyGearPanel, not by the keyboard; each has its own colors \
                                 and effect.",
     profile: "Profile",
-    add: "Add",
+    profile_named,
+    add_profile: "Add profile",
+    copy_of_profile,
+    count_of,
+    delete_profile,
     delete: "Delete",
     ask_delete_profile,
+    keyboard_profiles_stay: "Profiles in the memory of the keyboard stay as they are.",
     keys: "Keys",
     wheel_key_brightness: "Key brightness",
     wheel_volume: "Volume",
@@ -818,8 +823,24 @@ pub(crate) const EN: Strings = Strings {
                     scales the static color.",
 };
 
-fn ask_delete_profile(number: usize) -> String {
-    format!("Delete profile {number}?")
+fn profile_named(name: &str) -> String {
+    format!("Profile {name}")
+}
+
+fn copy_of_profile(name: &str) -> String {
+    format!("Copy of profile {name}")
+}
+
+fn count_of(count: usize, most: usize) -> String {
+    format!("{count} of {most}")
+}
+
+fn delete_profile(name: &str) -> String {
+    format!("Delete profile {name}")
+}
+
+fn ask_delete_profile(name: &str) -> String {
+    format!("Delete profile {name}? Its colors, keys and macros are gone for good.")
 }
 
 fn stored_shows_effect(effect: &str) -> String {

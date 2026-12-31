@@ -174,10 +174,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     head and the scrolling page below it from one width, so both keep the same sides, and
     gives the wheel over the head to the page). The head of a device has
     the name, muted beside it the level of the battery or else the connection, badges for a
-    low battery and a muted microphone, and the profiles of a keyboard. Below it are the
-    per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which
-    there are, from what the device
-    declares) and one column of cards. `device_page.rs` alone builds it, for every kind of
+    low battery and a muted microphone, and the profiles of a keyboard
+    (`profile_menu.rs`). Below it are the per-device tabs (shown from two tabs on;
+    `device_tabs.rs` alone decides which there are, from what the device declares) and one
+    column of cards. `device_page.rs` alone builds it, for every kind of
     device: the head, the tabs, the messages, one notice and the cards. A tab hands over a
     `TabContent`: its cards, what it plays once and what it alone has to say;
     `device_page::notice` says why the settings cannot be changed; its message then stands in

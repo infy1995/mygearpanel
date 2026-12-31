@@ -97,6 +97,7 @@ pub mod options;
 pub mod pair_pick;
 mod part_colors;
 pub mod preferences;
+mod profile_menu;
 pub mod profiles;
 mod programmed_keys;
 mod restore_card;
