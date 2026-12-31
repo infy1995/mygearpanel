@@ -169,14 +169,10 @@ pub(crate) fn steps_row(
 }
 
 /// Returns `control` after its name. All names are equally wide, so the
-/// controls of a card start in one line.
+/// controls of a card start in one line; one that does not fit beside its name stands
+/// below it ([`Element::named`]).
 pub(crate) fn named_row(name: &str, control: Element<Msg>) -> Element<Msg> {
-    Element::row(vec![
-        Element::from(Label::new(name)).width_from_theme(|theme| theme.metrics.row_label_width),
-        control,
-    ])
-    .key(name)
-    .spacing(Space::M)
+    Element::named(Label::new(name).into(), control).key(name)
 }
 
 /// Returns `groups` of rows: one below the other, or two side by side in a card

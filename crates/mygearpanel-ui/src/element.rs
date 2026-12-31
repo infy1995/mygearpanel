@@ -560,6 +560,12 @@ pub trait Draw {
         let _ = is_pointed;
     }
 
+    /// Tells a value of joined [`Choices`](crate::widget::Choices) whether it `starts` or `ends`
+    /// its line of the trough, as of this layout.
+    fn show_ends(&mut self, starts: bool, ends: bool) {
+        let _ = (starts, ends);
+    }
+
     /// Tells the element whether what is around it needs its smaller size (see
     /// [`Element::tightens`]). Every layout says it anew, before the
     /// element gets its place. Only the size may differ.
@@ -962,6 +968,37 @@ impl<Msg> Element<Msg> {
             stack.role = Role::Strip(Strip { gap, least_text });
         }
         strip
+    }
+
+    /// Creates a row of a control after its `name`, which is
+    /// [`Metrics::row_label_width`](crate::theme::Metrics::row_label_width) wide, so the
+    /// controls of all rows begin in one line. Where the control is wider by itself than
+    /// what is left beside the name, it stands below the name, `Space::Xs` apart, over the
+    /// whole width, with `Space::Xs` free under it. A control that fills ([`Length::Fill`])
+    /// takes what is left, however narrow, and stays beside the name. The children and their
+    /// order stay the same, so the keyboard focus, a held slider and an open popup outlive
+    /// the change.
+    #[must_use]
+    pub fn named(name: Self, control: Self) -> Self {
+        let mut named = Self::row(vec![name, control]).spacing(Space::M);
+        if let Content::Stack(stack) = &mut named.content {
+            stack.role = Role::Named;
+        }
+        named
+    }
+
+    /// Creates a row of `values` that goes on in a next line where the room ends, on a
+    /// trough that leaves [`Metrics::trough_room`](crate::theme::Metrics::trough_room)
+    /// before the first and after the last value of every line. Each value learns from
+    /// [`Draw::show_ends`] whether it is one of those.
+    #[must_use]
+    pub(crate) fn trough(values: Vec<Self>) -> Self {
+        let mut trough = Self::row(values);
+        if let Content::Stack(stack) = &mut trough.content {
+            stack.wraps = true;
+            stack.role = Role::Trough;
+        }
+        trough
     }
 
     /// Creates the page of a device: its `head`, its `drawing`, its `tabs` and the panel with
@@ -2654,6 +2691,10 @@ enum Role {
     Workbench(Workbench),
     /// See [`Element::strip`].
     Strip(Strip),
+    /// See [`Element::named`].
+    Named,
+    /// See [`Element::trough`].
+    Trough,
 }
 
 /// The measures of a [strip](Element::strip).
@@ -2752,6 +2793,11 @@ impl<Msg> Stack<Msg> {
             (available.width - 2.0 * padding.width).max(0.0),
             (available.height - 2.0 * padding.height).max(0.0),
         );
+        if matches!(self.role, Role::Named) {
+            let (size, _) = self.named_places(inner.width, text, theme);
+            let (across, down) = (2.0 * padding.width, 2.0 * padding.height);
+            return Size::new(size.width + across, size.height + down);
+        }
         if let Role::Strip(strip) = self.role {
             let (size, _) = self.strip_places(strip, inner.width, text, theme);
             return Size::new(
@@ -2810,6 +2856,17 @@ impl<Msg> Stack<Msg> {
             self.layout_workbench(workbench, inner, text, theme, next_id);
             return;
         }
+        if matches!(self.role, Role::Named) {
+            let (size, mut places) = self.named_places(inner.width, text, theme);
+            // A row beside its name stands in the middle of a height given to it.
+            if places.get(1).is_some_and(|control| control.x > 0.0) {
+                for place in &mut places {
+                    place.y += (inner.height - size.height) / 2.0;
+                }
+            }
+            self.layout_at(inner.origin(), places, text, theme, next_id);
+            return;
+        }
         if let Role::Strip(strip) = self.role {
             let (_, places) = self.strip_places(strip, inner.width, text, theme);
             self.layout_at(inner.origin(), places, text, theme, next_id);
@@ -2831,21 +2888,7 @@ impl<Msg> Stack<Msg> {
             return;
         }
         if self.wraps {
-            let spacing = self.spacing_size(theme);
-            let lines = self.lines(inner.width, text, theme);
-            let mut children = self.children.iter_mut();
-            let mut y = inner.y;
-            for line in lines {
-                let mut x = inner.x;
-                // The sizes come first, so no child of the next line is taken.
-                for (size, child) in line.children.into_iter().zip(children.by_ref()) {
-                    let top = y + (line.size.height - size.height) / 2.0;
-                    let rect = Rect::from_origin_size(Point::new(x, top), size);
-                    child.layout_with_ids(rect, text, theme, next_id);
-                    x += size.width + spacing;
-                }
-                y += line.size.height + spacing;
-            }
+            self.layout_lines(inner, text, theme, next_id);
             return;
         }
         if let Some((title, content)) = self.beside(inner.width, text, theme) {
@@ -2894,6 +2937,43 @@ impl<Msg> Stack<Msg> {
             let child_rect = Rect::from_origin_size(Point::new(x, y), child_size);
             child.layout_with_ids(child_rect, text, theme, next_id);
             position += main + spacing;
+        }
+    }
+
+    /// Places the children of a row that wraps in `inner`.
+    fn layout_lines(
+        &mut self,
+        inner: Rect,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+        next_id: &mut u32,
+    ) {
+        let spacing = self.spacing_size(theme);
+        let lines = self.lines(inner.width, text, theme);
+        let room = self.line_room(theme);
+        let is_trough = matches!(self.role, Role::Trough);
+        let mut children = self.children.iter_mut();
+        let mut y = inner.y;
+        for line in lines {
+            let mut x = inner.x;
+            let count = line.children.len();
+            // The sizes come first, so no child of the next line is taken.
+            for (at, (mut size, child)) in
+                line.children.into_iter().zip(children.by_ref()).enumerate()
+            {
+                if is_trough {
+                    let (starts, ends) = (at == 0, at + 1 == count);
+                    if let Content::Leaf(draw) = &mut child.content {
+                        draw.show_ends(starts, ends);
+                    }
+                    size.width += room * f32::from(u8::from(starts) + u8::from(ends));
+                }
+                let top = y + (line.size.height - size.height) / 2.0;
+                let rect = Rect::from_origin_size(Point::new(x, top), size);
+                child.layout_with_ids(rect, text, theme, next_id);
+                x += size.width + spacing;
+            }
+            y += line.size.height + spacing;
         }
     }
 
@@ -3028,14 +3108,72 @@ impl<Msg> Stack<Msg> {
         }
     }
 
+    /// Returns the room before the first and after the last child of every line.
+    fn line_room(&self, theme: &Theme) -> f32 {
+        if matches!(self.role, Role::Trough) {
+            theme.metrics.trough_room
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns the size of a [named row](Element::named) in `width`, and where the name
+    /// and the control stand in it.
+    fn named_places(
+        &self,
+        width: f32,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+    ) -> (Size, Vec<Rect>) {
+        let [name, control] = self.children.as_slice() else {
+            return (Size::default(), Vec::new());
+        };
+        let label = theme.metrics.row_label_width;
+        let gap = self.spacing_size(theme);
+        let mut natural = |child: &Element<Msg>, width| {
+            child.measure(Size::new(width, f32::INFINITY), text, theme)
+        };
+        // A grid has no width of its own: it takes what there is.
+        let wanted = natural(control, f32::INFINITY).width;
+        let room = (width - label - gap).max(0.0);
+        let fills = control.width == Length::Fill;
+        if !fills && wanted.is_finite() && wanted > room {
+            let below = theme.spacing.xs;
+            let name = natural(name, width).height;
+            let height = natural(control, width).height;
+            let places = vec![
+                Rect::new(0.0, 0.0, width, name),
+                Rect::new(0.0, name + below, width, height),
+            ];
+            // Room under it, or the next name would look like the one of this control.
+            let taken = name + below + height + theme.spacing.xs;
+            return (Size::new(width, taken), places);
+        }
+        let taken = if (fills || !wanted.is_finite()) && room.is_finite() {
+            room
+        } else {
+            wanted
+        };
+        let name = natural(name, label).height;
+        let control = natural(control, taken).height;
+        let height = name.max(control);
+        let places = vec![
+            Rect::new(0.0, (height - name) / 2.0, label, name),
+            Rect::new(label + gap, (height - control) / 2.0, taken, control),
+        ];
+        (Size::new(label + gap + taken, height), places)
+    }
+
     /// Returns the lines of a row that wraps in `width`, see
     /// [`Element::wrapping_row`].
     fn lines(&self, width: f32, text: &mut dyn TextMeasure, theme: &Theme) -> Vec<Line> {
         let spacing = self.spacing_size(theme);
+        // The room at both ends of a line.
+        let ends = 2.0 * self.line_room(theme);
         let mut lines: Vec<Line> = Vec::new();
         for child in &self.children {
             let size = child.measure(Size::new(width, f32::INFINITY), text, theme);
-            let size = Size::new(size.width.min(width), size.height);
+            let size = Size::new(size.width.min(width - ends), size.height);
             // One sum for the check and for the line: rounded in another order, a row
             // could need more than the width it measured.
             let longer = |line: &Line| line.size.width + spacing + size.width;
@@ -3046,7 +3184,7 @@ impl<Msg> Stack<Msg> {
                     line.children.push(size);
                 }
                 _ => lines.push(Line {
-                    size,
+                    size: Size::new(size.width + ends, size.height),
                     children: vec![size],
                 }),
             }
@@ -3520,6 +3658,128 @@ mod tests {
             &Theme::dark(),
         );
         root
+    }
+
+    /// Returns a row with a name 20 high and a control `width` wide and 32 high.
+    fn named(width: f32) -> Element<u8> {
+        Element::named(
+            block(50.0, 20.0),
+            block(width, 32.0).key("control").on_click(1),
+        )
+    }
+
+    /// Returns the width of a row in which a control of 200 just fits beside the name.
+    fn row_limit() -> f32 {
+        let theme = Theme::dark();
+        theme.metrics.row_label_width + theme.spacing.m + 200.0
+    }
+
+    #[test]
+    fn named_row_has_its_control_beside_the_name_while_it_fits() {
+        let theme = Theme::dark();
+        let label = theme.metrics.row_label_width;
+
+        let row = laid_out(named(200.0), Size::new(row_limit(), 100.0));
+
+        let [name, control] = [0, 1].map(|at| row.children()[at].rect());
+        assert_eq!((name.x, name.width), (0.0, label));
+        assert_eq!((control.x, control.width), (label + theme.spacing.m, 200.0));
+        assert_eq!(name.center().y, control.center().y);
+    }
+
+    #[test]
+    fn named_row_has_its_control_below_the_name_where_it_does_not_fit() {
+        let theme = Theme::dark();
+
+        let row = laid_out(named(200.0), Size::new(row_limit() - 1.0, 100.0));
+
+        let [name, control] = [0, 1].map(|at| row.children()[at].rect());
+        assert_eq!((name.x, name.width), (0.0, row_limit() - 1.0));
+        assert_eq!((control.x, control.width), (0.0, row_limit() - 1.0));
+        assert_eq!(control.y, name.bottom() + theme.spacing.xs);
+    }
+
+    #[test]
+    fn named_row_is_as_high_as_what_stands_in_it() {
+        let height = |width| {
+            let room = Size::new(width, f32::INFINITY);
+            let mut text = RecordingCanvas::new();
+            named(200.0).measure(room, &mut text, &Theme::dark()).height
+        };
+
+        assert_eq!(height(row_limit()), 32.0);
+        // With room under the control, or the next name would look like its own.
+        assert_eq!(height(row_limit() - 1.0), 20.0 + 4.0 + 32.0 + 4.0);
+        assert_eq!(height(f32::INFINITY), 32.0);
+    }
+
+    #[test]
+    fn named_row_beside_stands_in_the_middle_of_a_height_given_to_it() {
+        // Room for the higher of the two things that may stand in it.
+        let row = named(200.0).room_for(vec![block(10.0, 52.0)]);
+
+        let row = laid_out(Element::column(vec![row]), Size::new(row_limit(), 100.0));
+
+        let row = &row.children()[0];
+        let [name, control] = [0, 1].map(|at| row.children()[at].rect());
+        assert_eq!(row.rect().height, 52.0);
+        assert_eq!((name.y, control.y), (16.0, 10.0));
+    }
+
+    #[test]
+    fn named_row_with_padding_is_measured_as_it_is_laid_out() {
+        let theme = Theme::dark();
+        let row = || named(200.0).padding(Space::M, Space::M);
+        // Without the padding the control would fit beside the name.
+        let width = row_limit() + 2.0 * theme.spacing.m - 1.0;
+
+        let measured = row().measure(
+            Size::new(width, f32::INFINITY),
+            &mut RecordingCanvas::new(),
+            &theme,
+        );
+        let row = laid_out(row(), Size::new(width, 100.0));
+
+        let control = row.children()[1].rect();
+        assert_eq!(
+            measured.height,
+            control.bottom() + theme.spacing.xs + theme.spacing.m
+        );
+    }
+
+    #[test]
+    fn named_row_is_as_wide_by_itself_as_its_name_and_control() {
+        let mut text = RecordingCanvas::new();
+        let free = Size::new(f32::INFINITY, f32::INFINITY);
+
+        let size = named(200.0).measure(free, &mut text, &Theme::dark());
+
+        assert_eq!(size.width, row_limit());
+    }
+
+    #[test]
+    fn named_row_keeps_a_control_that_fills_beside_the_name() {
+        let theme = Theme::dark();
+        // Wider by itself than the room, like a text that wraps beside its buttons.
+        let control = block(500.0, 32.0).width(Length::Fill);
+        let row = Element::named(block(50.0, 20.0), control);
+
+        let row = laid_out(row, Size::new(300.0, 100.0));
+
+        let control = row.children()[1].rect();
+        assert_eq!(control.x, theme.metrics.row_label_width + theme.spacing.m);
+        assert_eq!(control.right(), 300.0);
+    }
+
+    #[test]
+    fn named_row_keeps_the_identity_of_its_control() {
+        let found = |width| {
+            let row = laid_out(named(200.0), Size::new(width, 100.0));
+            let id = row.clickable_ids()[0];
+            (id, row.identity(id))
+        };
+
+        assert_eq!(found(row_limit()), found(row_limit() - 1.0));
     }
 
     /// Six blocks 20 high in 2 columns, in 3 where each is 50 wide.

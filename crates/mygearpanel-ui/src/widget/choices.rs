@@ -12,7 +12,8 @@ use crate::widget::ring::{paint_gap, paint_outer_ring};
 /// Values side by side, each as wide as its label; at most one is chosen.
 ///
 /// Plain choices are joined into one control: the values lie in a shared trough, which is
-/// exactly as wide as they are and does not wrap. Choices with [icons](Choices::icons),
+/// exactly as wide as they are. Where even the whole width is too narrow for them, they go
+/// on in a next line inside the trough. Choices with [icons](Choices::icons),
 /// [samples](Choices::samples) or in [columns](Choices::columns) are buttons of their own.
 ///
 /// Clicking a value sends its message; the app then shows the new choice.
@@ -97,16 +98,12 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
         let mut samples = choices.samples;
         let wraps = !samples.is_empty();
         let is_joined = !wraps && columns.is_none() && icons.iter().all(Option::is_none);
-        let count = choices.options.len();
         let buttons = choices
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (label, msg))| {
-                let joined = is_joined.then(|| Joined {
-                    first: index == 0,
-                    last: index + 1 == count,
-                });
+                let joined = is_joined.then(Joined::default);
                 let key = label.clone();
                 let button = Self::leaf(Choice {
                     label,
@@ -137,7 +134,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
             None if is_joined => {
                 // The outer row keeps the trough as wide as its values where the
                 // choices are stretched.
-                let values = Self::row(buttons.collect()).background(Trough);
+                let values = Self::trough(buttons.collect()).background(Trough);
                 Self::row(vec![values])
             }
             None => Self::row(buttons.collect()).spacing(Space::S),
@@ -255,8 +252,8 @@ impl Draw for Trough {
     }
 }
 
-/// Which ends of the trough a value of joined choices is at.
-#[derive(Debug, Clone, Copy)]
+/// Which ends of a line of the trough a value of joined choices is at.
+#[derive(Debug, Clone, Copy, Default)]
 struct Joined {
     first: bool,
     last: bool,
@@ -384,14 +381,19 @@ fn sample_gap(theme: &Theme) -> f32 {
 }
 
 impl Draw for Choice {
+    fn show_ends(&mut self, starts: bool, ends: bool) {
+        if let Some(joined) = &mut self.joined {
+            (joined.first, joined.last) = (starts, ends);
+        }
+    }
+
     fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         // Measured bold, so the buttons do not move when another is chosen.
         let style = theme.text_style(TextRole::ControlSelected);
         let label = text.measure_text(&self.label, &style, f32::INFINITY);
         let metrics = &theme.metrics;
-        let (left, right) = self.joined.map_or((0.0, 0.0), |joined| joined.room(theme));
         Size::new(
-            label.width + self.icon_width(theme) + 2.0 * metrics.control_padding + left + right,
+            label.width + self.icon_width(theme) + 2.0 * metrics.control_padding,
             metrics.control_height,
         )
     }
@@ -486,6 +488,152 @@ mod tests {
     /// Returns the values of joined choices, which lie in the row on the trough.
     fn values<Msg>(element: &Element<Msg>) -> &[Element<Msg>] {
         element.children()[0].children()
+    }
+
+    /// Returns seven choices, the `selected` one of them chosen, laid out `width` wide.
+    fn wrapped(width: f32, selected: usize) -> (Element<u32>, RecordingCanvas) {
+        let rates = [125, 250, 500, 1000, 2000, 4000, 8000];
+        let choices = Choices::new(rates.map(|rate| (rate.to_string(), rate)), selected);
+        render(choices, Size::new(width, 400.0), None)
+    }
+
+    /// Returns the rectangle of the trough, the first that was filled.
+    fn trough(canvas: &RecordingCanvas) -> Rect {
+        let mut fills = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::FillRect { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        fills.next().unwrap()
+    }
+
+    #[test]
+    fn choices_stay_in_one_line_where_they_fit() {
+        let (element, canvas) = wrapped(1000.0, 3);
+
+        let values = values(&element);
+        let top = values[0].rect().y;
+        assert!(
+            values
+                .iter()
+                .all(|value| (value.rect().y - top).abs() < 0.01)
+        );
+        let width: f32 = values.iter().map(|value| value.rect().width).sum();
+        assert_eq!(trough(&canvas).width, width);
+        assert_eq!(trough(&canvas).height, 32.0);
+    }
+
+    #[test]
+    fn choices_wrap_inside_one_trough_where_the_width_is_too_narrow() {
+        let (element, canvas) = wrapped(200.0, 3);
+
+        let trough = trough(&canvas);
+        let rects: Vec<Rect> = values(&element).iter().map(Element::rect).collect();
+        let lines = rects
+            .iter()
+            .filter(|rect| (rect.x - trough.x).abs() < 0.01)
+            .count();
+        assert!(lines > 1, "{rects:?}");
+        assert!(trough.width <= 200.0, "{trough:?}");
+        let lines = f32::from(u8::try_from(lines).unwrap());
+        assert_eq!(trough.height, 32.0 * lines);
+        assert_eq!(rects.last().unwrap().bottom(), trough.bottom());
+        for rect in &rects {
+            assert!(
+                rect.x >= trough.x && rect.right() <= trough.right(),
+                "{rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn choices_that_wrap_keep_the_room_of_the_trough_at_the_ends_of_every_line() {
+        let theme = Theme::dark();
+        let room = theme.metrics.trough_room;
+        for selected in 0..7 {
+            let (element, canvas) = wrapped(200.0, selected);
+
+            let trough = trough(&canvas);
+            let mut fills = canvas.calls().iter().filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. }
+                    if *fill == Fill::Solid(theme.colors.accent) =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            });
+            let face = fills.next().unwrap();
+            assert!(face.x >= trough.x + room, "{selected}: {face:?}");
+            assert!(
+                face.right() <= trough.right() - room,
+                "{selected}: {face:?}"
+            );
+            let value = values(&element)[selected].rect();
+            assert_eq!(face.y, value.y + room);
+        }
+    }
+
+    #[test]
+    fn choices_that_wrap_are_each_clicked_and_reached_in_their_order() {
+        let (element, _) = wrapped(200.0, 3);
+
+        let clicked: Vec<u32> = element
+            .clickable_ids()
+            .into_iter()
+            .map(|id| {
+                let center = element.find(id).unwrap().rect().center();
+                message_at(&element, center).unwrap()
+            })
+            .collect();
+
+        assert_eq!(clicked, [125, 250, 500, 1000, 2000, 4000, 8000]);
+    }
+
+    #[test]
+    fn choices_that_wrap_have_a_whole_focus_ring_on_every_value() {
+        let theme = Theme::dark();
+        let (element, _) = wrapped(200.0, 3);
+
+        for value in values(&element) {
+            let mut canvas = RecordingCanvas::new();
+            value.paint_focus(&mut canvas, &theme);
+
+            let ring = canvas.calls().iter().find_map(|call| match call {
+                DrawCall::StrokeRect { rect, stroke, .. } if stroke.color == theme.colors.focus => {
+                    Some(*rect)
+                }
+                _ => None,
+            });
+            let (ring, face) = (ring.unwrap(), value.rect());
+            assert!(ring.x < face.x && ring.right() > face.right());
+            assert!(ring.y < face.y && ring.bottom() > face.bottom());
+            // The stroke, half of it outside its rectangle, does not reach the face of a value
+            // on the line above or below.
+            let (reach, room) = (theme.metrics.focus_width / 2.0, theme.metrics.trough_room);
+            let painted = ring.inset(-reach, -reach);
+            let neighbours = values(&element).iter().map(Element::rect);
+            for other in neighbours.filter(|other| (other.y - face.y).abs() > 0.01) {
+                let other = other.inset(0.0, room);
+                assert!(
+                    painted.bottom() <= other.y || painted.y >= other.bottom(),
+                    "{painted:?} {other:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn choices_that_wrap_in_a_named_row_make_it_as_high_as_all_their_lines() {
+        let theme = Theme::dark();
+        let rates = [125, 250, 500, 1000, 2000, 4000, 8000];
+        let choices = Choices::new(rates.map(|rate| (rate.to_string(), rate)), 3);
+        let row = Element::named(Element::spacer(), choices.into());
+
+        let (element, _) = render(Element::column(vec![row]), Size::new(200.0, 400.0), None);
+
+        let row = &element.children()[0];
+        let control = row.children()[1].rect();
+        assert!(control.height > 2.0 * theme.metrics.control_height);
+        assert_eq!(row.rect().bottom(), control.bottom() + theme.spacing.xs);
     }
 
     #[test]
