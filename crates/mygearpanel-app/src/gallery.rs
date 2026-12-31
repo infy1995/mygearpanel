@@ -12,10 +12,11 @@ use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, Card, ChoiceButton, Choices,
     ColorField, ColorStrip, ColorSwatch, DevicePicture, EDGE_LIGHTS_BODY_MARGIN, Equalizer,
-    GradientBar, GradientStop, HelpButton, HexField, KEYS_BODY_MARGIN, KeyCaps, Label, LevelChart,
-    LevelLine, LevelPoint, MapPart, MapSign, Menu, MenuItem, NavItem, PageHead, PartMap, PartTone,
-    PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch,
-    Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
+    GradientBar, GradientStop, Group, Groups, HelpButton, HexField, KEYS_BODY_MARGIN, KeyCaps,
+    Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign, Menu, MenuItem, NavItem, PageHead,
+    PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
+    StatTile, Steps, Surface, SurfaceTone, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar,
+    TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
@@ -69,6 +70,10 @@ const WORKBENCH_BARE: f32 = 290.0;
 
 /// Number of profiles in the sample menu.
 const PROFILES: usize = 3;
+
+/// Widths of the sample panels with groups: one so narrow that a banner wraps, and one as
+/// wide as the content gets.
+const PANELS: [f32; 2] = [348.0, 808.0];
 
 /// Room left of the sample menu and below its button, so that it covers nothing.
 const MENU_ROOM: (f32, f32) = (120.0, 200.0);
@@ -269,6 +274,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("BatteryBadge", battery_badges()),
             section("PageHead", page_heads(strings)),
             section("Element::workbench", workbenches(gallery, strings)),
+            section("Group, Groups, Banner", panels(gallery, strings)),
             section("Badge", state_badges(strings)),
             section("Card, Badge, Choices", settings(gallery, strings)),
             section("Choices with samples", sample_choices(strings)),
@@ -449,6 +455,53 @@ fn workbenches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         page(None, "Superlight 2", WORKBENCH_BARE),
     ])
     .spacing(Space::L)
+}
+
+/// Returns groups and banners as they lie on the panel with the options, narrow and wide.
+fn panels(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let panels = PANELS.map(|width| {
+        let banners = [
+            Banner::note(strings.stored_colors_wait)
+                .button(strings.turn_on, gallery_msg(GalleryMsg::DismissSample)),
+            Banner::danger((strings.failure_apply)(strings.setting_polling_rate))
+                .action(strings.dismiss, gallery_msg(GalleryMsg::DismissSample)),
+        ];
+        let mut parts: Vec<Element<Msg>> = banners.map(|banner| banner.in_panel().into()).into();
+        parts.push(sample_groups(gallery, strings).into());
+        let panel = Element::column(parts)
+            .padding(Space::Xl, Space::L)
+            .background(Surface::new(SurfaceTone::Panel))
+            .width(Length::Fixed(width));
+        // In a row, or the panel would be as wide as the page. Both have the same groups.
+        Element::row(vec![panel]).key(u8::from(width > PANELS[0]))
+    });
+    Element::column(panels.into()).spacing(Space::L)
+}
+
+/// Returns groups with a title, with switches alone and with a warning.
+fn sample_groups(gallery: &Gallery, strings: &Strings) -> Groups<Msg> {
+    let switch = |name, is_on| {
+        let switch = Switch::new(name, is_on).on_toggle(gallery_msg(GalleryMsg::ToggleSwitch));
+        Group::new().switch(switch)
+    };
+    Groups::new(vec![
+        Group::new()
+            .title(strings.sensitivity)
+            .help(
+                strings.dpi_hint,
+                gallery.help,
+                gallery_msg(GalleryMsg::ToggleHelp),
+            )
+            .note(strings.whole_keyboard)
+            .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted))
+            .child(dpi_choices(gallery)),
+        switch(strings.dpi_separate_xy, gallery.switch),
+        switch(strings.start_with_windows, !gallery.switch),
+        Group::new()
+            .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
+            .child(dpi_choices(gallery))
+            .child(warning(strings.high_rate_hint)),
+    ])
 }
 
 /// Returns two groups of options, few enough to fit without scrolling.

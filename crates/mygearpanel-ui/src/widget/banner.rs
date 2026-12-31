@@ -4,6 +4,15 @@ use crate::element::{Align, Element, Length};
 use crate::theme::{Glyph, Space};
 use crate::widget::{Button, Icon, IconTone, Label, Surface, SurfaceTone};
 
+/// The room of a banner [in the panel](Banner::in_panel) above and below what it says.
+const PANEL_PADDING: f32 = 10.0;
+
+/// The room under such a banner, before what follows it.
+const ROOM_BELOW: f32 = 20.0;
+
+/// The least width of the text of such a banner beside its action.
+const LEAST_TEXT: f32 = 180.0;
+
 /// What a [`Banner`] tells the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BannerTone {
@@ -24,6 +33,7 @@ pub struct Banner<Msg> {
     tone: BannerTone,
     text: String,
     action: Option<Button<Msg>>,
+    is_in_panel: bool,
 }
 
 impl<Msg> Banner<Msg> {
@@ -57,11 +67,23 @@ impl<Msg> Banner<Msg> {
         self
     }
 
+    /// Returns the banner as it lies on the panel with the options of a device: with less
+    /// padding, at most
+    /// [`Metrics::content_max_width`](crate::theme::Metrics::content_max_width) wide, with
+    /// its action below the text where that would get narrower than 180,
+    /// and with 20 free under it.
+    #[must_use]
+    pub const fn in_panel(mut self) -> Self {
+        self.is_in_panel = true;
+        self
+    }
+
     const fn new(tone: BannerTone, text: String) -> Self {
         Self {
             tone,
             text,
             action: None,
+            is_in_panel: false,
         }
     }
 }
@@ -73,15 +95,25 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
             BannerTone::Warning => (Glyph::WARNING, IconTone::Warning, SurfaceTone::Message),
             BannerTone::Danger => (Glyph::ERROR, IconTone::Danger, SurfaceTone::Danger),
         };
-        let sign = Icon::new(glyph).tone(icon_tone).on_first_line().into();
+        let sign: Self = Icon::new(glyph).tone(icon_tone).on_first_line().into();
         let words = Self::from(Label::new(banner.text)).width(Length::Fill);
+        let action = banner.action.map(Self::from);
+        if banner.is_in_panel {
+            let mut children = vec![sign, words];
+            children.extend(action);
+            let strip = Self::strip(children, PANEL_PADDING, LEAST_TEXT)
+                .background(Surface::new(surface_tone));
+            let below = Self::spacer().height(Length::Fixed(ROOM_BELOW));
+            return Self::column(vec![strip, below])
+                .max_width_from_theme(|theme| theme.metrics.content_max_width);
+        }
         // The sign stays with the first line of the text, the action in the middle of both.
         let said = Self::row(vec![sign, words])
             .spacing(Space::M)
             .align(Align::Start)
             .width(Length::Fill);
         let mut children = vec![said];
-        children.extend(banner.action.map(Self::from));
+        children.extend(action);
         Self::row(children)
             .padding(Space::L, Space::M)
             .spacing(Space::M)
@@ -95,7 +127,7 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
 mod tests {
     use super::*;
     use crate::canvas::DrawCall;
-    use crate::geometry::{Point, Size};
+    use crate::geometry::{Point, Rect, Size};
     use crate::theme::Theme;
     use crate::widget::test_support::{message_at, render};
 
@@ -168,27 +200,105 @@ mod tests {
         assert_eq!(message_at(&element, Point::new(5.0, 5.0)), None);
     }
 
+    /// Returns a banner in the panel with a button, and its icon, text and button as laid
+    /// out in `width`.
+    fn in_panel(width: f32) -> (Element<u8>, [Rect; 3]) {
+        let banner = Banner::note("The colors wait until MyGearPanel controls the keyboard")
+            .button("Turn on", 7)
+            .in_panel();
+        let (element, _) = render(banner, Size::new(width, 400.0), None);
+        let parts = element.children()[0].children();
+        let rects = [parts[0].rect(), parts[1].rect(), parts[2].rect()];
+        (element, rects)
+    }
+
+    #[test]
+    fn banner_in_panel_has_its_padding_and_room_below() {
+        let (element, canvas) = render(
+            Banner::<u8>::note("Asleep").in_panel(),
+            Size::new(400.0, 400.0),
+            None,
+        );
+
+        let strip = &element.children()[0];
+        let [icon, text] = [0, 1].map(|at| strip.children()[at].rect());
+        assert_eq!((icon.x, text.y), (12.0, 10.0));
+        assert_eq!(strip.rect().height, text.height + 20.0);
+        let below = element.children()[1].rect();
+        assert_eq!((below.y, below.height), (strip.rect().bottom(), 20.0));
+        assert!(canvas.calls().iter().any(|call| matches!(
+            call,
+            DrawCall::FillRect { rect, radius, .. }
+                if *rect == strip.rect() && (*radius - 6.0).abs() < 0.01
+        )));
+    }
+
+    #[test]
+    fn banner_in_panel_about_a_failure_has_the_tone_of_failures() {
+        let theme = Theme::dark();
+
+        let (_, canvas) = render(
+            Banner::<u8>::danger("Failed").in_panel(),
+            Size::new(400.0, 100.0),
+            None,
+        );
+
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.failure_surface]);
+    }
+
+    #[test]
+    fn banner_in_panel_moves_its_button_below_where_the_text_gets_under_180() {
+        let (_, [icon, _, button]) = in_panel(700.0);
+        // Padding, icon, gap, the least text, gap, button, padding.
+        let least = 12.0 + icon.width + 12.0 + 180.0 + 12.0 + button.width + 12.0;
+
+        let (_, [_, text, button]) = in_panel(least);
+        assert_eq!(text.width, 180.0);
+        assert_eq!(button.x, text.right() + 12.0);
+        assert!(button.y < text.bottom(), "{button:?} {text:?}");
+
+        let (element, [icon, text, button]) = in_panel(least - 1.0);
+        assert_eq!(button.x, text.x);
+        assert_eq!(text.right(), least - 1.0 - 12.0);
+        assert_eq!(button.y, text.bottom().max(icon.bottom()) + 8.0);
+        assert_eq!(element.children()[0].rect().height, button.bottom() + 10.0);
+        assert_eq!(message_at(&element, button.center()), Some(7));
+    }
+
+    #[test]
+    fn banner_in_panel_is_never_wider_than_the_content() {
+        let (element, [_, _, button]) = in_panel(1144.0);
+
+        let widest = Theme::dark().metrics.content_max_width;
+        assert_eq!(element.children()[0].rect().width, widest);
+        assert_eq!(button.right(), widest - 12.0);
+    }
+
     #[test]
     fn banner_sign_stands_on_the_first_line_of_its_text() {
         let text = "Colors wait until this app controls the keyboard, which it does not do now";
+        for banner in [
+            Banner::<u8>::warning(text),
+            Banner::warning(text).in_panel(),
+        ] {
+            let (_, canvas) = render(banner, Size::new(240.0, 400.0), None);
 
-        let (_, canvas) = render(Banner::<u8>::warning(text), Size::new(240.0, 400.0), None);
-
-        let calls = canvas.calls().iter();
-        let sign = calls.clone().find_map(|call| match call {
-            DrawCall::Icon { rect, .. } => Some(*rect),
-            _ => None,
-        });
-        let words = calls.clone().find_map(|call| match call {
-            DrawCall::Text { rect, .. } => Some(*rect),
-            _ => None,
-        });
-        let (sign, words) = (sign.unwrap(), words.unwrap());
-        assert!(words.height > 2.0 * sign.height, "{words:?} {sign:?}");
-        // The test canvas makes a line 17.5 high.
-        assert!(
-            (sign.center().y - words.y - 8.75).abs() < 0.01,
-            "{sign:?} {words:?}"
-        );
+            let calls = canvas.calls().iter();
+            let sign = calls.clone().find_map(|call| match call {
+                DrawCall::Icon { rect, .. } => Some(*rect),
+                _ => None,
+            });
+            let words = calls.clone().find_map(|call| match call {
+                DrawCall::Text { rect, .. } => Some(*rect),
+                _ => None,
+            });
+            let (sign, words) = (sign.unwrap(), words.unwrap());
+            assert!(words.height > 2.0 * sign.height, "{words:?} {sign:?}");
+            // The test canvas makes a line 17.5 high.
+            assert!(
+                (sign.center().y - words.y - 8.75).abs() < 0.01,
+                "{sign:?} {words:?}"
+            );
+        }
     }
 }

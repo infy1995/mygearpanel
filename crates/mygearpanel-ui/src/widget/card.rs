@@ -1,8 +1,9 @@
 //! A card: the rounded panel that groups related content.
 
-use crate::element::{Align, Element, Length};
-use crate::theme::{Space, TextRole, Theme};
-use crate::widget::{Badge, HelpButton, Label, Surface, SurfaceTone, Switch};
+use crate::element::{Element, Length};
+use crate::theme::{Space, Theme};
+use crate::widget::group::title_line;
+use crate::widget::{Badge, HelpButton, Surface, SurfaceTone, Switch};
 
 /// The room between the edge of a card and its content.
 const PADDING: Space = Space::L;
@@ -108,20 +109,7 @@ impl<Msg: 'static> From<Card<Msg>> for Element<Msg> {
         let body = match card.title {
             Some(title) => {
                 let key = title.clone();
-                let title = Self::from(Label::new(title).role(TextRole::SectionTitle));
-                let title = match help {
-                    Some(help) => Self::row(vec![title, help.into()])
-                        .spacing(Space::Xs)
-                        .align(Align::Center),
-                    None => title,
-                };
-                let title = match card.badge {
-                    Some(badge) => Self::row(vec![title.width(Length::Fill), badge.into()])
-                        .spacing(Space::M)
-                        .align(Align::Center)
-                        .width(Length::Fill),
-                    None => title,
-                };
+                let title = title_line(&title, help, None, card.badge);
                 Self::titled(title.width(Length::Fill), children)
                     .spacing(Space::S)
                     .key(key)
@@ -139,6 +127,7 @@ mod tests {
     use crate::canvas::DrawCall;
     use crate::geometry::{Point, Rect, Size};
     use crate::theme::{Glyph, Theme};
+    use crate::widget::Label;
     use crate::widget::test_support::{measure, message_at, render};
 
     #[test]
