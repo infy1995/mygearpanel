@@ -2,7 +2,7 @@
 //! a display.
 
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
-use crate::element::{Draw, Element, Length, State};
+use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::color_sample;
@@ -11,10 +11,10 @@ use crate::widget::ring::{paint_gap, paint_outer_ring};
 
 /// Values side by side, each as wide as its label; at most one is chosen.
 ///
-/// Plain choices are joined into one control: the values lie in a shared trough, which is
+/// They are joined into one control: the values lie in a shared trough, which is
 /// exactly as wide as they are. Where even the whole width is too narrow for them, they go
-/// on in a next line inside the trough. Choices with [icons](Choices::icons),
-/// [samples](Choices::samples) or in [columns](Choices::columns) are buttons of their own.
+/// on in a next line inside the trough. Choices with
+/// [samples](Choices::samples) are buttons of their own, which go on in a next line too.
 ///
 /// Clicking a value sends its message; the app then shows the new choice.
 /// Disabled choices ([`Choices::enabled`]) keep the chosen one visible and
@@ -22,12 +22,10 @@ use crate::widget::ring::{paint_gap, paint_outer_ring};
 #[derive(Debug, Clone)]
 pub struct Choices<Msg> {
     options: Vec<(String, Msg)>,
-    icons: Vec<Option<Glyph>>,
     samples: Vec<Vec<Vec<Color>>>,
     selected: usize,
     enabled: bool,
     once_per_press: bool,
-    columns: Option<usize>,
 }
 
 impl<Msg> Choices<Msg> {
@@ -37,12 +35,10 @@ impl<Msg> Choices<Msg> {
     pub fn new(options: impl IntoIterator<Item = (String, Msg)>, selected: usize) -> Self {
         Self {
             options: options.into_iter().collect(),
-            icons: Vec::new(),
             samples: Vec::new(),
             selected,
             enabled: true,
             once_per_press: false,
-            columns: None,
         }
     }
 
@@ -51,22 +47,6 @@ impl<Msg> Choices<Msg> {
     #[must_use]
     pub const fn once_per_press(mut self) -> Self {
         self.once_per_press = true;
-        self
-    }
-
-    /// Returns the choices in rows of `columns`, all equally wide, for more of them than
-    /// fit side by side.
-    #[must_use]
-    pub const fn columns(mut self, columns: usize) -> Self {
-        self.columns = Some(columns);
-        self
-    }
-
-    /// Returns the choices with their `icons` before the labels, one for each
-    /// option in its order; `None` for an option without one.
-    #[must_use]
-    pub fn icons(mut self, icons: impl IntoIterator<Item = Option<Glyph>>) -> Self {
-        self.icons = icons.into_iter().collect();
         self
     }
 
@@ -93,11 +73,8 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
         let selected = choices.selected;
         let enabled = choices.enabled;
         let once_per_press = choices.once_per_press;
-        let columns = choices.columns;
-        let icons = choices.icons;
         let mut samples = choices.samples;
-        let wraps = !samples.is_empty();
-        let is_joined = !wraps && columns.is_none() && icons.iter().all(Option::is_none);
+        let is_joined = samples.is_empty();
         let buttons = choices
             .options
             .into_iter()
@@ -107,7 +84,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 let key = label.clone();
                 let button = Self::leaf(Choice {
                     label,
-                    icon: icons.get(index).copied().flatten(),
+                    icon: None,
                     sample: samples.get_mut(index).map(std::mem::take),
                     selected: index == selected,
                     enabled,
@@ -125,26 +102,19 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                     button
                 }
             });
-        match columns {
-            Some(columns) => {
-                let buttons = buttons.map(|button| button.width(Length::Fill));
-                Self::grid(columns, Space::S, buttons.collect()).spacing(Space::S)
-            }
-            None if wraps => Self::wrapping_row(buttons.collect()).spacing(Space::S),
-            None if is_joined => {
-                // The outer row keeps the trough as wide as its values where the
-                // choices are stretched.
-                let values = Self::trough(buttons.collect()).background(Trough);
-                Self::row(vec![values])
-            }
-            None => Self::row(buttons.collect()).spacing(Space::S),
+        if is_joined {
+            // The outer row keeps the trough as wide as its values where the
+            // choices are stretched.
+            let values = Self::trough(buttons.collect()).background(Trough);
+            Self::row(vec![values])
+        } else {
+            Self::wrapping_row(buttons.collect()).spacing(Space::S)
         }
     }
 }
 
-/// One button of a row that a page puts together by itself, looking like those of
-/// [`Choices`] with [icons](Choices::icons); `Choices` are the first thing to use. A [`Button`](crate::widget::Button) is
-/// for actions.
+/// One button of a row that a page puts together by itself; [`Choices`] are the first thing
+/// to use. A [`Button`](crate::widget::Button) is for actions.
 ///
 /// A button without a message ([`ChoiceButton::on_click`]) is shown disabled.
 #[derive(Debug, Clone)]
@@ -734,52 +704,6 @@ mod tests {
     }
 
     #[test]
-    fn choices_with_icons_paint_them_before_the_labels() {
-        let icons = [Glyph::STOP, Glyph::PLAY, Glyph::NEXT, Glyph::MUTE];
-
-        let (element, canvas) = render(dpi_choices(0).icons(icons.map(Some)), SIZE, None);
-
-        assert_eq!(glyphs(&canvas), icons);
-        assert!(element.children()[0].rect().width > rects(0)[0].width);
-    }
-
-    #[test]
-    fn choices_in_columns_are_equally_wide_and_go_on_below() {
-        let size = Size::new(400.0, 100.0);
-        let (element, _) = render(dpi_choices(1).columns(3), size, None);
-
-        let rects: Vec<_> = element.children().iter().map(Element::rect).collect();
-        assert!(
-            rects
-                .iter()
-                .all(|rect| (rect.width - rects[0].width).abs() < 0.01)
-        );
-        assert!(rects[2].right() > 399.0 && rects[2].y < 0.01);
-        assert!(rects[3].x < 0.01 && rects[3].y > rects[0].height);
-    }
-
-    #[test]
-    fn choices_without_an_icon_leave_no_place_and_shift_no_other_icon() {
-        let icons = [None, Some(Glyph::PLAY), None];
-
-        let (element, canvas) = render(dpi_choices(0).icons(icons), SIZE, None);
-
-        assert_eq!(glyphs(&canvas), [Glyph::PLAY]);
-        let widths = |rects: Vec<Rect>| rects.iter().map(|rect| rect.width).collect::<Vec<_>>();
-        // The joined values at the ends have the room of the trough too.
-        let room = Theme::dark().metrics.trough_room;
-        let mut plain = widths(rects(0));
-        plain[0] -= room;
-        plain[3] -= room;
-        let shown = widths(element.children().iter().map(Element::rect).collect());
-        assert_eq!(
-            [shown[0], shown[2], shown[3]],
-            [plain[0], plain[2], plain[3]]
-        );
-        assert!(shown[1] > plain[1]);
-    }
-
-    #[test]
     fn toggles_are_on_and_off_each_by_itself_and_do_not_move() {
         let colors = Theme::dark().colors;
         let shown = |clock: bool| {
@@ -823,22 +747,22 @@ mod tests {
     }
 
     #[test]
-    fn choice_button_looks_and_measures_like_one_of_the_choices_with_icons() {
-        for is_chosen in [false, true] {
-            for enabled in [false, true] {
-                let choices = Choices::new([("A and D".to_owned(), 7)], usize::from(!is_chosen))
-                    .icons([Some(Glyph::PLAY)]);
-                let button = ChoiceButton::new("A and D", is_chosen).icon(Glyph::PLAY);
-                let button = if enabled { button.on_click(7) } else { button };
+    fn choice_button_has_its_icon_before_the_label_and_sends_only_when_it_can() {
+        let shown = |button: ChoiceButton<i32>| {
+            let row = Element::row(vec![button.into()]);
+            let (row, canvas) = render(row, SIZE, None);
+            let rect = row.children()[0].rect();
+            (rect.width, glyphs(&canvas), message_at(&row, rect.center()))
+        };
+        let button = ChoiceButton::new("A and D", true);
+        let with_icon = button.clone().icon(Glyph::PLAY);
 
-                let (row, expected) = render(choices.enabled(enabled), SIZE, None);
-                let (row_of_one, canvas) = render(Element::row(vec![button.into()]), SIZE, None);
+        let (plain, no_glyphs, nothing) = shown(button);
+        let (wider, glyphs, message) = shown(with_icon.on_click(7));
 
-                assert_eq!(canvas.calls(), expected.calls());
-                let at = row.children()[0].rect().center();
-                assert_eq!(message_at(&row_of_one, at), enabled.then_some(7));
-            }
-        }
+        assert!(wider > plain);
+        assert_eq!((no_glyphs, nothing), (vec![], None));
+        assert_eq!((glyphs, message), (vec![Glyph::PLAY], Some(7)));
     }
 
     #[test]

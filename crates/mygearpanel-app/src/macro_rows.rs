@@ -11,9 +11,7 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 
 use crate::app::{Model, Msg};
-use crate::devices::{
-    DeviceView, FailureReason, MacroFailureReason, MacrosState, MacrosView, UnfinishedChange,
-};
+use crate::devices::{DeviceView, MacroFailureReason, MacrosState, MacrosView, UnfinishedChange};
 use crate::key_actions::{KeyPress, code_of, key_parts};
 use crate::key_editor::KeysMsg;
 use crate::key_recording::{
@@ -26,19 +24,6 @@ use crate::macro_drafts::{
 use crate::macro_line::MacroLine;
 use crate::macros::{Macro, MacroReplay, NotStorable, modes_in, steps_in};
 use crate::mouse_page::reason_text;
-
-/// The reasons that a keyboard whose macros are ours gives for not storing one.
-const REASONS: [MacroFailureReason; 9] = [
-    MacroFailureReason::Device(FailureReason::NotConnected),
-    MacroFailureReason::Device(FailureReason::TimedOut),
-    MacroFailureReason::Device(FailureReason::Protocol),
-    MacroFailureReason::Device(FailureReason::Transport),
-    MacroFailureReason::Device(FailureReason::NoBackup),
-    MacroFailureReason::NotStorable(NotStorable::UnknownKey),
-    MacroFailureReason::Full,
-    MacroFailureReason::ChangedMeanwhile,
-    MacroFailureReason::NotSaved,
-];
 
 /// Returns what `played` presses and when, with the keys of `layout`.
 pub(crate) fn macro_line(played: &Macro, layout: &KeyboardLayout) -> MacroLine {
@@ -243,20 +228,6 @@ impl<'a> MacroRows<'a> {
         !self.device.can_change()
     }
 
-    /// Returns the rows that need the most room.
-    pub fn tallest(&self) -> Vec<KeyRow> {
-        let key = MacroKey {
-            device: self.device.key,
-            layer: KeyLayer::Plain,
-            part: PartId(0),
-        };
-        vec![
-            self.missing_row(true),
-            self.macro_row(key),
-            self.stored_row(key, StoredWork::Default),
-        ]
-    }
-
     /// Returns what a key does whose macro is missing, and what helps if it is `known`.
     fn missing_row(&self, is_known: bool) -> KeyRow {
         let strings = self.strings;
@@ -339,7 +310,6 @@ impl<'a> MacroRows<'a> {
             used,
             room,
             status: self.status(key, &shown, is_unsaved, used, stored),
-            texts: self.status_texts(),
             save: match (shows_save, is_ready) {
                 (false, _) => SaveButton::Hidden,
                 (true, false) => SaveButton::Disabled,
@@ -396,7 +366,8 @@ impl<'a> MacroRows<'a> {
                     warning(&format!("{ended} {}", strings.macro_not_saved))
                 }
                 Some(ended) => warning(ended),
-                None => is_unsaved.then(|| note(strings.macro_not_saved)),
+                None if is_unsaved => Some(note(strings.macro_not_saved)),
+                None => Some(note(strings.macro_is_saved)),
             };
         }
         let plays = matches!(stored, StoredWork::Set(KeyWork::Macro { .. }));
@@ -408,31 +379,6 @@ impl<'a> MacroRows<'a> {
             None if !has_room => warning(strings.macros_are_full),
             None => None,
         }
-    }
-
-    /// Returns the texts that can stand there and need the most room.
-    fn status_texts(&self) -> Vec<String> {
-        let strings = self.strings;
-        let ends = [
-            RecordingEnd::Full,
-            RecordingEnd::TooLong,
-            RecordingEnd::FocusLost,
-            RecordingEnd::Left,
-        ];
-        let ends = ends.into_iter().filter_map(|end| self.ended(end));
-        let ends = ends.map(|ended| format!("{ended} {}", strings.macro_not_saved));
-        let failed = REASONS.map(|reason| {
-            let text = self.failure_text(strings.macro_not_stored, reason);
-            format!("{text} {}", strings.key_does_nothing_now)
-        });
-        let others = [
-            strings.macros_saving,
-            strings.macro_too_long,
-            strings.macros_are_full,
-            strings.macro_without_keys,
-        ];
-        let others = others.map(str::to_owned);
-        ends.chain(failed).chain(others).collect()
     }
 
     /// Returns why a recording ended, unless the user stopped it.

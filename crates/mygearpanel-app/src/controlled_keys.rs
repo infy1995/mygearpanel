@@ -17,11 +17,6 @@ use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::macro_rows::{macro_line, picked_press};
 use crate::macros::{MacroReplay, PlayMode};
 
-/// How many functions of the wheel or of a key stand in one row.
-const WHEEL_COLUMNS: usize = 4;
-const MEDIA_COLUMNS: usize = 3;
-const KEYBOARD_COLUMNS: usize = 2;
-
 /// The kinds of work that a key can get, in the order of the page.
 const KINDS: [ActionKind; 6] = [
     ActionKind::Usual,
@@ -56,9 +51,6 @@ impl ControlledKeys<'_> {
     pub fn view(&self) -> KeysView {
         let changed = key_parts(self.layout).filter(|part| self.is_changed(part.id));
         let picked = key_parts(self.layout).find(|part| Some(part.id) == self.editor.part());
-        // The tallest options of a key are among these.
-        let tallest = [ActionKind::Press, ActionKind::Macro, ActionKind::Keyboard]
-            .map(|kind| self.key_rows(PartId(0), kind, self.can_lock()));
         KeysView {
             can_pick: self.device.connection.is_some(),
             can_change: self.device.connection.is_some(),
@@ -70,7 +62,6 @@ impl ControlledKeys<'_> {
             faces: BTreeMap::new(),
             picked: picked.map(|part| self.picked(part)),
             problem: None,
-            tallest: tallest.into(),
         }
     }
 
@@ -143,8 +134,7 @@ impl ControlledKeys<'_> {
         }
     }
 
-    /// Returns what turning the wheel can do. The names do not fit in one
-    /// row.
+    /// Returns what turning the wheel can do.
     fn wheel_row(&self) -> KeyRow {
         let options = WheelAction::ALL.map(|action| KeyOption {
             name: wheel_action_name(action, self.strings),
@@ -152,10 +142,7 @@ impl ControlledKeys<'_> {
             is_chosen: self.control.wheel == action,
             msg: self.change(ControlChange::Wheel(action)),
         });
-        KeyRow::Buttons {
-            options: options.into(),
-            columns: WHEEL_COLUMNS,
-        }
+        KeyRow::Buttons(options.into())
     }
 
     /// Returns the kinds of work for `part`, with `kind` chosen, and the
@@ -180,10 +167,8 @@ impl ControlledKeys<'_> {
         let options = match kind {
             ActionKind::Press => Some(self.press_row(part)),
             ActionKind::Macro => Some(self.macro_row(part)),
-            ActionKind::Media => Some(self.functions(part, &KeyFunction::MEDIA, MEDIA_COLUMNS)),
-            ActionKind::Keyboard => {
-                Some(self.functions(part, &KeyFunction::KEYBOARD, KEYBOARD_COLUMNS))
-            }
+            ActionKind::Media => Some(self.functions(part, &KeyFunction::MEDIA)),
+            ActionKind::Keyboard => Some(self.functions(part, &KeyFunction::KEYBOARD)),
             // It has no work of a mouse.
             ActionKind::Usual | ActionKind::Mouse | ActionKind::Nothing => None,
         };
@@ -220,7 +205,7 @@ impl ControlledKeys<'_> {
     }
 
     /// Returns those of `functions` that work on the keyboard, for `part`.
-    fn functions(&self, part: PartId, functions: &[KeyFunction], columns: usize) -> KeyRow {
+    fn functions(&self, part: PartId, functions: &[KeyFunction]) -> KeyRow {
         let own = self.control.keys.get(&part);
         let works =
             |function: &&KeyFunction| **function != KeyFunction::ShortcutLock || self.can_lock();
@@ -233,10 +218,7 @@ impl ControlledKeys<'_> {
                 msg: self.change_key(part, Some(action)),
             }
         });
-        KeyRow::Buttons {
-            options: options.collect(),
-            columns,
-        }
+        KeyRow::Buttons(options.collect())
     }
 
     /// Returns the modifiers and the key of the shortcut of `part`.
@@ -496,11 +478,7 @@ mod tests {
         let picked = picked_of(&changed(A, "mute"), A, Some(ActionKind::Keyboard));
 
         assert_eq!(picked.work, "Mute");
-        let [
-            KeyRow::Kinds { chosen, .. },
-            KeyRow::Buttons { options, .. },
-        ] = &picked.rows[..]
-        else {
+        let [KeyRow::Kinds { chosen, .. }, KeyRow::Buttons(options)] = &picked.rows[..] else {
             panic!("{:?}", picked.rows);
         };
         assert_eq!(*chosen, Some(ActionKind::Keyboard));
@@ -554,7 +532,7 @@ mod tests {
         let pressing = picked_of(&control, WHEEL, Some(ActionKind::Usual));
 
         assert_eq!(turning.is_pressing, Some(false));
-        let [KeyRow::Buttons { options, .. }] = &turning.rows[..] else {
+        let [KeyRow::Buttons(options)] = &turning.rows[..] else {
             panic!("{:?}", turning.rows);
         };
         assert_eq!(options.iter().filter(|option| option.is_chosen).count(), 1);

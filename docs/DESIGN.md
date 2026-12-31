@@ -164,8 +164,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
   one under the pointer. The gallery page has no bar.
   Another device, another tab and Settings open at their top, also when a message
-  brings them (the open device went away). A choice, another size of the window and a
-  message that changes neither the device nor the tab leave the page where it is
+  brings them (the open device went away); on "Keys" also another picked key and another
+  layer, so the key and what it does are in view after every pick. A choice, another size of
+  the window and a message that changes none of these leave the page where it is
   (`Element::scroll_name`).
 - **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
   line `head_height` high that stays in view while the page scrolls below it.
@@ -317,7 +318,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
 - **A row** (`Element::named`, which `named_row` uses) is a name,
-  `row_label_width` wide, with its control `spacing.m` after it. A control that is wider by
+  `row_label_width` wide (`row_label_width_narrow` in the editor of a macro, whose controls
+  need the room), with its control `spacing.m` after it. A control that is wider by
   itself than what is left stands below the name, `spacing.xs` apart, over the whole width,
   with `spacing.xs` free under it, so the next name does not look like its own;
   only what does not fit there either goes on in a next line, if it wraps by itself (as
@@ -325,15 +327,19 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   (a slider, a text beside its buttons) takes what is left and stays beside the name. This
   follows from the width alone and keeps the controls the same ones, so the focus and an
   open explanation outlive a resize.
+- **What a picked key does**: its name and sign, then the kinds of work as `Tiles`, four in a
+  row and eight where each gets `kind_tile_width`; their names are never cut. Below them only
+  what belongs to the chosen kind. With nothing picked the hint stands at the top of the group.
 - **Only what applies**: a group shows the controls that belong to what is
   chosen now, never greyed out ones for something else (the options of a
   lighting effect, the kinds of work of a key). It is as high as what it shows and
   keeps no room for another choice: the drawing and the tabs stand still whatever the
   options do, and what is chosen changes only what is below it. The room of the tallest
-  content is kept only where a few rows change in place: the kinds of work on "Keys", a pair
-  on "Snap Tap", the sleep time. Inside one row the place is kept
+  content is kept only where a few rows change in place: a pair on "Snap Tap", the sleep
+  time. Inside one row the place is kept
   (`Element::room_for`, `Element::only_place`), so a text or a button that comes moves
-  nothing. A button that can do
+  nothing. Only what went wrong gets no room kept: its text may make the row higher, and the
+  button beside it stays where it is (the row that saves a macro). A button that can do
   nothing now is not shown, except as an item of a menu; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
@@ -603,6 +609,8 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.drawing_gap_below` | `10` |
 | `metrics.settings_width` | `600` |
 | `metrics.settings_start_up_to` | `1900` |
+| `metrics.row_label_width_narrow` | `96` |
+| `metrics.kind_tile_width` | `73` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |
 | `metrics.nav_margin_tight` | `6` |

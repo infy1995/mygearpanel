@@ -1243,6 +1243,9 @@ pub struct Strings {
     pub save_macro: &'static str,
     /// Beside [`Self::save_macro`], for a macro that only MyGearPanel has.
     pub macro_not_saved: &'static str,
+    /// In the same place, without the button, for a macro that the key plays: "Saved in the
+    /// keyboard".
+    pub macro_is_saved: &'static str,
     /// While a macro or other work of a key that plays one is stored, which takes seconds.
     /// Nothing can be changed meanwhile.
     pub macros_saving: &'static str,

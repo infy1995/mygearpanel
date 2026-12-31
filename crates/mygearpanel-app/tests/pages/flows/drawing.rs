@@ -8,7 +8,7 @@ use super::frame::{device_pages, shown_in};
 use super::*;
 
 /// Returns the drawing of the device on the page.
-fn drawing(root: &Element<Msg>) -> &Element<Msg> {
+pub(super) fn drawing(root: &Element<Msg>) -> &Element<Msg> {
     let page = root.children().last().expect("the page");
     &page.children()[1]
 }

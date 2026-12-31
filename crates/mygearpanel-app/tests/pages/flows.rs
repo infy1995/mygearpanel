@@ -69,6 +69,7 @@ mod macro_correction;
 mod macro_playback;
 mod macro_replay;
 mod mouse_buttons;
+mod picked_key;
 mod profiles;
 mod programmed_keys;
 mod scroll_offset;
@@ -2580,7 +2581,7 @@ fn keyboard_lock_gets_its_shortcuts() {
 }
 
 #[test]
-fn keyboard_wheel_is_turned_and_pressed_and_nothing_moves() {
+fn keyboard_wheel_is_turned_and_pressed() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
@@ -2588,28 +2589,14 @@ fn keyboard_wheel_is_turned_and_pressed_and_nothing_moves() {
     let config = |app: &TestApp| app.model().preferences.control_config(key);
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     app.click(strings.keys);
-    let height = |app: &TestApp| app.page_height();
-    let before = height(&app);
 
     let wheel = app.icon(Glyph::TURN);
     app.click_at(wheel);
-    assert_eq!(height(&app), before);
     app.click(strings.wheel_zoom);
     assert_eq!(config(&app).wheel, WheelAction::Zoom);
 
     app.click(strings.wheel_pressing);
     assert!(!app.shows(strings.wheel_zoom));
-    for kind in [
-        ActionKind::Usual,
-        ActionKind::Press,
-        ActionKind::Macro,
-        ActionKind::Media,
-        ActionKind::Keyboard,
-        ActionKind::Nothing,
-    ] {
-        app.worker(Msg::Keys(KeysMsg::Open(kind)));
-        assert_eq!(height(&app), before, "{kind:?}");
-    }
     app.click(strings.key_media);
     app.focus(|msg| {
         let mute = Some("mute".parse().unwrap());
@@ -2623,7 +2610,7 @@ fn keyboard_wheel_is_turned_and_pressed_and_nothing_moves() {
 }
 
 #[test]
-fn keyboard_keys_tab_keeps_its_height_with_the_fullest_card() {
+fn keyboard_macro_keeps_its_height_whatever_is_done_with_it() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     let caps_lock = PartId(57);
@@ -2637,33 +2624,13 @@ fn keyboard_keys_tab_keeps_its_height_with_the_fullest_card() {
             app.worker(Msg::SetLanguage(language));
             app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
             app.worker(Msg::SelectTab(1));
-            let height = app.page_height();
-            let give = |app: &mut TestApp, action: &str| {
-                let action = Some(action.parse().unwrap());
-                app.worker(Msg::ChangeControl(
-                    key,
-                    ControlChange::Key(caps_lock, action),
-                ));
-                assert_eq!(
-                    app.page_height(),
-                    height,
-                    "{action:?}, {language:?}, {size:?}"
-                );
-            };
             app.click("Caps");
-            assert_eq!(app.page_height(), height);
-
-            give(&mut app, "key:ctrl+shift+alt+win+43");
-            for choosing in [KeysMsg::Choose(true), KeysMsg::Choose(false)] {
-                app.worker(Msg::Keys(choosing));
-                assert_eq!(app.page_height(), height, "{language:?}, {size:?}");
-            }
-            // The key locks, so the choices of the lock stand below its own.
-            give(&mut app, "shortcut_lock");
-            assert!(app.shows("Alt + Tab"));
-            give(&mut app, "macro");
+            app.worker(Msg::ChangeControl(
+                key,
+                ControlChange::Key(caps_lock, Some(KeyAction::Macro)),
+            ));
             app.worker(Msg::MacroRecorded(key, caps_lock, long.parse().unwrap()));
-            assert_eq!(app.page_height(), height, "macro, {language:?}, {size:?}");
+            let height = app.page_height();
             for msg in [
                 KeysMsg::PickPress(Some(2)),
                 KeysMsg::SetPauses(Pauses::Recorded),
