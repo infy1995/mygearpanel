@@ -313,7 +313,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   of an effect stand above the field. Beside the field and its strip is a column of numbers
   (`color_numbers_width`), the field takes the rest. Below it, in one line without a name, the
   ready colors, then the colors used last, whose place is kept while there are none. An effect
-  without colors has no right half.
+  that has no colors, or nothing to set but its colors, has no halves: what it has takes the
+  whole width.
 - **A banner in the panel** (`Banner::in_panel`) has the fill of its tone and
   `radii.medium`, 10 inside above and below and `spacing.m` at the sides, 20 below it, and
   is at most `content_max_width` wide. Its action stands beside the text; where the text
@@ -338,8 +339,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
 - **A row** (`Element::named`, which `named_row` uses) is a name,
-  `row_label_width` wide (`row_label_width_narrow` in the editor of a macro, whose controls
-  need the room), with its control `spacing.m` after it. A control that is wider by
+  `row_label_width` wide (`row_label_width_narrow` in the editor of a macro and for "Last
+  used" under a color field, whose controls need the room), with its control `spacing.m` after it. A control that is wider by
   itself than what is left stands below the name, `spacing.xs` apart, over the whole width,
   with `spacing.xs` free under it, so the next name does not look like its own;
   only what does not fit there either goes on in a next line, if it wraps by itself (as
@@ -414,7 +415,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   one color and in each theme, four in a row where each gets `blend_tile_width`, else three;
   their names are never cut. A click fills the picked keys, or all, at once. Of a blend
   follows its direction, as four pictures without words. The bar with its colors stands above
-  the field.
+  the field. The marked picture and the picker always agree: with nothing picked both follow
+  what the keyboard shows, with several keys the picture chosen last, and one key always has
+  one color. The color on the picture "One color" does not go to "Last used", because nobody
+  chose it.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the options belong to the
   picked part: names in a column on the left, controls beside them. A part with
