@@ -38,7 +38,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
   the `Transport` trait every connection implements, and the shared `Error`.
   No OS calls, no vendor knowledge.
 - **discovery** (`mygearpanel-devices`): `connected_devices`, the one list of
-  devices every frontend shows. The only crate that knows every driver: it
+  devices every frontend shows. The only crate whose code knows every driver: it
   lists the HID interfaces (through `mygearpanel-win`), opens a transport to
   each one a driver claims and asks that driver which devices answer
   behind it (Logitech: `mygearpanel_logitech::find_mice`). A headset is
@@ -137,7 +137,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     started with `--hidden` it only exits. When the first runs as administrator,
     Windows lets nothing through to its window, and the second says so in a message
     box (`show_error`), as the app also does when it cannot run. On other systems the crate is
-    empty.
+    empty. Its tests have the driver crates and `mygearpanel-i18n` as dev-dependencies, to
+    measure that every text of the bar with the devices, the short names of all models among
+    them, fits in it.
   - `mygearpanel-i18n`: every user-visible text, English and Polish. One
     `Strings` struct with a field per text and one `const` per language, so
     a missing translation is a compile error; no files are loaded at run
@@ -192,6 +194,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `-draft`, `-left`, `-full`, `-too-long`, `-no-room`, `-saving`, `-failed`, `-away`, `-missing`,
     `-missing-unknown`, `-unreadable`, `-foreign`, `-foreign-ask`, `-unfinished`,
     `-unfinished-ask`, `-finishing`, `-unfinished-removal` or `-unclear`;
+    `bar-1`, `bar-4`, `bar-10`, `bar-all-states`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale; a large size makes the content
     larger, as in a window).

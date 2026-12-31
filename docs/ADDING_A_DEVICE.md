@@ -174,7 +174,9 @@ while it is out of date. Add the name to the table in the main
 
 The row also has a short name, for the bar with the devices, where the full one does not fit:
 as few words of the name as still tell the model, such as "K100" for "K100 RGB". In the small
-text of the bar (12 DIP) it is at most as wide as an item there (76 DIP). The driver returns it
+text of the bar (12 DIP) it is at most as wide as an item there (76 DIP). A test measures it
+(`crates/mygearpanel-win/src/text.rs`): a new driver crate is added to its `short_names()`,
+and to the dev-dependencies of `mygearpanel-win`. The driver returns the name
 from `Device::short_name`; for a model that it does not know by name it returns `None`, and the
 kind of the device stands for it.
 

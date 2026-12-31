@@ -610,6 +610,12 @@ name = "mygearpanel-win"
 version = "0.1.0"
 dependencies = [
  "mygearpanel-core",
+ "mygearpanel-corsair",
+ "mygearpanel-i18n",
+ "mygearpanel-logitech",
+ "mygearpanel-sonix",
+ "mygearpanel-steelseries",
+ "mygearpanel-turtlebeach",
  "mygearpanel-ui",
  "thiserror",
  "windows 0.101.0",

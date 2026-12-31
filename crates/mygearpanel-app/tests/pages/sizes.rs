@@ -22,6 +22,19 @@ pub const WINDOWS: [Size; 8] = [
     LARGEST_WINDOW,
 ];
 
+/// The windows of the design of the bar with the devices, in which it is roomy, tight or
+/// scrolls.
+pub const BAR_WINDOWS: [Size; 8] = [
+    room_in(WINDOW_MIN_SIZE),
+    room_in(Size::new(1092.0, 580.0)),
+    room_in(Size::new(1280.0, 680.0)),
+    room_in(Size::new(1000.0, 860.0)),
+    room_in(Size::new(1720.0, 960.0)),
+    LARGE_WINDOW,
+    room_in(Size::new(3440.0, 1400.0)),
+    LARGEST_WINDOW,
+];
+
 /// A window with a client area of 2560x1400 on a screen at 100 %. A maximized one on a
 /// screen of 2560x1440 is a little lower.
 pub const LARGE_WINDOW: Size = room_in(Size::new(2560.0, 1400.0));

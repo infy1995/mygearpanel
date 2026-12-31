@@ -71,7 +71,8 @@ checks. Do not repeat them; check that CI ran and passed.
   [Workspace layout](../CONTRIBUTING.md#workspace-layout)). Is each new piece in the
   right crate? No OS calls and no vendor knowledge in `mygearpanel-core`; no
   device opened outside `mygearpanel-win`; no `unsafe` outside it; only
-  `mygearpanel-devices` knows every driver. Is ARCHITECTURE.md still true?
+  `mygearpanel-devices` knows every driver (tests aside: those of `mygearpanel-win` measure
+  the names of all models). Is ARCHITECTURE.md still true?
 - **Drivers** ([Driver crate structure](../CONTRIBUTING.md#driver-crate-structure),
   [Hardware I/O only through `Transport`](../CONTRIBUTING.md#hardware-io-only-through-transport)).
   Are the standard files there? Is `protocol.rs` pure, are models rows

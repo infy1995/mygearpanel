@@ -337,6 +337,7 @@ fn text_alignment(align: TextAlign) -> DWRITE_TEXT_ALIGNMENT {
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_i18n::Language;
     use mygearpanel_ui::Theme;
     use mygearpanel_ui::theme::TextRole;
 
@@ -419,6 +420,82 @@ mod tests {
         assert_eq!(is_underlined(TextRole::Body), [false; 2]);
         assert_eq!(is_underlined(TextRole::Link), [true; 2]);
         assert_eq!(is_underlined(TextRole::Body), [false; 2]);
+    }
+
+    /// Returns the short name of every model.
+    fn short_names() -> Vec<&'static str> {
+        let mut names: Vec<&str> = mygearpanel_logitech::MODELS
+            .iter()
+            .filter_map(|model| model.short_name)
+            .collect();
+        names.extend(mygearpanel_corsair::MODELS.iter().map(|it| it.short_name));
+        names.extend(mygearpanel_sonix::MODELS.iter().map(|it| it.short_name));
+        names.extend(
+            mygearpanel_steelseries::MODELS
+                .iter()
+                .map(|it| it.short_name),
+        );
+        names.extend(
+            mygearpanel_turtlebeach::MODELS
+                .iter()
+                .map(|it| it.short_name),
+        );
+        names
+    }
+
+    #[test]
+    fn texts_of_the_bar_with_the_devices_fit_in_it_in_every_language() {
+        // An item keeps this free on each side, within the margins of the bar.
+        const ITEM_PADDING: f32 = 2.0;
+
+        let mut theme = Theme::dark();
+        let margins = 2.0 * (theme.spacing.xs + ITEM_PADDING);
+        let room = theme.metrics.sidebar_width - margins;
+        // The text and how many signs stand beside it.
+        let mut texts: Vec<(String, u8)> = short_names()
+            .into_iter()
+            .map(|name| (name.to_owned(), 0))
+            .collect();
+        // The IDs stand there until the state is known. A muted microphone has a sign
+        // after each state of a connected headset, a battery one before its level and
+        // before "Error" too.
+        texts.extend([("046d:c547".to_owned(), 0), ("15%".to_owned(), 2)]);
+        texts.push(("100%".to_owned(), 2));
+        for language in Language::ALL {
+            let strings = language.strings();
+            let alone = [
+                strings.devices,
+                strings.searching,
+                strings.settings,
+                strings.mouse,
+                strings.keyboard,
+                strings.headset,
+                strings.bar_in_use,
+                strings.bar_restarting,
+                strings.bar_offline,
+            ];
+            let with_sign = [
+                strings.bar_wireless,
+                strings.connection_cable,
+                strings.connection_bluetooth,
+            ];
+            texts.extend(alone.map(|text| (text.to_owned(), 0)));
+            texts.extend(with_sign.map(|text| (text.to_owned(), 1)));
+            texts.push((strings.bar_error.to_owned(), 2));
+        }
+        let sign = theme.metrics.icon_size_small + theme.spacing.xs;
+
+        // Windows 10 has only the second family.
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let style = theme.text_style(TextRole::Caption);
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            for (text, signs) in &texts {
+                let size = system.measure_text(text, &style, f32::INFINITY);
+                let width = size.width + f32::from(*signs) * sign;
+                assert!(width <= room, "{text}, {signs} signs, {family:?}: {width}");
+            }
+        }
     }
 
     /// Returns the theme with two families every Windows has and that differ

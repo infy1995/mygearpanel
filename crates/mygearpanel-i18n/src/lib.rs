@@ -596,6 +596,12 @@ mod tests {
                 strings.keyboard,
                 strings.headset,
                 strings.settings,
+                strings.bar_error,
+                strings.bar_in_use,
+                strings.bar_restarting,
+                strings.bar_offline,
+                strings.bar_wireless,
+                strings.microphone_is_muted,
             ]
         });
     }

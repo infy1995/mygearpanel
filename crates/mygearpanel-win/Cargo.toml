@@ -73,8 +73,15 @@ windows-core.workspace = true
 windows-numerics.workspace = true
 
 # Tests stand in a named pipe for a HID collection: the same overlapped
-# reads and writes, without a device plugged in.
+# reads and writes, without a device plugged in. One measures the texts of the
+# bar with the devices, so it needs those texts and the name of every model.
 [target.'cfg(windows)'.dev-dependencies]
+mygearpanel-corsair = { path = "../mygearpanel-corsair" }
+mygearpanel-i18n = { path = "../mygearpanel-i18n" }
+mygearpanel-logitech = { path = "../mygearpanel-logitech" }
+mygearpanel-sonix = { path = "../mygearpanel-sonix" }
+mygearpanel-steelseries = { path = "../mygearpanel-steelseries" }
+mygearpanel-turtlebeach = { path = "../mygearpanel-turtlebeach" }
 windows = { workspace = true, features = ["Win32_System_Pipes"] }
 
 [lints]

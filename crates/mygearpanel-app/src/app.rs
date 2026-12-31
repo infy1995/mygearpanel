@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{
-    Battery, Brightness, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting, KeyChange,
-    KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId, RgbColor, ScrollGuard, Setting,
-    SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
+    Battery, Brightness, Connection, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting,
+    KeyChange, KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId, RgbColor,
+    ScrollGuard, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::shell::{
@@ -1710,7 +1710,7 @@ fn set_charge_notice(model: &mut Model, device: DeviceKey, notice: ChargeNotice)
 
 /// Returns whether `failure` only says that a device the worker talked to
 /// on its own (reading, restoring, taking control) is asleep or did not
-/// answer. The bar already says "Not connected" and the values are sent
+/// answer. The bar already says that it is away and the values are sent
 /// again on the next connect, so no banner is shown; a value the user chose
 /// is always reported.
 fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
@@ -2330,8 +2330,8 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
 fn name_problem_device(model: &mut Model) {
     if let Some(DeviceProblem::Failed(failure)) = model.device_problem {
         let mut views = model.device_views.iter();
-        if let Some(view) = views.find(|view| view.key == failure.device) {
-            model.problem_device = Some(view.info.name.clone());
+        if let Some(index) = views.position(|view| view.key == failure.device) {
+            model.problem_device = Some(full_name(model, index));
         }
     }
 }
@@ -2989,6 +2989,21 @@ fn connection_text(model: &Model, view: &DeviceView) -> &'static str {
     }
 }
 
+/// Returns the line about how `view` is and how full its battery is: `otherwise`, or the
+/// same with what keeps the device away in place of its connection.
+fn device_line(
+    model: &Model,
+    view: &DeviceView,
+    otherwise: fn(&DeviceView, &Strings) -> String,
+) -> String {
+    let strings = model.strings();
+    if is_in_use(model, view) {
+        mouse_page::with_battery(strings.in_use, view, strings)
+    } else {
+        otherwise(view, strings)
+    }
+}
+
 /// Tells whether the battery of `view` is at the level the user chose as low, or below.
 /// While the device is not connected or charges, that needs no attention.
 fn has_low_battery(model: &Model, view: &DeviceView) -> bool {
@@ -2999,19 +3014,78 @@ fn has_low_battery(model: &Model, view: &DeviceView) -> bool {
             .is_some_and(|battery| is_low(battery.percent, battery.charging, low_at))
 }
 
-fn device_detail(model: &Model, index: usize, device: &DeviceSummary) -> Option<String> {
+/// Returns the failure of the last change of `device`, while the app shows it. Whoever wants
+/// to know whether a change failed asks here.
+fn failure_of(model: &Model, device: DeviceKey) -> Option<DeviceFailure> {
+    match model.device_problem {
+        Some(DeviceProblem::Failed(failure)) if failure.device == device => Some(failure),
+        _ => None,
+    }
+}
+
+/// Returns the line below the name of the device at `index` in the bar: one short text for
+/// what counts most now. Nothing else decides it. The [hint](bar_hint) has all of it.
+fn bar_state(model: &Model, index: usize) -> BarState {
     let strings = model.strings();
-    // Without a report of the worker (a screenshot), the IDs.
-    model.device_views.get(index).map_or_else(
-        || Some(device.ids.clone()),
-        |view| {
-            if is_in_use(model, view) {
-                Some(strings.in_use.to_owned())
+    let Some(view) = model.device_views.get(index) else {
+        // Without a report of the worker (a screenshot), the IDs.
+        let ids = model.devices.get(index).map(|device| device.ids.as_str());
+        return BarState::new(ids.unwrap_or_default());
+    };
+    let state = match (view.connection, view.battery) {
+        _ if is_in_use(model, view) => BarState::new(strings.bar_in_use),
+        (None, _) if view.restarts => BarState::new(strings.bar_restarting),
+        (None, _) => BarState::new(strings.bar_offline),
+        // The failure is kept while the device is away, and said again once it is back.
+        _ if failure_of(model, view.key).is_some() => {
+            let state = BarState::new(strings.bar_error).tone(BarTone::Danger);
+            if has_low_battery(model, view) {
+                state.warning_sign_before(Glyph::BATTERY_LOW)
             } else {
-                mouse_page::status(view, strings)
+                state
             }
-        },
-    )
+        }
+        (Some(_), Some(battery)) => {
+            let state = BarState::new((strings.battery_level)(battery.percent, false));
+            if has_low_battery(model, view) {
+                state.tone(BarTone::Warning).sign(Glyph::BATTERY_LOW)
+            } else if battery.charging {
+                state.sign(Glyph::CHARGING)
+            } else {
+                state
+            }
+        }
+        (Some(Connection::Wired), None) => BarState::new(strings.connection_cable),
+        (Some(Connection::Wireless), None) => BarState::new(strings.bar_wireless),
+        (Some(Connection::Bluetooth), None) => BarState::new(strings.connection_bluetooth),
+    };
+    if headset_page::is_mic_muted(view) {
+        state.warning_sign(Glyph::MIC_OFF)
+    } else {
+        state
+    }
+}
+
+/// Returns what the bar has no room for about the device at `index`: its whole name, its
+/// connection and battery, then a line for everything that needs attention.
+fn bar_hint(model: &Model, index: usize) -> String {
+    let strings = model.strings();
+    let mut lines = vec![full_name(model, index)];
+    if let Some(view) = model.device_views.get(index) {
+        lines.push(device_line(model, view, mouse_page::state_line));
+        lines.extend(failure_of(model, view.key).map(|failure| {
+            mouse_page::problem_text(DeviceProblem::Failed(failure), Some(view), strings)
+        }));
+        if has_low_battery(model, view) {
+            lines.push(strings.low_battery_title.to_owned());
+        }
+        if headset_page::is_mic_muted(view) {
+            lines.push(strings.microphone_is_muted.to_owned());
+        }
+    } else if let Some(device) = model.devices.get(index) {
+        lines.push(device.ids.clone());
+    }
+    lines.join("\n")
 }
 
 /// Returns the picture of a device of `kind` in the bar.
@@ -3035,27 +3109,37 @@ fn bar_name(model: &Model, index: usize, device: &DeviceSummary) -> &'static str
         })
 }
 
+/// Returns the number of the device at `index` among those with the same name in the bar, in
+/// their order there; `None` if no other one has it.
+fn bar_number(model: &Model, index: usize) -> Option<usize> {
+    let name = |(index, device)| bar_name(model, index, device);
+    let own = name((index, model.devices.get(index)?));
+    let devices = model.devices.iter().enumerate();
+    let same = devices.filter(|&device| name(device) == own);
+    let (before, all) = same.fold((0, 0), |(before, all), (other, _)| {
+        (before + usize::from(other < index), all + 1)
+    });
+    (all > 1).then_some(before + 1)
+}
+
+/// Returns the whole name of the device at `index`, with the number that it has in the bar.
+fn full_name(model: &Model, index: usize) -> String {
+    let device = model.devices.get(index);
+    let name = device.map_or("", |device| device.name.as_str());
+    bar_number(model, index).map_or_else(|| name.to_owned(), |number| format!("{name} ({number})"))
+}
+
 /// Returns the item of the device at `index` in the bar.
 fn device_item(model: &Model, index: usize, device: &DeviceSummary) -> Element<Msg> {
-    let view = model.device_views.get(index);
     let mut item = NavItem::device(device_picture(device.kind), bar_name(model, index, device));
-    // The bar has room for neither the whole name nor a longer state.
-    let mut hint = device.name.clone();
-    if let Some(detail) = device_detail(model, index, device) {
-        hint = format!("{hint}\n{detail}");
-        let mut state = BarState::new(detail);
-        if view.is_some_and(|view| has_low_battery(model, view)) {
-            state = state.tone(BarTone::Warning).sign(Glyph::BATTERY_LOW);
-        }
-        if view.is_some_and(headset_page::is_mic_muted) {
-            state = state.warning_sign(Glyph::MIC_OFF);
-        }
-        item = item.state(state);
+    if let Some(number) = bar_number(model, index) {
+        item = item.number(number);
     }
     let is_selected = model.page == Page::Main && index == model.selected_device;
     let item = item
+        .state(bar_state(model, index))
         .selected(is_selected)
-        .hint(hint)
+        .hint(bar_hint(model, index))
         .on_click(Msg::SelectDevice(index));
     // Two devices can have the same name.
     let item = Element::from(item).key(&device.ids);
@@ -3389,7 +3473,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let profiles = view
         .filter(|view| view.control.is_some())
         .map(|view| model.preferences.control_profiles(view.key));
-    let name = Label::new(device.name.as_str()).role(TextRole::PageTitle);
+    let name = Label::new(full_name(model, model.selected_device)).role(TextRole::PageTitle);
     let mut title = vec![Element::from(name).width(Length::Fill)];
     if let Some((view, profiles)) = view.zip(profiles.as_ref())
         && profiles.is_enabled()
@@ -3400,13 +3484,7 @@ fn device_sections(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let mut header = vec![Element::row(title).spacing(Space::M)];
     let line = view.map_or_else(
         || device.ids.clone(),
-        |view| {
-            if is_in_use(model, view) {
-                connection_text(model, view).to_owned()
-            } else {
-                mouse_page::header_line(view, strings)
-            }
-        },
+        |view| device_line(model, view, mouse_page::header_line),
     );
     let mut state = vec![Label::new(line).role(TextRole::Caption).into()];
     if view.is_some_and(|view| has_low_battery(model, view)) {
@@ -4599,7 +4677,9 @@ mod tests {
         );
         let running = texts(&model);
 
-        assert!(running.contains(&strings.in_use.to_owned()));
+        // With the last level of its battery after it.
+        let in_use = |text: &String| text.starts_with(strings.in_use);
+        assert!(running.iter().any(in_use), "{running:?}");
         assert!(!running.contains(&strings.not_connected.to_owned()));
     }
 
@@ -5223,10 +5303,8 @@ mod tests {
             "{asleep_messages:?}"
         );
         let strings = asleep.strings();
-        assert!(
-            texts.contains(&strings.not_connected.to_owned()),
-            "{texts:?}"
-        );
+        let line = format!("{} · last 85%", strings.not_connected);
+        assert!(texts.contains(&line), "{texts:?}");
         let row = [strings.exact_value, "1600"].map(str::to_owned);
         assert!(texts.windows(2).any(|pair| pair == row), "{texts:?}");
     }
@@ -5481,13 +5559,279 @@ mod tests {
         assert!(!texts.contains(&strings.no_devices.to_owned()), "{texts:?}");
     }
 
+    /// Returns a model with the first sample device of `sample`, changed by `change`.
+    fn model_with_changed(sample: SampleState, change: impl FnOnce(&mut DeviceView)) -> Model {
+        let mut view = crate::sample::devices_in(sample).remove(0);
+        change(&mut view);
+        model_with(view)
+    }
+
+    fn mute(headset: &mut DeviceView) {
+        for setting in &mut headset.settings {
+            if let Setting::Headset(HeadsetSetting::MicMuted(is_muted)) = setting {
+                *is_muted = true;
+            }
+        }
+    }
+
+    /// Shows that the last change of the first device failed.
+    fn fail_a_change(model: &mut Model) {
+        let failed = DeviceFailure {
+            device: model.device_views[0].key,
+            ..failure(FailedAction::Apply, FailureReason::TimedOut)
+        };
+        update(model, Msg::ApplyFailed(failed));
+    }
+
     #[test]
-    fn view_bar_shows_battery_level() {
-        let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
+    fn bar_state_without_a_report_of_the_worker_is_the_ids() {
+        let model = Model {
+            devices: vec![device("Test Mouse", DeviceKind::Mouse)],
+            ..Model::default()
+        };
 
-        let texts = texts(&model);
+        assert_eq!(bar_state(&model, 0), BarState::new("046d:c547"));
+    }
 
-        assert!(texts.contains(&"85%".to_owned()), "{texts:?}");
+    #[test]
+    fn bar_state_of_a_failed_change_is_an_error_until_it_is_over() {
+        for (language, text) in [(Language::English, "Error"), (Language::Polish, "Błąd")] {
+            let mut model = model_with_changed(SampleState::Several, |_| {});
+            model.language = language;
+            let before = bar_state(&model, 0);
+            fail_a_change(&mut model);
+
+            assert_eq!(
+                bar_state(&model, 0),
+                BarState::new(text).tone(BarTone::Danger)
+            );
+            update(&mut model, Msg::DismissProblem);
+            assert_eq!(bar_state(&model, 0), before);
+        }
+    }
+
+    #[test]
+    fn bar_state_is_no_error_when_another_device_or_a_file_failed() {
+        let views = crate::sample::devices_in(SampleState::Several);
+        let mut model = Model::default();
+        update(&mut model, Msg::DevicesChanged(views));
+        fail_a_change(&mut model);
+        assert_eq!(bar_state(&model, 2), BarState::new("62%"));
+
+        update(&mut model, Msg::SaveFailed(SaveFailure::NoLocation));
+
+        assert_eq!(bar_state(&model, 0), BarState::new("85%"));
+    }
+
+    #[test]
+    fn bar_state_of_a_device_that_the_program_of_its_vendor_has_is_in_use() {
+        for (language, text) in [(Language::English, "In use"), (Language::Polish, "Zajęte")] {
+            let mut model =
+                model_with_changed(SampleState::Keyboard, |view| view.connection = None);
+            model.language = language;
+            update(
+                &mut model,
+                Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
+            );
+
+            assert_eq!(bar_state(&model, 0), BarState::new(text));
+        }
+    }
+
+    #[test]
+    fn line_of_a_device_in_use_has_the_last_level_in_its_hint_and_on_its_page() {
+        for language in Language::ALL {
+            let mut model = model_with_changed(SampleState::Keyboard, |view| {
+                view.connection = None;
+                view.battery = Battery::new(40, false).ok();
+            });
+            model.language = language;
+            update(
+                &mut model,
+                Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
+            );
+            let strings = model.strings();
+            let line = format!("{} · {}", strings.in_use, (strings.battery_last)(40));
+
+            let hint = bar_hint(&model, 0);
+
+            assert_eq!(hint.lines().nth(1), Some(&*line), "{hint}");
+            assert!(content_texts(&model).contains(&line), "{line}");
+        }
+    }
+
+    #[test]
+    fn bar_state_of_a_device_that_restarts_or_is_away_is_one_short_word() {
+        for (language, restarts, away) in [
+            (Language::English, "Restarting", "Offline"),
+            (Language::Polish, "Restart", "Rozłączone"),
+        ] {
+            for (is_restarting, text) in [(true, restarts), (false, away)] {
+                // The last level of its battery is low.
+                let mut model = model_with_changed(SampleState::KeyboardAsleep, |view| {
+                    view.restarts = is_restarting;
+                    view.battery = Battery::new(5, false).ok();
+                });
+                model.language = language;
+
+                assert_eq!(bar_state(&model, 0), BarState::new(text));
+            }
+        }
+    }
+
+    #[test]
+    fn bar_state_of_a_battery_is_its_level_with_a_sign_when_low_or_charging() {
+        let state = |percent, is_charging| {
+            let model = model_with_changed(SampleState::Connected, |view| {
+                view.battery = Battery::new(percent, is_charging).ok();
+            });
+            bar_state(&model, 0)
+        };
+        let low = BarState::new("15%")
+            .tone(BarTone::Warning)
+            .sign(Glyph::BATTERY_LOW);
+
+        assert_eq!(state(15, false), low);
+        assert_eq!(state(85, true), BarState::new("85%").sign(Glyph::CHARGING));
+        // It needs nothing any more.
+        assert_eq!(state(15, true), BarState::new("15%").sign(Glyph::CHARGING));
+        assert_eq!(state(85, false), BarState::new("85%"));
+    }
+
+    #[test]
+    fn bar_state_without_a_known_battery_is_the_connection() {
+        use mygearpanel_core::Connection;
+
+        for (language, words) in [
+            (Language::English, ["Cable", "Wireless", "Bluetooth"]),
+            (Language::Polish, ["Kabel", "Radio", "Bluetooth"]),
+        ] {
+            let connections = [
+                Connection::Wired,
+                Connection::Wireless,
+                Connection::Bluetooth,
+            ];
+            for (connection, word) in connections.into_iter().zip(words) {
+                let mut model = model_with_changed(SampleState::Connected, |view| {
+                    view.connection = Some(connection);
+                    view.battery = None;
+                });
+                model.language = language;
+
+                assert_eq!(bar_state(&model, 0), BarState::new(word));
+            }
+        }
+    }
+
+    #[test]
+    fn bar_state_says_what_counts_most_first() {
+        let mut model = model_with_changed(SampleState::Keyboard, |view| {
+            view.connection = None;
+            view.restarts = true;
+            view.battery = Battery::new(5, false).ok();
+        });
+        let strings = model.strings();
+        let icue = Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]);
+        update(&mut model, icue);
+        fail_a_change(&mut model);
+        assert_eq!(bar_state(&model, 0), BarState::new(strings.bar_in_use));
+
+        update(&mut model, Msg::VendorAppsRunning(Vec::new()));
+        assert_eq!(bar_state(&model, 0), BarState::new(strings.bar_restarting));
+
+        model.device_views[0].restarts = false;
+        assert_eq!(bar_state(&model, 0), BarState::new(strings.bar_offline));
+
+        // The low battery keeps its sign beside the error.
+        model.device_views[0].connection = Some(mygearpanel_core::Connection::Wireless);
+        let error = BarState::new(strings.bar_error).tone(BarTone::Danger);
+        let with_low_battery = error.warning_sign_before(Glyph::BATTERY_LOW);
+        assert_eq!(bar_state(&model, 0), with_low_battery);
+
+        update(&mut model, Msg::DismissProblem);
+        let low = BarState::new("5%")
+            .tone(BarTone::Warning)
+            .sign(Glyph::BATTERY_LOW);
+        assert_eq!(bar_state(&model, 0), low);
+    }
+
+    #[test]
+    fn bar_state_of_an_error_stands_before_what_else_a_connected_device_tells() {
+        for battery in [Some((15, true)), Some((85, false)), None] {
+            let mut model = model_with_changed(SampleState::Connected, |view| {
+                view.battery =
+                    battery.and_then(|(percent, charging)| Battery::new(percent, charging).ok());
+            });
+            fail_a_change(&mut model);
+
+            let error = BarState::new("Error").tone(BarTone::Danger);
+            assert_eq!(bar_state(&model, 0), error, "{battery:?}");
+        }
+    }
+
+    #[test]
+    fn hint_of_a_failed_device_with_a_low_battery_has_the_percent() {
+        let mut model = model_with_changed(SampleState::Connected, |view| {
+            view.battery = Battery::new(15, false).ok();
+        });
+        fail_a_change(&mut model);
+
+        let hint = bar_hint(&model, 0);
+
+        let low = model.strings().low_battery_title;
+        assert!(hint.contains("15%") && hint.contains(low), "{hint}");
+    }
+
+    #[test]
+    fn bar_state_has_the_sign_of_a_muted_microphone_while_the_headset_is_connected() {
+        type Change = fn(&mut DeviceView);
+        let error = BarState::new("Error").tone(BarTone::Danger);
+        let low_error = error.clone().warning_sign_before(Glyph::BATTERY_LOW);
+        // The state, then the same once a change failed.
+        let changes: [(Change, BarState, BarState); 5] = [
+            (
+                |view| view.battery = Battery::new(15, false).ok(),
+                BarState::new("15%")
+                    .tone(BarTone::Warning)
+                    .sign(Glyph::BATTERY_LOW),
+                low_error,
+            ),
+            (
+                |view| view.battery = Battery::new(50, true).ok(),
+                BarState::new("50%").sign(Glyph::CHARGING),
+                error.clone(),
+            ),
+            (|_| {}, BarState::new("48%"), error.clone()),
+            // Its battery is not known, and it shows all the same.
+            (
+                |view| view.battery = None,
+                BarState::new("Wireless"),
+                error.clone(),
+            ),
+            (
+                |view| {
+                    view.battery = None;
+                    view.connection = Some(mygearpanel_core::Connection::Wired);
+                },
+                BarState::new("Cable"),
+                error,
+            ),
+        ];
+        for (change, expected, failed) in changes {
+            let mut model = model_with_changed(SampleState::HeadsetSimple, |view| {
+                mute(view);
+                change(view);
+            });
+            let muted = |state: BarState| state.warning_sign(Glyph::MIC_OFF);
+            assert_eq!(bar_state(&model, 0), muted(expected));
+
+            fail_a_change(&mut model);
+            assert_eq!(bar_state(&model, 0), muted(failed));
+
+            // Nobody knows then whether it still is.
+            model.device_views[0].connection = None;
+            assert_eq!(bar_state(&model, 0), BarState::new("Offline"));
+        }
     }
 
     #[test]
@@ -5701,6 +6045,7 @@ mod tests {
         let mut other = model.device_views[0].clone();
         other.key = DeviceKey::new(0x10f5, 0x2287);
         other.info.name = "Headset".to_owned();
+        other.short_name = Some("Headset");
         let mut views = model.device_views.clone();
         views.push(other.clone());
         update(&mut model, Msg::DevicesChanged(views.clone()));
@@ -5829,9 +6174,9 @@ mod tests {
         let strings = model.strings();
         assert!(texts.contains(&strings.keyboard_restarts.to_owned()));
         assert!(!texts.contains(&strings.connect_keyboard.to_owned()));
-        // In the bar and under the name.
-        let restarting = texts.iter().filter(|text| *text == strings.restarting);
-        assert_eq!(restarting.count(), 2, "{texts:?}");
+        assert!(texts.contains(&strings.bar_restarting.to_owned()));
+        assert!(texts.contains(&strings.restarting.to_owned()), "the title");
+        assert!(!texts.contains(&strings.bar_offline.to_owned()));
         assert!(!texts.contains(&strings.not_connected.to_owned()));
     }
 

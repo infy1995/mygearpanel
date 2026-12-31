@@ -90,20 +90,6 @@ const fn absence(view: &DeviceView, strings: &Strings) -> &'static str {
     }
 }
 
-/// Returns what to show next to the name of a device: not connected, its
-/// battery level, or that it uses a cable. `None` when there is nothing to
-/// say.
-pub(crate) fn status(view: &DeviceView, strings: &Strings) -> Option<String> {
-    match (view.connection, view.battery) {
-        (None, _) => Some(absence(view, strings).to_owned()),
-        (Some(_), Some(battery)) => {
-            Some((strings.battery_level)(battery.percent, battery.charging))
-        }
-        (Some(Connection::Wired), None) => Some(strings.connection_cable.to_owned()),
-        (Some(Connection::Wireless | Connection::Bluetooth), None) => None,
-    }
-}
-
 /// Returns how a device is connected, or why it cannot be used now.
 pub(crate) const fn connection_text(view: &DeviceView, strings: &Strings) -> &'static str {
     match view.connection {
@@ -114,33 +100,40 @@ pub(crate) const fn connection_text(view: &DeviceView, strings: &Strings) -> &'s
     }
 }
 
-/// Returns the line under the name of a device: how it is connected and its
-/// battery ("Wireless receiver · 85%"), and where its settings are if it
-/// stores them itself; or that it is not connected and the last level of its
-/// battery.
-pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
-    let connection = connection_text(view, strings);
-    if view.connection.is_none() {
-        return view.battery.map_or_else(
-            || connection.to_owned(),
-            |battery| format!("{connection} · {}", (strings.battery_last)(battery.percent)),
-        );
-    }
-    let battery = view
-        .battery
-        .map(|battery| (strings.battery_level)(battery.percent, battery.charging));
-    let kept = view.keeps_settings.then(|| {
-        match view.info.kind {
-            DeviceKind::Headset => strings.values_kept_by_headset,
-            DeviceKind::Mouse | DeviceKind::Keyboard => strings.values_kept_by_keyboard,
+/// Returns how a device is connected and its battery ("Wireless receiver · 85%"); or that it
+/// is not connected and the last level of its battery.
+pub(crate) fn state_line(view: &DeviceView, strings: &Strings) -> String {
+    with_battery(connection_text(view, strings), view, strings)
+}
+
+/// Returns `state` of `view` with the level of its battery, if it is known: the last one if
+/// it is not connected.
+pub(crate) fn with_battery(state: &str, view: &DeviceView, strings: &Strings) -> String {
+    let battery = view.battery.map(|battery| {
+        if view.connection.is_none() {
+            (strings.battery_last)(battery.percent)
+        } else {
+            (strings.battery_level)(battery.percent, battery.charging)
         }
-        .to_owned()
     });
-    std::iter::once(connection.to_owned())
-        .chain(battery)
-        .chain(kept)
-        .collect::<Vec<_>>()
-        .join(" · ")
+    battery.map_or_else(
+        || state.to_owned(),
+        |battery| format!("{state} · {battery}"),
+    )
+}
+
+/// Returns the line under the name of a device: its [state](state_line), and where its
+/// settings are if it is connected and stores them itself.
+pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
+    let state = state_line(view, strings);
+    if view.connection.is_none() || !view.keeps_settings {
+        return state;
+    }
+    let kept = match view.info.kind {
+        DeviceKind::Headset => strings.values_kept_by_headset,
+        DeviceKind::Mouse | DeviceKind::Keyboard => strings.values_kept_by_keyboard,
+    };
+    format!("{state} · {kept}")
 }
 
 /// Returns the text of a problem of the device worker, with the device `view` if it is

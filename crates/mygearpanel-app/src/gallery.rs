@@ -297,7 +297,7 @@ fn devices(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
                 .tone(BarTone::Warning)
                 .sign(Glyph::BATTERY_LOW)
                 .warning_sign(Glyph::MIC_OFF),
-            BarState::new(percent(5)).tone(BarTone::Danger),
+            BarState::new(strings.bar_error).tone(BarTone::Danger),
             BarState::new(percent(40)).sign(Glyph::CHARGING),
         ];
         let items = DEVICES.iter().zip(states).enumerate();
