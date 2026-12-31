@@ -201,7 +201,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   beside it, also where nothing is cut: the whole name, the connection and the battery (the
   last level while the device is away), then a line for each thing that needs attention.
   The names have regular weight, chosen or not, because they just fit. The pictures of the
-  devices are outlines (`DevicePicture`), one for each kind, in the color of the name.
+  devices are outlines (`DevicePicture`), one for each kind, in the color of the name. While
+  the list scrolls, a name that would reach the scroll bar ends `spacing.xs` earlier.
   The state is the first of these that applies (`bar_state` in `app.rs` alone decides it):
 
   | State | Text | Sign and tone |
