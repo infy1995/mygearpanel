@@ -108,7 +108,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     and its time.
   - `mygearpanel-win`: the Windows backend and the only crate with `unsafe`.
     It creates a per-monitor-DPI-aware Win32 window with a dark title bar
-    (Mica on Windows 11), implements `Canvas` with Direct2D and DirectWrite
+    (Mica on Windows 11), makes the content of a large window larger (`growth.rs` in
+    `mygearpanel-ui`: `content_dpi` is the scale of layout, mouse and paint, `dpi` that of
+    the frame, the icons and the smallest size; a press ends when `content_dpi` changes),
+    implements `Canvas` with Direct2D and DirectWrite
     (recreating the render target when the graphics device is lost or, a few times,
     after another error, and holding nothing of the graphics while the window is
     hidden or minimized), turns mouse and keyboard messages into `InputEvent`s,
@@ -180,7 +183,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `-missing-unknown`, `-unreadable`, `-foreign`, `-foreign-ask`, `-unfinished`,
     `-unfinished-ask`, `-finishing`, `-unfinished-removal` or `-unclear`;
     `--tab <number>` picks the tab, `--size 880x520` and
-    `--scale 125` give the page another size and scale).
+    `--scale 125` give the page another size and scale; a large size makes the content
+    larger, as in a window).
     `--sample-devices` without `--screenshot` runs the app with simulated
     mice, to test it without hardware: the real `Worker` over a
     `SimulatedEnvironment` (`simulated.rs`), which opens no device. Lines on

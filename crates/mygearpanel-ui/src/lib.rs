@@ -10,6 +10,7 @@
 //!
 //! - [`theme`]: design tokens (colors, spacing, radii, fonts, icons),
 //! - [`geometry`]: points, sizes and rectangles in DIPs,
+//! - [`growth()`]: how much larger everything is in a large window,
 //! - [`hsv`]: colors as hue, saturation and value,
 //! - [`canvas`]: the drawing API and the recording canvas for tests,
 //! - [`element`]: the element tree, layout and hit testing,
@@ -49,6 +50,7 @@
 pub mod canvas;
 pub mod element;
 pub mod geometry;
+pub mod growth;
 pub mod held_key;
 pub mod hsv;
 pub mod program;
@@ -60,6 +62,7 @@ pub mod widget;
 pub use canvas::{Canvas, RecordingCanvas, TextMeasure};
 pub use element::{Align, Drag, Element, Length, Pick, Replay, Typing, Zoom};
 pub use geometry::{Point, Rect, Size};
+pub use growth::growth;
 pub use held_key::{HeldKey, ScanCode};
 pub use hsv::Hsv;
 pub use program::{Cursor, DoubleClick, InputEvent, Key, Program, Proxy};

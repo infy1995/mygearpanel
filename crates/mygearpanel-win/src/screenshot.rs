@@ -4,7 +4,7 @@ use std::path::Path;
 
 use mygearpanel_ui::element::Interaction;
 use mygearpanel_ui::program::paint_root;
-use mygearpanel_ui::{Element, Point, Rect, Size, Theme};
+use mygearpanel_ui::{Element, Point, Rect, Size, Theme, growth};
 use windows::Win32::Foundation::{GENERIC_WRITE, RPC_E_CHANGED_MODE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
@@ -48,8 +48,9 @@ pub enum PictureHeight {
 /// Renders `root` with `theme` to a PNG file at `path`, creating the folder of
 /// `path` if needed. `scale` is that of the screen: 1.0 is 96 DPI.
 ///
-/// The image is `size.width` wide, in DIPs, and `size.height` high or higher, as
-/// `picture` says. Returns the size of the image in pixels.
+/// The image is `size.width` wide, in DIPs of the screen, and `size.height` high or higher,
+/// as `picture` says. A large `size` makes the content larger, as in a window ([`growth()`]).
+/// Returns the size of the image in pixels.
 ///
 /// # Errors
 ///
@@ -79,19 +80,25 @@ pub fn render_to_png<Msg>(
     }
     let _com = ComApartment::enter()?;
     let mut text = TextSystem::new(&theme.fonts)?;
+    // From the size asked for: a long page is no large window.
+    let growth = growth(size);
+    let viewport = |height: f32| Size::new(size.width / growth, height / growth);
     let height = match picture {
         PictureHeight::Window => size.height,
         PictureHeight::Content => {
             // A page may be laid out wider in a higher window, up to a limit, so
             // the height settles after a few tries.
             (0..CONTENT_TRIES).fold(size.height, |height, _| {
-                let window = Size::new(size.width, height);
+                let window = viewport(height);
                 let content = root.measure(window, &mut text, theme);
-                content.height.clamp(height, MAX_SIDE / scale.max(1.0))
+                if content.height <= window.height {
+                    return height;
+                }
+                (content.height * growth).clamp(height, MAX_SIDE / scale.max(1.0))
             })
         }
     };
-    let viewport = Rect::from_origin_size(Point::default(), Size::new(size.width, height));
+    let viewport = Rect::from_origin_size(Point::default(), viewport(height));
     root.layout(viewport, &mut text, theme);
 
     let width_px = whole_pixels(size.width * scale);
@@ -112,7 +119,7 @@ pub fn render_to_png<Msg>(
     // SAFETY: plain factory creation without options.
     let factory: ID2D1Factory =
         unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
-    let target = bitmap_target(&factory, &bitmap, 96.0 * scale)?;
+    let target = bitmap_target(&factory, &bitmap, 96.0 * scale * growth)?;
     // SAFETY: starts drawing on our target; EndDraw below pairs with it.
     unsafe { target.BeginDraw() };
     let mut strokes = StrokeStyles::default();
@@ -321,6 +328,63 @@ mod tests {
 
         assert_eq!(height(PictureHeight::Content), (100, 300));
         assert_eq!(height(PictureHeight::Window), (100, 140));
+    }
+
+    /// Renders `root` into a window of `size` at `scale`, and returns the size of the
+    /// picture and the PNG file.
+    fn picture_of(
+        root: Element<()>,
+        size: Size,
+        picture: PictureHeight,
+        scale: f32,
+        name: &str,
+    ) -> ((u32, u32), Vec<u8>) {
+        let name = format!("mygearpanel-{name}-{}.png", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let made = render_to_png(root, &Theme::dark(), (size, picture), scale, &path).unwrap();
+        let png = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        (made, png)
+    }
+
+    #[test]
+    fn render_to_png_grows_the_content_by_the_size_without_the_scale_of_the_screen() {
+        let pixels = |size, picture, scale| {
+            let tall = Element::spacer().height(Length::Fixed(2100.0));
+            let root = Element::column(vec![tall]).scrollable();
+            picture_of(root, size, picture, scale, "growth").0
+        };
+        let (new, large) = (Size::new(1280.0, 700.0), Size::new(2560.0, 1400.0));
+
+        // The content has as many pixels per DIP as the screen, or 8/7 of that.
+        assert_eq!(pixels(new, PictureHeight::Content, 2.0), (2560, 4200));
+        assert_eq!(pixels(large, PictureHeight::Content, 1.0), (2560, 2400));
+        // A window keeps its own size.
+        assert_eq!(pixels(new, PictureHeight::Window, 2.0), (2560, 1400));
+        assert_eq!(pixels(large, PictureHeight::Window, 1.0), (2560, 1400));
+        let largest = Size::new(3840.0, 2100.0);
+        assert_eq!(pixels(largest, PictureHeight::Window, 1.0), (3840, 2100));
+    }
+
+    #[test]
+    fn render_to_png_of_a_page_that_is_too_long_shows_its_lower_end_also_when_it_grew() {
+        let png = |line| {
+            let tall = Element::spacer().height(Length::Fixed(20_000.0));
+            let page = Element::column(vec![tall])
+                .height(Length::Fill)
+                .scrollable();
+            let line = Element::column(Vec::new())
+                .background(Surface::new(line))
+                .height(Length::Fixed(20.0));
+            let root = Element::column(vec![page, line]);
+            let size = Size::new(2200.0, 1200.0);
+            picture_of(root, size, PictureHeight::Content, 1.0, "long")
+        };
+
+        let (size, with_line) = png(SurfaceTone::Sidebar);
+
+        assert_eq!(size, (2200, 8192));
+        assert!(with_line != png(SurfaceTone::Card).1);
     }
 
     #[test]

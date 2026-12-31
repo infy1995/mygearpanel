@@ -70,7 +70,7 @@ impl Place {
         let keyboard = self.keyboard();
         let key = keyboard.key;
         let is_controlled = matches!(self, Self::Keys | Self::Effect(_));
-        let mut app = app_in(LARGE_WINDOW, &keyboard, is_controlled);
+        let mut app = app_in(LARGEST_WINDOW, &keyboard, is_controlled);
         if let Self::Effect(effect) = self {
             let effect = effect.parse().unwrap();
             app.worker(Msg::ChangeControl(key, ControlChange::Effect(effect)));
@@ -81,20 +81,27 @@ impl Place {
     }
 }
 
+/// Returns the fields for the code of the color and for its red, green and blue part.
+fn numbers(app: &TestApp) -> Vec<Rect> {
+    let root = app.program.root();
+    let field = root.find(field(app)).unwrap().rect();
+    let ids = root.clickable_ids().into_iter();
+    let rects = ids
+        .filter(|&id| root.is_editable(id))
+        .map(|id| root.find(id).unwrap().rect());
+    // Beside the field, not one of a slider above or below it.
+    rects
+        .filter(|rect| {
+            let center = rect.center();
+            center.y > field.y && center.y < field.bottom() && center.x > field.right()
+        })
+        .collect()
+}
+
 /// Clicks the field for the code of the color (0) or for its red (1), green or blue
 /// part.
 fn click_number(app: &mut TestApp, index: usize) {
-    let root = app.program.root();
-    let ids = root.clickable_ids().into_iter();
-    let ids: Vec<_> = ids.filter(|&id| root.is_editable(id)).collect();
-    let field = root.find(field(app)).unwrap().rect();
-    // Beside the field, not one of a slider above or below it.
-    let mut ids = ids.into_iter().filter(|&id| {
-        let center = root.find(id).unwrap().rect().center();
-        center.y > field.y && center.y < field.bottom() && center.x > field.right()
-    });
-    let at = ids.nth(index).expect("the number is there");
-    let at = root.find(at).unwrap().rect().center();
+    let at = numbers(app)[index].center();
     app.click_at(at);
 }
 
@@ -1040,6 +1047,43 @@ fn color_card_ends_with_the_colors_used_last() {
                 assert!(brightness.bottom() < ready.y, "{place:?}, {window:?}");
             }
         }
+    }
+}
+
+#[test]
+fn color_of_an_effect_is_in_view_at_2560x1400_and_a_ready_one_after_scrolling() {
+    let keyboard = Place::Keys.keyboard();
+    let view = |app: &TestApp| {
+        let regions = app.program.root().regions();
+        regions.last().unwrap().scroll_view().unwrap()
+    };
+    for language in Language::ALL {
+        let mut app = app_in(LARGE_WINDOW, &keyboard, true);
+        app.worker(Msg::SetLanguage(language));
+        let effect = ControlChange::Effect("wave two".parse().unwrap());
+        app.worker(Msg::ChangeControl(keyboard.key, effect));
+        app.click(app.strings().effect);
+        app.effects();
+        // Above the fade of what goes on below.
+        let bottom = view(&app).bottom() - app.program.theme().spacing.xl;
+        let field = app.program.root().find(field(&app)).unwrap().rect();
+        assert!(field.bottom() <= bottom, "{language:?}: {field:?}");
+        let numbers = numbers(&app);
+        assert_eq!(numbers.len(), 4, "the code, red, green and blue");
+        for number in numbers {
+            assert!(number.bottom() <= bottom, "{language:?}: {number:?}");
+        }
+
+        app.event(InputEvent::PointerMoved(field.center()));
+        app.event(InputEvent::Wheel { notches: -10.0 });
+
+        let ready = swatch(&app, RED);
+        assert!(
+            ready.bottom() <= view(&app).bottom(),
+            "{language:?}: {ready:?}"
+        );
+        app.click_at(ready.center());
+        assert_eq!(sent(&mut app), Some(RED), "{language:?}");
     }
 }
 

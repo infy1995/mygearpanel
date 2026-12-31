@@ -217,6 +217,12 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   between controls inside a card and between cards; `L` inside a card
   (padding) and between the header, the tabs and the cards; `Xxl` and `Xl`
   for the page margin. Use the same step for the same job on every page.
+- **Large windows** show everything larger, text and controls alike, on top of the scale
+  of the screen: 8/7 from 2200x1200 on, 9/7 from 3200x1800 on (DIPs of the screen, both
+  width and height). The rule is `content_dpi` in `mygearpanel-ui/src/growth.rs`; the window
+  applies it, so a page or a widget never asks for it and never makes text larger itself.
+  A page has less room then than the window suggests: 2234x1222 at 2560x1400. The taskbar
+  widgets do not grow.
 - The window has a minimum size; a page must stay readable at it in both
   languages (check with screenshots, Polish texts are longer).
 
