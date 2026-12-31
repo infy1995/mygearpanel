@@ -5,7 +5,7 @@ use std::fmt;
 use std::ops::Range;
 use std::time::Duration;
 
-use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
+use crate::canvas::{Canvas, Fill, FontFamily, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::held_key::{SINK, ScanCode};
@@ -245,6 +245,8 @@ impl PairScene {
         let place = rect.inset(theme.spacing.s, theme.spacing.s);
         let mut style = TextStyle {
             color,
+            // Like the names on keys, also where they are large.
+            family: FontFamily::Text,
             ..theme
                 .text_style(TextRole::PageTitle)
                 .aligned(TextAlign::Center)
@@ -424,7 +426,7 @@ impl Ball {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::DrawCall;
+    use crate::canvas::{DrawCall, FontFamily};
     use crate::geometry::Point;
     use crate::widget::test_support::{measure, render};
 
@@ -539,6 +541,19 @@ mod tests {
         let (keys, names) = faces(false);
         assert_eq!(keys, [colors.control, colors.accent]);
         assert_eq!(names, [colors.text_muted, colors.text_on_accent]);
+    }
+
+    #[test]
+    fn scene_draws_the_names_of_the_keys_in_the_cut_for_text() {
+        let (_, canvas) = render::<()>(scene(), PLACE, None);
+
+        let families = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::Text { style, .. } => Some(style.family),
+            _ => None,
+        });
+
+        // They are drawn like the names on keys, whatever their size.
+        assert_eq!(families.take(2).collect::<Vec<_>>(), [FontFamily::Text; 2]);
     }
 
     #[test]

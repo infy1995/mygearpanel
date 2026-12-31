@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use mygearpanel_ui::canvas::{FontWeight, TextAlign, TextStyle};
+use mygearpanel_ui::canvas::{FontFamily, FontWeight, TextAlign, TextStyle};
 use mygearpanel_ui::theme::Fonts;
 use mygearpanel_ui::{Size, TextMeasure};
 use windows::Win32::Graphics::DirectWrite::{
@@ -32,7 +32,7 @@ const MAX_SIZES: usize = 1000;
 /// Which font family a format uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Family {
-    /// The text font.
+    /// The text font that the style names, see [`FontFamily`].
     Text,
     /// The icon font.
     Icon,
@@ -43,6 +43,7 @@ pub(crate) enum Family {
 pub(crate) struct TextSystem {
     factory: IDWriteFactory,
     text_family: HSTRING,
+    display_family: HSTRING,
     icon_family: HSTRING,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
     signs: HashMap<FormatKey, IDWriteInlineObject>,
@@ -65,10 +66,12 @@ impl TextSystem {
         // SAFETY: `collection` is a valid place for the out pointer.
         unsafe { factory.GetSystemFontCollection(&raw mut collection, false)? };
         let text_family = first_installed(collection.as_ref(), fonts.text);
+        let display_family = first_installed(collection.as_ref(), fonts.display);
         let icon_family = first_installed(collection.as_ref(), fonts.icon);
         Ok(Self {
             factory,
             text_family,
+            display_family,
             icon_family,
             formats: HashMap::new(),
             signs: HashMap::new(),
@@ -191,9 +194,10 @@ impl TextSystem {
         if let Some(format) = self.formats.get(&key) {
             return Ok(format.clone());
         }
-        let name = match family {
-            Family::Text => &self.text_family,
-            Family::Icon => &self.icon_family,
+        let name = match (family, style.family) {
+            (Family::Text, FontFamily::Text) => &self.text_family,
+            (Family::Text, FontFamily::Display) => &self.display_family,
+            (Family::Icon, _) => &self.icon_family,
         };
         // SAFETY: the name and locale are valid wide strings that outlive
         // the call; no font collection means the system collection.
@@ -279,6 +283,7 @@ impl LayoutKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct FormatKey {
     family: Family,
+    text_family: FontFamily,
     size_bits: u32,
     weight: FontWeight,
     align: TextAlign,
@@ -288,6 +293,7 @@ impl FormatKey {
     fn new(family: Family, style: &TextStyle) -> Self {
         Self {
             family,
+            text_family: style.family,
             size_bits: style.size.to_bits(),
             weight: style.weight,
             align: style.align,
@@ -413,5 +419,78 @@ mod tests {
         assert_eq!(is_underlined(TextRole::Body), [false; 2]);
         assert_eq!(is_underlined(TextRole::Link), [true; 2]);
         assert_eq!(is_underlined(TextRole::Body), [false; 2]);
+    }
+
+    /// Returns the theme with two families every Windows has and that differ
+    /// in width, the display one behind a family that no machine has.
+    fn two_families() -> Theme {
+        let mut theme = Theme::dark();
+        theme.fonts.text = &["Arial"];
+        theme.fonts.display = &["No Such Family", "Consolas"];
+        theme
+    }
+
+    /// Returns the name of the family `layout` is drawn with.
+    fn family_name(layout: &IDWriteTextLayout) -> String {
+        let mut length = 0;
+        // SAFETY: `length` is a valid place for the result.
+        unsafe { layout.GetFontFamilyNameLength(0, &raw mut length, None) }.unwrap();
+        let mut name = vec![0; length as usize + 1];
+        // SAFETY: the buffer has room for the name and its end.
+        unsafe { layout.GetFontFamilyName(0, &mut name, None) }.unwrap();
+        String::from_utf16_lossy(&name[..length as usize])
+    }
+
+    #[test]
+    fn styles_that_differ_only_in_the_family_share_no_layout_and_no_size() {
+        let theme = two_families();
+        let body = theme.text_style(TextRole::Body);
+        let display = TextStyle {
+            family: FontFamily::Display,
+            ..body
+        };
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+
+        let widths = [body, display].map(|style| text.measure_text("iiii", &style, 500.0).width);
+        let names = [body, display].map(|style| {
+            let layout = text.layout("iiii", Family::Text, &style, (500.0, 20.0), false);
+            family_name(&layout.unwrap())
+        });
+
+        assert!(widths[0] < widths[1], "{widths:?}");
+        assert_eq!(names, ["Arial", "Consolas"]);
+    }
+
+    #[test]
+    fn an_ellipsis_is_drawn_in_the_family_of_its_text() {
+        let theme = two_families();
+        let body = theme.text_style(TextRole::Body);
+        let display = TextStyle {
+            family: FontFamily::Display,
+            ..body
+        };
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+
+        let widths = [body, display].map(|style| {
+            let place = (40.0, 20.0);
+            let layout = text.layout("A long name", Family::Text, &style, place, true);
+            let mut trimming = DWRITE_TRIMMING::default();
+            let mut sign = None;
+            // SAFETY: both are valid places for the results.
+            unsafe {
+                layout
+                    .unwrap()
+                    .GetTrimming(&raw mut trimming, &raw mut sign)
+            }
+            .unwrap();
+            // SAFETY: the sign is a live COM object.
+            let sign = unsafe { sign.unwrap().GetMetrics() }.unwrap();
+
+            let ellipsis = text.measure_text("\u{2026}", &style, 500.0);
+            assert_eq!(sign.width.ceil(), ellipsis.width, "{:?}", style.family);
+            ellipsis.width
+        });
+
+        assert_ne!(widths[0], widths[1]);
     }
 }
