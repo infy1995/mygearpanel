@@ -116,7 +116,7 @@ pub(super) fn field(app: &TestApp) -> WidgetId {
 }
 
 /// Returns the strip beside the field.
-fn strip(app: &TestApp) -> WidgetId {
+pub(super) fn strip(app: &TestApp) -> WidgetId {
     let root = app.program.root();
     let theme = app.program.theme();
     let mut ids = root.clickable_ids().into_iter();

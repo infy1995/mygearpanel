@@ -38,6 +38,7 @@ use crate::keyboard_page::{
 use crate::light_preview::{
     effect_tile, still_stored_lights, stored_picture, stored_preview, tile_map,
 };
+use crate::own_keys::{LastFills, place_of};
 use crate::part_colors::{Picking, purpose_text, views_head};
 use crate::selection::Selection;
 use crate::setting_rows::{
@@ -316,6 +317,8 @@ pub(crate) fn stored_light_tab(
         pick: tab.pick,
         last_colors: tab.last_colors,
         gradient: tab.gradient,
+        own_gradient: tab.own_gradient,
+        last_fills: tab.last_fills,
         blend: tab.blend,
         takes_color: tab.takes_color,
         effect_filter: tab.effect_filter,
@@ -378,6 +381,10 @@ struct Page<'a> {
     last_colors: &'a [RgbColor],
     /// The blend used last.
     gradient: &'a Gradient,
+    /// The last blend that is no theme.
+    own_gradient: Option<&'a Gradient>,
+    /// How the user filled whole keyboards last.
+    last_fills: &'a LastFills,
     /// Where the user is on it.
     blend: &'a BlendEdit,
     /// Whether the next click on the drawing takes the color of a key.
@@ -472,10 +479,21 @@ impl<'a> Page<'a> {
     fn keys_picker(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> KeysPicker<'a> {
         let picked = self.picked(keys);
         let known = keys.colors.as_ref().zip(shown);
+        let target = ColorTarget {
+            device: self.key,
+            place: ColorPlace::StoredKeys(Arc::new(picked.clone())),
+        };
+        let last = self.last_fills.get(place_of(&target));
         let blend = keys.colors.as_ref().map(|colors| {
-            BlendShown::of(self.gradient, keys.layout, picked, |part| {
-                colors.color_of(part)
-            })
+            let color_of = |part| colors.color_of(part);
+            BlendShown::of(
+                self.gradient,
+                self.own_gradient,
+                last,
+                keys.layout,
+                picked,
+                color_of,
+            )
         });
         let blend = blend.unwrap_or_default();
         let unknown = CurrentColor {
@@ -483,10 +501,7 @@ impl<'a> Page<'a> {
             start: start_color(None, self.last_color),
         };
         let one_color = ColorPicker {
-            target: ColorTarget {
-                device: self.key,
-                place: ColorPlace::StoredKeys(Arc::new(picked.clone())),
-            },
+            target,
             current: known.map_or(unknown, |(colors, shown)| {
                 shown.color_of_keys(colors, picked, blend.own(), self.last_color)
             }),
@@ -502,6 +517,7 @@ impl<'a> Page<'a> {
             layout: keys.layout,
             one_color,
             gradient: self.gradient,
+            own_gradient: self.own_gradient,
             edit: self.blend,
             shown: BlendShown {
                 in_keys: blend.in_keys && is_seen,
@@ -515,7 +531,7 @@ impl<'a> Page<'a> {
     fn colors_group(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Element<Msg> {
         let strings = self.strings;
         let for_keys = self.keys_picker(keys, shown);
-        let has_several = for_keys.shown.has_several_colors();
+        let has_several = for_keys.shown.has_several_colors;
         let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
         let head = self.views_head(
             shown,

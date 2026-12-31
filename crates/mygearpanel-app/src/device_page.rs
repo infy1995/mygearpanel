@@ -317,6 +317,8 @@ fn keyboard_tab_state(model: &Model) -> keyboard_page::TabState<'_> {
         pick: model.color_pick.as_ref(),
         last_colors: &model.preferences.last_colors,
         gradient: &model.preferences.gradient,
+        own_gradient: model.preferences.own_gradient.as_ref(),
+        last_fills: &model.last_fills,
         blend: &model.blend,
         takes_color: model.takes_color.is_some(),
         effect_filter: &model.effect_filter,

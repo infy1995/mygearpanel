@@ -9,6 +9,7 @@
 //! taskbar.046d:40a9 = false
 //! last_colors = #1ec8ff #7a00ff
 //! gradient = across 0:#ffdc3c 100:#aa0014
+//! own_gradient = across 0:#ffdc3c 100:#aa0014
 //! ```
 //!
 //! The first profile of a keyboard that MyGearPanel controls has the lines
@@ -20,8 +21,8 @@
 //! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
 //! another level than usual, `charged.<vid:pid> = 80` (or `off`) only for those
 //! of which the user is not told when they are full. `last_colors` are the colors that the user chose
-//! last, newest first; `gradient` is the blend of colors used last
-//! ([`crate::gradient`]). Blank lines and `#` comments are skipped; any other line this
+//! last, newest first; `gradient` is the blend of colors used last and `own_gradient` the last
+//! one that is no theme ([`crate::gradient`]). Blank lines and `#` comments are skipped; any other line this
 //! version does not understand is kept and written back, so a newer
 //! version's options survive. Reading never fails: a missing file gives the
 //! defaults, a damaged one the lines that can be read ([`crate::data_file`]).
@@ -58,6 +59,7 @@ const OLED_PREFIX: &str = "oled.";
 const CONTROL_PREFIX: &str = "control.";
 const LAST_COLORS_KEY: &str = "last_colors";
 const GRADIENT_KEY: &str = "gradient";
+const OWN_GRADIENT_KEY: &str = "own_gradient";
 
 /// How many of the colors used last are kept.
 pub(crate) const MAX_LAST_COLORS: usize = 7;
@@ -102,6 +104,8 @@ pub struct Preferences {
     pub last_colors: Vec<RgbColor>,
     /// The blend of colors used last; one for all devices.
     pub gradient: Gradient,
+    /// The last blend that is no theme, which the user made; one for all devices.
+    pub own_gradient: Option<Gradient>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
 }
@@ -129,6 +133,7 @@ impl fmt::Debug for Preferences {
             control,
             last_colors,
             gradient,
+            own_gradient,
             unknown_lines,
         } = self;
         f.debug_struct("Preferences")
@@ -141,6 +146,7 @@ impl fmt::Debug for Preferences {
             .field("control", control)
             .field("last_colors", last_colors)
             .field("gradient", gradient)
+            .field("own_gradient", own_gradient)
             .field("unknown_lines", &unknown_lines.len())
             .finish()
     }
@@ -158,6 +164,7 @@ impl Default for Preferences {
             control: BTreeMap::new(),
             last_colors: Vec::new(),
             gradient: Gradient::default(),
+            own_gradient: None,
             unknown_lines: Vec::new(),
         }
     }
@@ -232,6 +239,10 @@ impl Preferences {
                 self.unknown_lines.push(line.to_owned());
             }
         }
+        // An older version wrote no line for it.
+        if self.own_gradient.is_none() && !self.gradient.is_theme() {
+            self.own_gradient = Some(self.gradient.clone());
+        }
         let control = control.into_iter();
         self.control
             .extend(control.map(|(device, read)| (device, read.finish())));
@@ -259,6 +270,13 @@ impl Preferences {
                 return false;
             };
             self.gradient = gradient;
+            return true;
+        }
+        if key == OWN_GRADIENT_KEY {
+            let Ok(gradient) = value.parse() else {
+                return false;
+            };
+            self.own_gradient = Some(gradient);
             return true;
         }
         if let Some(device) = key.strip_prefix(LOW_BATTERY_PREFIX) {
@@ -394,6 +412,9 @@ impl Preferences {
         }
         if self.gradient != Gradient::default() {
             let _ = writeln!(text, "{GRADIENT_KEY} = {}", self.gradient);
+        }
+        if let Some(own) = &self.own_gradient {
+            let _ = writeln!(text, "{OWN_GRADIENT_KEY} = {own}");
         }
         for line in &self.unknown_lines {
             text.push_str(line);
@@ -830,6 +851,7 @@ mod tests {
     use super::*;
     use crate::control::ControlChange;
     use crate::effects::EffectKind;
+    use crate::gradient::{GradientDirection, GradientTheme};
     use crate::indicators::Indicator;
 
     const MOUSE: DeviceKey = DeviceKey::new(0x046d, 0x40a9);
@@ -921,11 +943,42 @@ mod tests {
     }
 
     #[test]
+    fn own_gradient_round_trips_and_a_bad_one_is_kept_as_a_line() {
+        let own = "own_gradient = down 0:#ffdc3c 100:#aa0014\n";
+        let preferences = Preferences::parse(own);
+        assert_eq!(preferences.gradient, Gradient::default());
+        let read = preferences.own_gradient.as_ref().unwrap();
+        assert_eq!(read.to_string(), "down 0:#ffdc3c 100:#aa0014");
+        assert!(preferences.to_text().contains(own));
+        assert_eq!(Preferences::parse(&preferences.to_text()), preferences);
+
+        let bad = "own_gradient = down 0:#ffdc3c\n";
+        let preferences = Preferences::parse(bad);
+        assert_eq!(preferences.own_gradient, None);
+        assert!(preferences.to_text().contains(bad));
+    }
+
+    #[test]
+    fn gradient_of_an_older_version_is_the_own_one_unless_it_is_a_theme() {
+        let preferences = Preferences::parse("gradient = down 0:#ffdc3c 100:#aa0014");
+        assert_eq!(
+            preferences.own_gradient.as_ref(),
+            Some(&preferences.gradient)
+        );
+
+        let ocean = GradientTheme::Ocean.gradient(GradientDirection::Down);
+        let preferences = Preferences::parse(&format!("gradient = {ocean}"));
+        assert_eq!(preferences.gradient, ocean);
+        assert_eq!(preferences.own_gradient, None);
+    }
+
+    #[test]
     fn gradient_used_last_round_trips_and_a_bad_one_is_kept_as_a_line() {
         let mut preferences = Preferences::default();
         assert!(!preferences.to_text().contains("gradient"));
         let text = "gradient = down 0:#ffdc3c 100:#aa0014\n";
         preferences.gradient = "down 0:#ffdc3c 100:#aa0014".parse().unwrap();
+        preferences.own_gradient = Some(preferences.gradient.clone());
         assert!(preferences.to_text().contains(text));
         assert_eq!(Preferences::parse(&preferences.to_text()), preferences);
 

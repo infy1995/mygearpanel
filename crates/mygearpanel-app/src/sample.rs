@@ -28,7 +28,7 @@ use mygearpanel_ui::{ScanCode, Typing};
 use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{Load, PowerState, Reading};
 use crate::blend_picker::{BlendChange, FillMsg};
-use crate::color_picker::{ColorPlace, ColorTarget};
+use crate::color_picker::{ColorPlace, ColorTarget, Picked};
 use crate::control::ControlChange;
 use crate::data_file::FileProblem;
 use crate::devices::{
@@ -157,6 +157,10 @@ pub enum SampleState {
     KeyboardBlend,
     /// The keyboard with a blend of cold colors and W, A, S and D red.
     KeyboardOwnKeys,
+    /// The keyboard with a blend that the user made, so there are colors used last too.
+    KeyboardOwnBlend,
+    /// The keyboard with another color on every key.
+    KeyboardMixedColors,
     /// The keyboard with a blend while a click takes the color of a key for it.
     KeyboardTakeColor,
     /// The keyboard with a wave in two colors.
@@ -279,7 +283,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 115] = [
+    pub const ALL: [Self; 117] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -300,6 +304,8 @@ impl SampleState {
         Self::KeyboardUsual,
         Self::KeyboardBlend,
         Self::KeyboardOwnKeys,
+        Self::KeyboardOwnBlend,
+        Self::KeyboardMixedColors,
         Self::KeyboardTakeColor,
         Self::KeyboardEffect,
         Self::KeyboardGlow,
@@ -421,6 +427,8 @@ impl SampleState {
             Self::KeyboardUsual => "keyboard-usual",
             Self::KeyboardBlend => "keyboard-blend",
             Self::KeyboardOwnKeys => "keyboard-own-keys",
+            Self::KeyboardOwnBlend => "keyboard-own-blend",
+            Self::KeyboardMixedColors => "keyboard-mixed-colors",
             Self::KeyboardTakeColor => "keyboard-take-color",
             Self::KeyboardEffect => "keyboard-effect",
             Self::KeyboardGlow => "keyboard-glow",
@@ -606,6 +614,8 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardUsual
         | SampleState::KeyboardBlend
         | SampleState::KeyboardOwnKeys
+        | SampleState::KeyboardOwnBlend
+        | SampleState::KeyboardMixedColors
         | SampleState::KeyboardTakeColor
         | SampleState::KeyboardEffect
         | SampleState::KeyboardEffectFilter
@@ -810,8 +820,10 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         SampleState::KeyboardUsual
         | SampleState::KeyboardAway
         | SampleState::KeyboardRestarting => {}
+        SampleState::KeyboardMixedColors => steps.push(mixed_colors(key)),
         SampleState::KeyboardBlend
         | SampleState::KeyboardOwnKeys
+        | SampleState::KeyboardOwnBlend
         | SampleState::KeyboardTakeColor => {
             steps.extend(blend_steps(key, state));
         }
@@ -1139,6 +1151,18 @@ fn blend_steps(device: DeviceKey, state: SampleState) -> Vec<Msg> {
         return vec![ocean, red_wasd(device)];
     }
     let mut steps = vec![blend_over_all(device, keys.clone(), GradientTheme::Sunset)];
+    if state == SampleState::KeyboardOwnBlend {
+        let colors = [(0x1E, 0xC8, 0xFF), (0x7A, 0x00, 0xFF), (0xFF, 0x2E, 0x88)];
+        let keys = Arc::new(keys.clone());
+        steps.extend((0..).zip(colors).map(|(number, (r, g, b))| Msg::PickColor {
+            target: ColorTarget {
+                device,
+                place: ColorPlace::Blend(Arc::clone(&keys), number),
+            },
+            color: Picked::Exact(RgbColor::new(r, g, b)),
+            how: Picking::Released,
+        }));
+    }
     if state == SampleState::KeyboardTakeColor {
         let place = ColorPlace::Blend(Arc::new(keys), 0);
         steps.push(Msg::TakeColor(Some(ColorTarget { device, place })));
@@ -1177,6 +1201,17 @@ fn blend_over_all(device: DeviceKey, place: ColorPlace, theme: GradientTheme) ->
         change: BlendChange::Theme(theme),
         how: Picking::Released,
     })
+}
+
+/// Returns the message that gives every part of the keyboard `key` another color.
+fn mixed_colors(key: DeviceKey) -> Msg {
+    let parts = mygearpanel_devices::K100_LAYOUT.parts().zip(0_u8..);
+    let level = |number: u8, step: u8| number.wrapping_mul(step);
+    let colors = parts.map(|(part, number)| {
+        let color = RgbColor::new(level(number, 37), level(number, 91), level(number, 53));
+        (part.id, color)
+    });
+    Msg::ChangeControl(key, ControlChange::PaintEach(colors.collect()))
 }
 
 /// Returns the message that makes W, A, S and D of the keyboard `key` red.

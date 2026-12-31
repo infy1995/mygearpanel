@@ -154,6 +154,13 @@ impl Gradient {
         (count && apart && ends).then_some(Self { stops, direction })
     }
 
+    /// Tells whether it is one of the themes, whatever its direction.
+    #[must_use]
+    pub fn is_theme(&self) -> bool {
+        let mut all = GradientTheme::ALL.into_iter();
+        all.any(|theme| theme.gradient(self.direction) == *self)
+    }
+
     /// Returns the colors with their places in percent.
     #[must_use]
     pub fn stops(&self) -> &[(u8, RgbColor)] {

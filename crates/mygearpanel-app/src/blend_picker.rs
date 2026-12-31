@@ -22,10 +22,14 @@ use crate::control::ControlChange;
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::keyboard_page::ui_color;
 use crate::light_preview::tile_map;
-use crate::own_keys::{WholeFill, blend_of, layout_of, own_keys_of, whole_fill, whole_fill_of};
+use crate::own_keys::{
+    BaseFill, FillPlace, WholeFill, blend_of, blends_of_user, fill_after, layout_of, own_keys_of,
+    place_of, shown_fill, whole_fill_of,
+};
 use crate::part_colors::{color_spread, gets_color};
 use crate::selection::StepsOf;
 use crate::setting_rows::{HeldKey, halves, muted, named_row, titled_row};
+use crate::settings_store::DeviceKey;
 
 /// How many columns and rows of colors the small picture of a direction has. Both are odd, so
 /// one is in the middle, and their ratio is that of the picture.
@@ -52,6 +56,8 @@ pub enum BlendChange {
     OneColor(RgbColor),
     /// The colors of a theme.
     Theme(GradientTheme),
+    /// The colors of the last blend that the user made.
+    Own,
     /// Where it goes.
     Direction(GradientDirection),
     /// Something the user did on the bar.
@@ -94,29 +100,51 @@ impl BlendEdit {
     }
 }
 
-/// The blend used last and where the user is on it, as a change of the colors finds them.
+/// The blends of the user, where they are on the one used last and how they filled the whole
+/// keyboard last, as a change of the colors finds them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UsedBlend {
     gradient: Gradient,
+    own_gradient: Option<Gradient>,
     edit: BlendEdit,
+    place: FillPlace,
+    last_fill: Option<WholeFill>,
 }
 
 impl UsedBlend {
-    /// Returns those of `model`.
-    pub fn of(model: &Model) -> Self {
+    /// Forgets how the whole keyboard was filled.
+    pub fn forget_fill(&mut self) {
+        self.last_fill = None;
+    }
+
+    /// Returns those of `model` for the keyboard `device`.
+    pub fn of(model: &Model, device: DeviceKey) -> Self {
+        let place = (device, app::active_profile(model, device));
         Self {
             gradient: model.preferences.gradient.clone(),
+            own_gradient: model.preferences.own_gradient.clone(),
             edit: model.blend.clone(),
+            place,
+            last_fill: model.last_fills.get(place).cloned(),
         }
     }
 
     /// Gives them back to `model`. Returns whether that changes the preferences.
     pub fn restore(self, model: &mut Model) -> bool {
         model.blend = self.edit;
-        let is_new = model.preferences.gradient != self.gradient;
-        model.preferences.gradient = self.gradient;
-        is_new
+        model.last_fills.set(self.place, self.last_fill);
+        use_blends(model, self.gradient, self.own_gradient)
     }
+}
+
+/// Makes these the blend used last and the `own` one. Returns whether that changes the
+/// preferences.
+fn use_blends(model: &mut Model, last: Gradient, own: Option<Gradient>) -> bool {
+    let preferences = &mut model.preferences;
+    let is_new = preferences.gradient != last || preferences.own_gradient != own;
+    preferences.gradient = last;
+    preferences.own_gradient = own;
+    is_new
 }
 
 /// Returns `gradient` with `change`, and the number of the color that is chosen then,
@@ -124,7 +152,7 @@ impl UsedBlend {
 fn changed(gradient: &Gradient, chosen: usize, change: BlendChange) -> Option<(Gradient, usize)> {
     let same = || gradient.clone();
     match change {
-        BlendChange::OneColor(_) | BlendChange::ClearOwnKeys => None,
+        BlendChange::OneColor(_) | BlendChange::Own | BlendChange::ClearOwnKeys => None,
         BlendChange::Theme(theme) => Some((theme.gradient(gradient.direction()), chosen)),
         BlendChange::Direction(direction) => Some((same().directed(direction), chosen)),
         BlendChange::Bar(BarChange::Choose(index)) => Some((same(), index)),
@@ -152,6 +180,11 @@ pub(crate) fn update(model: &mut Model, msg: &FillMsg) -> Effect {
     };
     if let BlendChange::OneColor(color) = change {
         let effect = if current.selected == Some(color) {
+            // They may have it from a blend of equal colors, which is no blend any more.
+            if target.place.keys().is_some_and(BTreeSet::is_empty) {
+                let fill = fill_after(model, target, BaseFill::One(color));
+                model.last_fills.set(place_of(target), fill);
+            }
             Effect::None
         } else {
             // Nobody chose this color, so it is none of those used last.
@@ -169,13 +202,27 @@ pub(crate) fn update(model: &mut Model, msg: &FillMsg) -> Effect {
     }
     if change == BlendChange::ClearOwnKeys {
         let fill = whole_fill_of(model, target).zip(layout_of(model, target));
-        return fill.map_or(Effect::None, |(fill, layout)| {
-            give_colors(model, target, fill.colors_below(layout), None)
+        return fill.map_or(Effect::None, |(mut fill, layout)| {
+            let blend = UsedBlend::of(model, target.device);
+            let undo = model.selection.clone();
+            let effect = give_colors(model, target, fill.colors_below(layout), None);
+            if model.selection == undo {
+                model.selection.before_clear = Some(blend);
+            }
+            fill.own.clear();
+            model.last_fills.set(place_of(target), Some(fill));
+            effect
         });
     }
     let before = blend_of(model, target);
     let chosen = model.blend.chosen_of(&before);
-    let Some((gradient, chosen)) = changed(&before, chosen, change) else {
+    let changed = if change == BlendChange::Own {
+        let own = model.preferences.own_gradient.clone();
+        own.map(|own| (own.directed(before.direction()), chosen))
+    } else {
+        changed(&before, chosen, change)
+    };
+    let Some((gradient, chosen)) = changed else {
         return Effect::None;
     };
     if matches!(change, BlendChange::Bar(BarChange::Choose(_))) {
@@ -203,14 +250,21 @@ pub(crate) fn fill_keys(
     let own = own_keys_of(model, target);
     let mut colors = gradient.colors(layout, picked);
     colors.retain(|&part, _| gets_color(part, picked, &own));
+    let fill = fill_after(model, target, BaseFill::Blend(gradient.clone()));
     let effect = give_colors(model, target, colors, steps);
     // Only now, "Undo" keeps what was there before.
+    model.last_fills.set(place_of(target), fill);
     model.blend.fill = Some(KeysFill::Blend);
-    if model.preferences.gradient == gradient {
-        return effect;
+    let own = if gradient.is_theme() {
+        model.preferences.own_gradient.clone()
+    } else {
+        Some(gradient.clone())
+    };
+    if use_blends(model, gradient, own) {
+        app::with_preferences(effect)
+    } else {
+        effect
     }
-    model.preferences.gradient = gradient;
-    app::with_preferences(effect)
 }
 
 /// Gives keys of the keyboard of `target` these `colors`. With `steps` it is a step with a
@@ -237,21 +291,31 @@ pub(crate) struct BlendShown {
     /// How the whole keyboard is filled; `None` while keys are picked, or while nobody knows
     /// the colors.
     pub whole: Option<WholeFill>,
+    /// Whether nothing is picked and the keys have several colors, unless they are those of a
+    /// blend. Own keys can have the color of the others.
+    pub has_several_colors: bool,
 }
 
 impl BlendShown {
-    /// Compares `gradient` with the colors of a keyboard with `layout` and the keys of
-    /// `picked`; `color_of` tells the color of one part. Keys of one color show no
-    /// blend. With nothing picked it finds what the whole keyboard is filled with.
+    /// Compares `gradient`, the one used last, with the colors of a keyboard with `layout` and
+    /// the keys of `picked`; `color_of` tells the color of one part. Keys of one color show no
+    /// blend. With nothing picked it finds what the whole keyboard is filled with: the `last`
+    /// fill, or also `own_gradient`.
     pub fn of(
         gradient: &Gradient,
+        own_gradient: Option<&Gradient>,
+        last: Option<&WholeFill>,
         layout: &KeyboardLayout,
         picked: &BTreeSet<PartId>,
         color_of: impl Fn(PartId) -> RgbColor,
     ) -> Self {
         if picked.is_empty() {
-            let whole = whole_fill(layout, &[gradient], color_of);
+            let blends = blends_of_user(gradient, own_gradient);
+            let whole = shown_fill(last, layout, &blends, &color_of);
+            let below = whole.colors_below(layout);
+            let differs = below.iter().any(|(&part, &color)| color_of(part) != color);
             return Self {
+                has_several_colors: whole.base.is_none() || differs,
                 in_keys: whole.blend().is_some(),
                 whole: Some(whole),
             };
@@ -262,6 +326,7 @@ impl BlendShown {
         Self {
             in_keys,
             whole: None,
+            has_several_colors: false,
         }
     }
 
@@ -269,13 +334,6 @@ impl BlendShown {
     pub fn own(&self) -> &BTreeSet<PartId> {
         const NONE: &BTreeSet<PartId> = &BTreeSet::new();
         self.whole.as_ref().map_or(NONE, |whole| &whole.own)
-    }
-
-    /// Tells whether nothing is picked and the keys have several colors, unless they are
-    /// those of a blend.
-    pub fn has_several_colors(&self) -> bool {
-        let whole = self.whole.as_ref();
-        whole.is_some_and(|whole| whole.base.is_none() || !whole.own.is_empty())
     }
 }
 
@@ -288,6 +346,8 @@ pub(crate) struct KeysPicker<'a> {
     pub one_color: ColorPicker<'a>,
     /// The blend used last.
     pub gradient: &'a Gradient,
+    /// The last blend that is no theme, if there was one.
+    pub own_gradient: Option<&'a Gradient>,
     /// Where the user is on the blend.
     pub edit: &'a BlendEdit,
     /// What of it the keys show.
@@ -395,7 +455,8 @@ impl<'a> KeysPicker<'a> {
     }
 
     /// Returns the pictures of what fills the keys with a click: the whole keyboard in one
-    /// color, then in each theme. The one that the keys show is marked.
+    /// color, then in each theme and in the own blend, if there is one. The one that the keys
+    /// show is marked.
     pub fn pictures(&self, strings: &Strings) -> Element<Msg> {
         let (layout, map) = (self.layout, tile_map(self.layout));
         let CurrentColor { selected, start } = self.one_color.current;
@@ -406,37 +467,45 @@ impl<'a> KeysPicker<'a> {
         );
         let paint = self.msg(BlendChange::OneColor(start));
         let direction = self.blend().direction();
-        let themes = GradientTheme::ALL.map(|theme| {
-            let colors = move || {
-                let colors = theme.gradient(direction).colors(layout, &BTreeSet::new());
-                let parts = layout.parts();
-                parts.map(|part| ui_color(colors[&part.id])).collect()
-            };
-            let tile = Tile::map(map.clone(), colors, theme_name(theme, strings));
-            (tile, self.msg(BlendChange::Theme(theme)))
+        let themes = GradientTheme::ALL.into_iter().map(|theme| {
+            let (name, change) = (theme_name(theme, strings), BlendChange::Theme(theme));
+            (theme.gradient(direction), name, change)
         });
+        let own = self.own_gradient.map(|own| {
+            let own = own.clone().directed(direction);
+            (own, strings.theme_own, BlendChange::Own)
+        });
+        let blends: Vec<_> = themes.chain(own).collect();
         // The mark is on what the picker beside the pictures is for.
         let marked = match self.fill() {
             KeysFill::OneColor => selected.map(|_| 0),
             KeysFill::Blend => {
-                let mut all = GradientTheme::ALL.into_iter();
-                let theme = all.position(|theme| theme.gradient(direction) == *self.blend());
-                theme.filter(|_| self.shown.in_keys).map(|at| at + 1)
+                let mut all = blends.iter();
+                let blend = all.position(|(gradient, ..)| gradient == self.blend());
+                blend.filter(|_| self.shown.in_keys).map(|at| at + 1)
             }
         };
-        let tiles = std::iter::once((one_color, paint)).chain(themes);
+        let blends = blends.into_iter().map(|(gradient, name, change)| {
+            let colors = move || {
+                let colors = gradient.colors(layout, &BTreeSet::new());
+                let parts = layout.parts();
+                parts.map(|part| ui_color(colors[&part.id])).collect()
+            };
+            (Tile::map(map.clone(), colors, name), self.msg(change))
+        });
+        let tiles = std::iter::once((one_color, paint)).chain(blends);
         let tiles = Tiles::new(tiles, PICTURE_COLUMNS, marked.unwrap_or(usize::MAX));
         let tiles = self.one_color.held.tiles(tiles);
         Element::from(tiles.enabled(self.one_color.enabled))
             .widens_to(WIDE_PICTURE_COLUMNS, |theme| theme.metrics.blend_tile_width)
     }
 
-    /// Returns the line below the pictures: with nothing picked the button that gives the own
-    /// keys the colors around them, or what a click on a picture does where the keys have
-    /// nothing in common. It always has its place.
+    /// Returns the line below the pictures: the button that gives the own keys the colors
+    /// around them, off while there are none or keys are picked. Where the keys have nothing in
+    /// common it says in the same place what a click on a picture does.
     fn own_keys_line(&self, strings: &Strings) -> Element<Msg> {
         let button = Button::secondary(strings.clear_own_keys);
-        let button = if self.one_color.enabled {
+        let button = if self.one_color.enabled && !self.shown.own().is_empty() {
             button.on_click(self.msg(BlendChange::ClearOwnKeys))
         } else {
             button
@@ -445,11 +514,10 @@ impl<'a> KeysPicker<'a> {
         // In a row it is only as wide as its text.
         let button = titled_row(vec![button.once_per_press()]);
         match &self.shown.whole {
-            Some(whole) if !whole.own.is_empty() => button,
             Some(whole) if whole.base.is_none() => {
                 titled_row(vec![muted(strings.changes_all_keys)]).room_for(vec![button])
             }
-            _ => button.only_place(),
+            _ => button,
         }
     }
 

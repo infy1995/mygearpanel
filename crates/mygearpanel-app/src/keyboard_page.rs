@@ -36,6 +36,7 @@ use crate::light_preview::{
     Presses, effect_tile, preview as moving_lights, still_lights, tile_map,
 };
 use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, OledPicture};
+use crate::own_keys::{LastFills, place_of};
 use crate::part_colors::{Picking, common_color, views_head};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
@@ -71,6 +72,10 @@ pub(crate) struct TabState<'a> {
     pub last_colors: &'a [RgbColor],
     /// The blend used last.
     pub gradient: &'a Gradient,
+    /// The last blend that is no theme.
+    pub own_gradient: Option<&'a Gradient>,
+    /// How the user filled whole keyboards last.
+    pub last_fills: &'a LastFills,
     /// Where the user is on it.
     pub blend: &'a BlendEdit,
     /// Whether the next click on the drawing takes the color of a key.
@@ -687,7 +692,7 @@ fn lights_group(
         LightsView::Colors => {
             let keys = keys_picker(view, layout, lights, state);
             group
-                .child(picking.groups(keys.shown.has_several_colors(), strings))
+                .child(picking.groups(keys.shown.has_several_colors, strings))
                 .child(keys.view(strings))
         }
         LightsView::Effect => group.child(effect_rows(
@@ -776,11 +781,15 @@ fn keys_picker<'a>(
     tab: TabState<'a>,
 ) -> KeysPicker<'a> {
     let (control, picked) = (lights.control, lights.selection.parts());
-    let shown = BlendShown::of(tab.gradient, layout, picked, |part| control.color_of(part));
+    let (gradient, own_gradient) = (tab.gradient, tab.own_gradient);
+    let color_of = |part| control.color_of(part);
+    let target = lights.parts_target(view.key);
+    let last = tab.last_fills.get(place_of(&target));
+    let shown = BlendShown::of(gradient, own_gradient, last, layout, picked, color_of);
     KeysPicker {
         layout,
         one_color: ColorPicker {
-            target: lights.parts_target(view.key),
+            target,
             current: color_of_parts(layout, control, picked, shown.own()),
             last_colors: tab.last_colors,
             pick: tab.pick,
@@ -788,7 +797,8 @@ fn keys_picker<'a>(
             held: HeldKey::Repeats,
             from_key: Some(tab.takes_color),
         },
-        gradient: tab.gradient,
+        gradient,
+        own_gradient,
         edit: tab.blend,
         shown,
     }

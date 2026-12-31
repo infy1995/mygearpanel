@@ -784,6 +784,7 @@ pub(crate) const EN: Strings = Strings {
     theme_forest: "Forest",
     theme_lava: "Lava",
     theme_neon: "Neon",
+    theme_own: "Own",
     direction_counterclockwise: "Counterclockwise",
     direction_clockwise: "Clockwise",
     effect_speed: "Speed",

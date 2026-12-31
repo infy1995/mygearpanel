@@ -1178,6 +1178,8 @@ mod tests {
             let show = move |(): &()| {
                 let state = TabState {
                     gradient: &Gradient::default(),
+                    own_gradient: None,
+                    last_fills: &crate::own_keys::LastFills::default(),
                     blend: &BlendEdit::default(),
                     takes_color: false,
                     effect_filter: &crate::effects_box::EffectFilter::default(),

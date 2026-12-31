@@ -30,7 +30,7 @@ use crate::battery_view::{BatteryView, Bounds, Look};
 use crate::blend_picker::{self, BlendEdit, FillMsg, UsedBlend};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_from_key;
-use crate::color_picker::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
+use crate::color_picker::{BLACK, ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
 use crate::control::{ControlChange, ControlConfig};
 use crate::data_file::FileProblem;
 use crate::device_page;
@@ -58,7 +58,9 @@ use crate::macro_drafts::{self, MacroDrafts, MacroRequest, can_change_keys};
 use crate::macros::{MAX_RECORDING, Macro, MacroReplay, PressChange};
 use crate::mouse_page::{self, ScrollGuardState};
 use crate::oled::{OledConfig, OledInterval, OledMetric, OledPicture};
-use crate::own_keys::{blend_of, layout_of, own_keys_of};
+use crate::own_keys::{
+    BaseFill, LastFills, blend_of, fill_after, layout_of, own_keys_of, place_of,
+};
 use crate::pair_pick::{PairPick, PairReplay, PairsMsg, ShownPair, ShownPairs};
 use crate::preferences::{Preferences, remember_color};
 use crate::profiles::ProfileMsg;
@@ -291,6 +293,8 @@ pub struct Model {
     pub takes_color: Option<ColorTarget>,
     /// Where the user is on the blend of colors over the keys.
     pub blend: BlendEdit,
+    /// How the user filled whole keyboards last; it goes when the app is closed.
+    pub last_fills: LastFills,
     /// The keyboard and the effect in view whose samples ended, because the user
     /// pressed a key or something was played. It goes when something else is in view.
     pub pressed_effect: Option<(DeviceKey, EffectKind)>,
@@ -1103,6 +1107,8 @@ fn key_colors_refused(model: &mut Model, device: DeviceKey, colors: &KeyColors) 
     if is_selected(model, device) {
         model.selection.stored_refused(colors);
     }
+    // What was remembered may never have been there.
+    forget_fills(model, device);
     Effect::None
 }
 
@@ -1549,6 +1555,7 @@ const fn searching_devices(model: &mut Model) -> Effect {
 /// Returns a notification when devices just ran low on battery: one for
 /// all of them, naming each with its level.
 fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
+    forget_fills_changed_outside(model, &views);
     let selected = model
         .device_views
         .get(model.selected_device)
@@ -1673,6 +1680,45 @@ fn battery_notification(model: &mut Model, views: &[DeviceView]) -> Effect {
         title: title.to_owned(),
         body: lines.join(", "),
     }
+}
+
+/// Forgets how the whole keyboard `device` was filled, also for "Undo".
+fn forget_fills(model: &mut Model, device: DeviceKey) {
+    model.last_fills.forget(device);
+    if is_selected(model, device) {
+        model.selection.forget_fills();
+    }
+}
+
+/// Forgets how a whole keyboard was filled, also for "Undo", if `views` report colors on it
+/// that nobody asked for. Ask before what was asked for is dropped.
+fn forget_fills_changed_outside(model: &mut Model, views: &[DeviceView]) {
+    for view in views {
+        if has_colors_from_outside(model, view) {
+            forget_fills(model, view.key);
+        }
+    }
+}
+
+/// Tells whether `view` reports a color of a key that is neither the last one known nor one
+/// that was asked for. A key that is missing is dark.
+fn has_colors_from_outside(model: &Model, view: &DeviceView) -> bool {
+    let Some(now) = &view.key_colors else {
+        return false;
+    };
+    let mut known = model.device_views.iter();
+    let known = known.find(|known| known.key == view.key);
+    let none = KeyColors::from_iter([]);
+    let before = known.and_then(|known| known.key_colors.as_ref());
+    let before = before.unwrap_or(&none);
+    let pending = pending_key_colors(model, view.key);
+    let color_in = |colors: &KeyColors, part| colors.color(part).unwrap_or(BLACK);
+    let mut parts = before.iter().chain(now.iter()).map(|(part, _)| part);
+    parts.any(|part| {
+        let color = color_in(now, part);
+        let is_asked = pending.is_some_and(|pending| pending.asks_for(part, color));
+        color != color_in(before, part) && !is_asked
+    })
 }
 
 /// Drops what was asked of the devices in `views` and is answered.
@@ -1974,7 +2020,7 @@ pub(crate) fn color_keys(
     let colors = match keys.change(colors) {
         Some(change) => {
             let colors = change.colors.clone();
-            let blend = UsedBlend::of(model);
+            let blend = UsedBlend::of(model, device);
             model.selection.remember_stored(change, steps, blend);
             colors
         }
@@ -2141,7 +2187,11 @@ pub(crate) fn give_color(
                 let others = all.filter(|part| !own.contains(part)).collect();
                 ControlChange::Paint(others, color)
             };
-            change_control_by(model, device, &change, steps)
+            let fill = fill_after(model, target, BaseFill::One(color));
+            let effect = change_control_by(model, device, &change, steps);
+            // Only now, "Undo" keeps what was there before.
+            model.last_fills.set(place_of(target), fill);
+            effect
         }
         ColorPlace::Effect(_, slot) => {
             let mut effect = model.preferences.control_config(device).effect;
@@ -2174,9 +2224,13 @@ pub(crate) fn give_color(
         }
         ColorPlace::StoredKeys(picked) => {
             let own = own_keys_of(model, target);
+            let fill = fill_after(model, target, BaseFill::One(color));
             let keys = changeable_keys(model, device);
             keys.map_or(Effect::None, |(keys, _)| {
-                color_keys(model, device, keys.one_color(picked, &own, color), steps)
+                let colors = keys.one_color(picked, &own, color);
+                let effect = color_keys(model, device, colors, steps);
+                model.last_fills.set(place_of(target), fill);
+                effect
             })
         }
     }
@@ -2237,7 +2291,7 @@ pub(crate) fn current_color(model: &Model, target: &ColorTarget) -> Option<Curre
 }
 
 /// Returns the number of the profile in force of the keyboard `device`.
-fn active_profile(model: &Model, device: DeviceKey) -> usize {
+pub(crate) fn active_profile(model: &Model, device: DeviceKey) -> usize {
     model.preferences.control_profiles(device).active()
 }
 
@@ -2546,7 +2600,7 @@ pub(crate) fn change_control_by(
         // It has the color from before; the worker sends the next one.
         model.lights_picture = None;
     }
-    let blend = UsedBlend::of(model);
+    let blend = UsedBlend::of(model, device);
     model.selection.remember(&before, change, steps, blend);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
@@ -2590,7 +2644,14 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
         && match msg {
             ProfileMsg::Choose(index) => profiles.choose(index),
             ProfileMsg::Next => profiles.go_to_next(),
-            ProfileMsg::Add => profiles.add(),
+            ProfileMsg::Add => {
+                let fill = model.last_fills.get((device, profiles.active())).cloned();
+                let is_added = profiles.add();
+                if is_added {
+                    model.last_fills.set((device, profiles.active()), fill);
+                }
+                is_added
+            }
             ProfileMsg::Open(_) | ProfileMsg::AskDelete(_) => false,
             // Only the answer to the question, about the profile that it named. The
             // lines kept for the profile go with it.
@@ -2600,6 +2661,8 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
                     && index == profiles.active();
                 let is_deleted = is_answer && model.preferences.delete_control_profile(device);
                 if is_deleted {
+                    // The profiles after it have other numbers now.
+                    model.last_fills.forget(device);
                     profiles = model.preferences.control_profiles(device);
                 }
                 is_deleted
@@ -2647,6 +2710,12 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
         DrawingMsg::PickGroup(group) => {
             model.lights_view = Some(LightsView::Colors);
             model.selection.pick_group(layout, *group);
+        }
+        DrawingMsg::UndoColor if model.selection.before_clear.is_some() => {
+            let blend = model.selection.before_clear.take();
+            if blend.is_some_and(|blend| blend.restore(model)) {
+                return Effect::SavePreferences;
+            }
         }
         DrawingMsg::UndoColor if controlled.is_none() => return undo_key_colors(model, device),
         DrawingMsg::UndoColor => {

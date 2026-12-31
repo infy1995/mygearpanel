@@ -1620,6 +1620,8 @@ pub struct Strings {
     pub theme_lava: &'static str,
     /// Ready colors of a blend: pink, violet, light blue.
     pub theme_neon: &'static str,
+    /// The last blend that the user made, beside the ready ones: "Own".
+    pub theme_own: &'static str,
     /// Something turns against the hands of a clock.
     pub direction_counterclockwise: &'static str,
     /// Something turns like the hands of a clock.

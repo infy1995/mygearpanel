@@ -775,6 +775,7 @@ mod tests {
                     strings.theme_forest,
                     strings.theme_lava,
                     strings.theme_neon,
+                    strings.theme_own,
                 ] {
                     let width = system.measure_text(name, &style, f32::INFINITY).width;
                     let needed = width + 2.0 * spacing.xs;
