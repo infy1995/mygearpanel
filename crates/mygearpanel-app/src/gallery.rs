@@ -277,6 +277,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             ),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("BatteryBadge", battery_badges()),
+            section("Badge", state_badges(strings)),
             section("Card, Badge, Choices", settings(gallery, strings)),
             section("Choices with samples", sample_choices(strings)),
             section("ChoiceButton", choice_buttons(gallery, strings)),
@@ -401,6 +402,15 @@ fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![tiles, too_much.into()]).spacing(Space::M)
 }
 
+/// The badges of a state that needs attention, as under the name of a device.
+fn state_badges(strings: &Strings) -> Element<Msg> {
+    Element::row(vec![
+        Badge::warning((strings.low_battery_badge)(15)).into(),
+        Badge::quiet(Glyph::MIC_OFF, strings.mic_muted).into(),
+    ])
+    .spacing(Space::M)
+}
+
 /// Normal, low, charging and not connected sample badges, as shown on the taskbar.
 fn battery_badges() -> Element<Msg> {
     Element::row(vec![
@@ -432,7 +442,7 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![
         Card::new()
             .title(strings.sensitivity)
-            .badge(Badge::new(Glyph::MIC_OFF, strings.mic_muted))
+            .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted))
             .child(dpi)
             .help(
                 strings.dpi_hint,

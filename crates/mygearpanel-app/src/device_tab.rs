@@ -1,6 +1,6 @@
 //! The tab "Device", which is the same for every kind of device: who controls it, the
-//! settings that belong to no part of it, its backup, and how it is connected with the
-//! version of its firmware.
+//! settings that belong to no part of it, its backup, and how it is connected, where its
+//! settings are kept and the version of its firmware.
 //!
 //! Only the last card is always there, every other one when the device declares it. A new
 //! setting of the device itself gets its card here and its tab in
@@ -48,7 +48,7 @@ pub(crate) struct DeviceTabState {
     pub debounce: Option<DebounceLevel>,
     /// The settings of a headset.
     pub headset: Vec<HeadsetSetting>,
-    /// How it is connected, in the words of the page header.
+    /// How it is connected, or why it is not.
     pub connection: &'static str,
     /// The explanation that is open.
     pub help: Option<HelpTopic>,
@@ -75,7 +75,8 @@ pub(crate) fn device_tab(
     ];
     let headset = headset_page::device_cards(view, state.headset, help, strings);
     let backup = restore_card(view, help, strings);
-    let firmware = firmware_card(view, state.connection, strings);
+    let is_controlled = state.is_controlled == Some(true);
+    let firmware = firmware_card(view, state.connection, is_controlled, strings);
     let cards = own.into_iter().flatten().chain(headset).chain(backup);
     TabContent::new(cards.chain([firmware]))
 }
@@ -222,12 +223,29 @@ fn debounce_card(
     with_help(card, HelpTopic::Debounce, strings.debounce_help, help).into()
 }
 
-/// Returns the card with how `view` is connected and the versions of the firmware that are
-/// known, or with the connection alone where there can be none. It has nothing to change,
-/// so it looks the same while the device is away.
-fn firmware_card(view: &DeviceView, connection: &str, strings: &Strings) -> Element<Msg> {
+/// Returns who keeps the settings of `view`, if it keeps them itself. While MyGearPanel
+/// controls it, what it has stored is not in force.
+fn kept_by(view: &DeviceView, is_controlled: bool, strings: &Strings) -> Option<&'static str> {
+    (view.keeps_settings && !is_controlled).then_some(match view.info.kind {
+        DeviceKind::Headset => strings.values_kept_by_headset,
+        DeviceKind::Mouse | DeviceKind::Keyboard => strings.values_kept_by_keyboard,
+    })
+}
+
+/// Returns the card with how `view` is connected, where its settings are kept if it keeps
+/// them itself and MyGearPanel does not control it (`is_controlled`), and the versions of the
+/// firmware that are known. With the connection alone it has no row. It has nothing to
+/// change, so it looks the same while the device is away.
+fn firmware_card(
+    view: &DeviceView,
+    connection: &str,
+    is_controlled: bool,
+    strings: &Strings,
+) -> Element<Msg> {
+    let kept = kept_by(view, is_controlled, strings);
     // One that tells none on this connection may have told it on another one.
-    if !view.tells_firmware && view.firmware.is_empty() {
+    let has_versions = view.tells_firmware || !view.firmware.is_empty();
+    if !has_versions && kept.is_none() {
         let card = Card::new().title(strings.connection);
         return card.child(muted(connection)).into();
     }
@@ -240,9 +258,17 @@ fn firmware_card(view: &DeviceView, connection: &str, strings: &Strings) -> Elem
         (FirmwarePart::Device, own_name),
         (FirmwarePart::Receiver, strings.receiver),
     ];
+    let title = if has_versions {
+        strings.firmware_and_connection
+    } else {
+        strings.connection_and_settings
+    };
     let mut card = Card::new()
-        .title(strings.firmware_and_connection)
+        .title(title)
         .child(named_row(strings.connection, muted(connection)));
+    if let Some(kept) = kept {
+        card = card.child(named_row(strings.settings, muted(kept)));
+    }
     for (part, name) in parts {
         let known = view.firmware.iter().find(|known| known.part == part);
         if let Some(known) = known {

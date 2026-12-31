@@ -10,8 +10,7 @@
 use std::rc::Rc;
 
 use mygearpanel_core::{
-    Connection, DeviceKind, Dpi, DpiRange, LiftOff, ScrollGuard, Setting, SettingKind, SurfaceMode,
-    SwitchMode,
+    Connection, Dpi, DpiRange, LiftOff, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
@@ -117,18 +116,16 @@ pub(crate) fn with_battery(state: &str, view: &DeviceView, strings: &Strings) ->
     )
 }
 
-/// Returns the line under the name of a device: its [state](state_line), and where its
-/// settings are if it is connected and stores them itself.
-pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
-    let state = state_line(view, strings);
-    if view.connection.is_none() || !view.keeps_settings {
-        return state;
+/// Returns what stands under the name of a device while no badge stands there in its
+/// place: how full its battery is; how it is connected if it has no battery; and while it
+/// is not connected the same as its [state](state_line).
+pub(crate) fn head_state(view: &DeviceView, strings: &Strings) -> String {
+    match view.battery {
+        Some(battery) if view.connection.is_some() => {
+            (strings.battery_level)(battery.percent, battery.charging)
+        }
+        _ => state_line(view, strings),
     }
-    let kept = match view.info.kind {
-        DeviceKind::Headset => strings.values_kept_by_headset,
-        DeviceKind::Mouse | DeviceKind::Keyboard => strings.values_kept_by_keyboard,
-    };
-    format!("{state} · {kept}")
 }
 
 /// Returns the text of a problem of the app.

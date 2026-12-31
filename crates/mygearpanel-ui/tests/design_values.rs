@@ -71,7 +71,6 @@ fn color_values(colors: &Colors) -> BTreeMap<String, String> {
         success,
         warning,
         danger,
-        warning_subtle,
         failure_surface,
         track,
         scroll_bar,

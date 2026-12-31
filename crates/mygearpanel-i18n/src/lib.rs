@@ -604,6 +604,11 @@ mod tests {
                 strings.microphone_is_muted,
             ]
         });
+        let [english, polish] = [Language::English, Language::Polish].map(Language::strings);
+        assert_ne!(
+            (english.low_battery_badge)(15),
+            (polish.low_battery_badge)(15)
+        );
     }
 
     #[test]
@@ -800,6 +805,7 @@ mod tests {
                 strings.turn_on_headset,
                 strings.headset_silent,
                 strings.values_kept_by_headset,
+                strings.connection_and_settings,
                 strings.sound,
                 strings.microphone,
                 strings.controls,

@@ -384,8 +384,6 @@ pub struct Colors {
     pub warning: Color,
     /// A failure or a critical state, e.g. an empty battery.
     pub danger: Color,
-    /// The faint warning tint of a badge.
-    pub warning_subtle: Color,
     /// Behind a message about a failure.
     pub failure_surface: Color,
     /// Unfilled part of sliders and gauges.
@@ -629,7 +627,6 @@ impl Theme {
                 success: Color::from_hex(0x7c_cb_5c),
                 warning: Color::from_hex(0xf0_b8_40),
                 danger: Color::from_hex(0xff_80_78),
-                warning_subtle: Color::rgba(0xf0, 0xb8, 0x40, 0x24),
                 failure_surface: Color::from_hex(0x48_36_39),
                 track: Color::from_hex(0x4a_52_5b),
                 // About 4.9:1 on the window: seen, but quieter than a text.
@@ -885,7 +882,6 @@ mod tests {
     #[test]
     fn theme_text_has_enough_contrast_where_it_occurs() {
         let colors = Theme::dark().colors;
-        let badge = blend(colors.warning_subtle, colors.surface);
         let page = [
             colors.background,
             colors.surface,
@@ -899,7 +895,6 @@ mod tests {
             colors.key_assigned,
             colors.key_assigned_hover,
             colors.failure_surface,
-            badge,
         ];
         let accents = [
             colors.accent,
@@ -908,7 +903,7 @@ mod tests {
             // The result of a disabled row of spans.
             colors.text_muted,
         ];
-        let messages = [colors.failure_surface, badge];
+        let messages = [colors.failure_surface];
         // A sign or a state beside its text, also on an item of the bar in each of its states,
         // but never on a control under the mouse.
         let still = [
@@ -926,9 +921,14 @@ mod tests {
             ("text_on_accent", colors.text_on_accent, &accents[..]),
             ("success", colors.success, &still[..]),
             ("warning", colors.warning, &still[..]),
-            ("warning", colors.warning, &messages[1..]),
+            // The text of a badge of a warning.
+            (
+                "text_on_accent",
+                colors.text_on_accent,
+                &[colors.warning][..],
+            ),
             ("danger", colors.danger, &still[..]),
-            ("danger", colors.danger, &messages[..1]),
+            ("danger", colors.danger, &messages[..]),
         ] {
             for surface in surfaces {
                 let ratio = color.contrast(*surface);
@@ -1149,30 +1149,6 @@ mod tests {
         assert_eq!(fonts.text.last(), Some(&"Segoe UI"));
         assert_eq!(fonts.display, ["Segoe UI Variable Display", "Segoe UI"]);
         assert_eq!(fonts.icon.last(), Some(&"Segoe MDL2 Assets"));
-    }
-
-    #[test]
-    fn blend_of_transparent_keeps_under_and_of_opaque_gives_top() {
-        let under = Color::from_hex(0x10_20_30);
-        let top = Color::from_hex(0xa0_b0_c0);
-
-        assert_eq!(blend(top.with_alpha(0), under), under);
-        assert_eq!(blend(top, under), top);
-    }
-
-    /// Returns `top` painted over the opaque color `under`.
-    fn blend(top: Color, under: Color) -> Color {
-        let alpha = u16::from(top.a);
-        let mix = |top: u8, under: u8| {
-            let sum = u16::from(top) * alpha + u16::from(under) * (255 - alpha);
-            u8::try_from((sum + 127) / 255).unwrap_or(u8::MAX)
-        };
-        Color::rgba(
-            mix(top.r, under.r),
-            mix(top.g, under.g),
-            mix(top.b, under.b),
-            255,
-        )
     }
 
     #[test]

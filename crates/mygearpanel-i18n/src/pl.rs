@@ -35,11 +35,12 @@ pub(crate) const PL: Strings = Strings {
     battery_level,
     battery_not_connected,
     battery_last,
+    low_battery_badge,
     turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
     headset_silent: "Słuchawki nie odpowiadają: są wyłączone, poza zasięgiem albo połączone \
                      z odbiornikiem innego komputera. W tym ostatnim wypadku wyłącz je i włącz \
                      ponownie, gdy tamten komputer jest wyłączony albo jego odbiornik odłączony.",
-    values_kept_by_headset: "ustawienia zapisane w słuchawkach",
+    values_kept_by_headset: "Zapisane w słuchawkach",
     connect_keyboard: "Klawiatura nie jest podłączona.",
     keyboard_asleep: "Klawiatura nie odpowiada: śpi, jest wyłączona, poza zasięgiem, odłączona \
                       albo na innym połączeniu. Naciśnij dowolny klawisz lub sprawdź \
@@ -49,7 +50,7 @@ pub(crate) const PL: Strings = Strings {
     charging_not_told: "Na Bluetooth klawiatura nie podaje, czy się ładuje. Wykres pokaże \
                         ładowanie, gdy poziom wzrośnie.",
     keyboard_restarts: "Klawiatura uruchamia się ponownie…",
-    values_kept_by_keyboard: "ustawienia zapisane w klawiaturze",
+    values_kept_by_keyboard: "Zapisane w klawiaturze",
     keyboard_rate_hint: "Po zmianie klawiatura rozłącza się na około sekundę.",
     high_rate_hint: "Wysoka częstotliwość bardziej obciąża procesor.",
     sleep: "Usypianie",
@@ -334,6 +335,7 @@ pub(crate) const PL: Strings = Strings {
     gallery_tabs: ["Przegląd", "Wydajność", "Podświetlenie", "Przyciski"],
     connection: "Połączenie",
     firmware_and_connection: "Firmware i połączenie",
+    connection_and_settings: "Połączenie i ustawienia",
     receiver: "Odbiornik",
     connection_wireless: "Odbiornik bezprzewodowy",
     connection_bluetooth: "Bluetooth",
@@ -872,6 +874,10 @@ fn gain(tenths: i32) -> String {
 
 fn frequency(hertz: u16) -> String {
     crate::frequency(hertz, ',')
+}
+
+fn low_battery_badge(percent: u8) -> String {
+    format!("Niski poziom, {percent}%")
 }
 
 fn battery_last(percent: u8) -> String {

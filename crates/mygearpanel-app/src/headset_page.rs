@@ -343,7 +343,7 @@ impl<'a> Page<'a> {
         }
         let mut card = Card::new().title(strings.microphone);
         if self.is_mic_muted {
-            card = card.badge(Badge::new(Glyph::MIC_OFF, strings.mic_muted));
+            card = card.badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));
         }
         if let Some(level) = sensitivity {
             card = card.child(self.level(

@@ -170,7 +170,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     tested; `main.rs` hands them to `mygearpanel_win::run_app`. A narrow bar
     has a picture, a short name and the state of each connected device (the selected one is
     filled; a hint has the whole texts) with Settings pinned at the bottom. A device page has
-    the name, a muted line with the connection and battery ("Wireless receiver · 85%"),
+    the name, a muted line with the level of the battery or else the connection, badges for a
+    low battery and a muted microphone,
     per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which
     there are, from what the device
     declares) and one column of cards. `device_page.rs` alone builds it, for every kind of

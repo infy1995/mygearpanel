@@ -166,7 +166,7 @@ mod tests {
         let theme = Theme::dark();
         let card = Card::<u8>::new()
             .title("Microphone")
-            .badge(Badge::new(Glyph::MIC_OFF, "Muted"));
+            .badge(Badge::quiet(Glyph::MIC_OFF, "Muted"));
 
         let (element, canvas) = render(card, Size::new(300.0, 100.0), None);
 
@@ -186,7 +186,7 @@ mod tests {
         };
 
         let plain = measure(&card().into());
-        let with_badge = measure(&card().badge(Badge::new(Glyph::MIC_OFF, "Muted")).into());
+        let with_badge = measure(&card().badge(Badge::quiet(Glyph::MIC_OFF, "Muted")).into());
 
         assert_eq!(plain.height, with_badge.height);
     }
