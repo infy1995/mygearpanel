@@ -332,25 +332,47 @@ impl TestApp {
         panic!("Tab never reached the element");
     }
 
-    /// Returns whether the focus ring is drawn around element `id`.
+    /// Returns whether the focus ring is drawn around element `id`. A value of joined
+    /// choices paints the gap of its ring itself, and has the ring around what it shows of
+    /// itself, inside the room of the trough. A link has it around its wider face.
     fn has_focus(&self, id: WidgetId) -> bool {
-        // The gap, and half of the ring behind it.
-        let away = 1.5 * self.program.theme().metrics.focus_width;
-        let wanted = self
-            .program
-            .root()
-            .find(id)
-            .map(|element| element.rect().inset(-away, -away));
-        let ring = self
-            .painted()
-            .calls()
-            .iter()
-            .rev()
-            .find_map(|call| match call {
-                DrawCall::StrokeRect { rect, .. } => Some(*rect),
-                _ => None,
-            });
-        wanted.is_some() && wanted == ring
+        let theme = self.program.theme();
+        let width = theme.metrics.focus_width;
+        // How far the middle of the gap and of the ring behind it lie from what they frame.
+        let (near, far) = (width / 2.0, 1.5 * width);
+        let Some(rect) = self.program.root().find(id).map(Element::rect) else {
+            return false;
+        };
+        let canvas = self.painted();
+        let calls = canvas.calls();
+        let is_stroke = |call: &DrawCall| matches!(call, DrawCall::StrokeRect { .. });
+        let Some(last) = calls.iter().rposition(is_stroke) else {
+            return false;
+        };
+        let DrawCall::StrokeRect { rect: ring, .. } = calls[last] else {
+            return false;
+        };
+        let gap = match last.checked_sub(1).map(|before| &calls[before]) {
+            Some(DrawCall::StrokeRect { rect, stroke, .. })
+                if stroke.color == theme.colors.control_pressed =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        };
+        let Some(gap) = gap else {
+            // A link has it around its face under the mouse, which is wider than its text.
+            let link = rect.inset(-theme.spacing.xs, 0.0);
+            return ring == rect.inset(-far, -far) || ring == link.inset(-far, -far);
+        };
+        // A value at an end of the trough has its room on that side too.
+        let room = theme.metrics.trough_room;
+        let faces = [(0.0, 0.0), (room, 0.0), (0.0, room), (room, room)];
+        faces.into_iter().any(|(left, right)| {
+            let (width, height) = (rect.width - left - right, rect.height - 2.0 * room);
+            let face = Rect::new(rect.x + left, rect.y + room, width, height);
+            gap == face.inset(-near, -near) && ring == face.inset(-far, -far)
+        })
     }
 
     fn key(&mut self, key: Key) {

@@ -18,7 +18,7 @@ look comes from the layout and the palette, not from decoration:
 - a sidebar with the devices on the left, Settings pinned at its bottom;
 - one column of borderless cards on a slightly lighter surface, each with its
   semibold title inside;
-- separate buttons for a choice, capsules for tabs;
+- the values of a choice joined into one control, capsules for tabs;
 - neutral greys, with a nearly white accent for what is chosen. Strong color belongs to
   the lights of the devices and to states with a meaning.
 
@@ -39,7 +39,7 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 | ----- | ------- |
 | `sidebar`, `background`, `surface` | the sidebar rail and the window in one tone, with a `line` between them, and cards a step lighter. Content sits on `surface`; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `control_pressed` pressed |
-| `control`, `control_hover`, `control_pressed` | things the user operates on a card. A choice rests on `control`, and so does a primary button that is disabled. A `Banner` has the same color, and only its icon tells a warning from a note. Tiles, and choices with a picture of colors, rest on `control_pressed` and are lighter (`control`) while chosen. Secondary buttons, fields, links and a switch that is off have no fill until the mouse is on them. `control` is also the selected tab and the selected sidebar item, and the cap of a key in a line. `control_pressed` is also the trough of a `ProgressBar` and of the rows of a `TimeLine`; what fills them is `text_muted` |
+| `control`, `control_hover`, `control_pressed` | things the user operates on a card. A separate button of a choice rests on `control`, and so does a primary button that is disabled. The values of joined `Choices` lie in a trough of `control_pressed`, have no fill until the mouse is on them (`control_hover`) and are `control` while pressed. A `Banner` has the same color, and only its icon tells a warning from a note. Tiles, and choices with a picture of colors, rest on `control_pressed` and are lighter (`control`) while chosen. Secondary buttons, fields, links and a switch that is off have no fill until the mouse is on them. `control` is also the selected tab and the selected sidebar item, and the cap of a key in a line. `control_pressed` is also the trough of a `ProgressBar` and of the rows of a `TimeLine`; what fills them is `text_muted` |
 | `track` | the unfilled part of sliders and gauges |
 | `scroll_bar` | the scroll bar at rest; `text_muted` on a `track` under the mouse |
 | `control_outline` | the thin outline of a control without a fill: secondary buttons, fields and a switch that is off; cards never use it. While such a control is disabled the outline is `line` |
@@ -64,7 +64,7 @@ semibold name.
 What shows a color of a device is never filled when it is picked either. It gets a ring of 2 DIPs in
 `focus`, `text_muted` while it is disabled: inside the edge of a lit key, otherwise outside with
 a gap of 2 DIPs in `background`, or the ring would melt into a white light. The ring of the
-keyboard focus has such a gap too and lies outside all of them.
+keyboard focus has such a gap too and lies outside all of them. Its gap shows what is behind; a value of joined choices paints it in `control_pressed`, so the ring does not melt into the chosen value beside it.
 A state is never shown by color alone: add an icon or a word.
 
 ## Typography
@@ -226,7 +226,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   much of it is done. The card with the last charges is there once one of them is over.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between sidebar items; `S`
-  between a title and its controls and between the buttons of a choice; `M`
+  between a title and its controls and between separate buttons of a choice; `M`
   between controls inside a card and between cards; `L` inside a card
   (padding) and between the header, the tabs and the cards; `Xxl` and `Xl`
   for the page margin. Use the same step for the same job on every page.
@@ -243,7 +243,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 
 | Need | Widget |
 | ---- | ------ |
-| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window. `Choices::samples` puts a small smooth picture of colors before each label, for ready colors, the direction of a blend and which color of an effect is changed; those wrap. More than one row of them, such as the functions of a keyboard: `Choices::columns`, all equally wide. In a row that a page puts together by itself (keys held together with another one, pairs of keys): `ChoiceButton`, never a `Button` that is primary while chosen |
+| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`: the values joined into one control, side by side in a shared trough that does not wrap, so all labels must fit the smallest window in every language. Icons (`Choices::icons`) make them separate buttons, in one line. A choice whose values need more than one line is made of separate `ChoiceButton`s, never of several troughs, which would look like several settings. `Choices::samples` puts a small smooth picture of colors before each label, for ready colors, the direction of a blend and which color of an effect is changed; those wrap. More than one row of them, such as the functions of a keyboard: `Choices::columns`, all equally wide. In a row that a page puts together by itself (keys held together with another one, pairs of keys): `ChoiceButton`, never a `Button` that is primary while chosen |
 | parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). What stands at its right end keeps its place, so no button moves when it comes |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
 | what kind of thing something is, where a picture helps to find it | `Tiles`: equally wide, the glyph or a small drawing (`Tile::map`) over a short name. The drawing of a lighting effect is the whole keyboard in the colors of the effect, not a strip of colors; it moves only while the user points at its tile. Colors that pass into each other are one shape (`Canvas::fill_blend`), never single squares. `Tile::spans` draws rows of spans along one time instead, for choices that differ in what happens one thing after another: the rows of what is held are quiet, the result stands apart in the accent color. Still, never moving. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts half as many again in a row where they stay readable |

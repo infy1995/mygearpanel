@@ -417,6 +417,8 @@ pub struct Metrics {
     pub border_width: f32,
     /// The keyboard focus ring.
     pub focus_width: f32,
+    /// Room of the trough around the values of joined choices.
+    pub trough_room: f32,
     /// Height of buttons, segments and tabs.
     pub control_height: f32,
     /// Horizontal padding inside buttons, segments and tabs.
@@ -591,6 +593,7 @@ impl Theme {
             metrics: Metrics {
                 border_width: 1.0,
                 focus_width: 2.0,
+                trough_room: 2.0,
                 control_height: 32.0,
                 control_padding: 14.0,
                 content_max_width: 760.0,

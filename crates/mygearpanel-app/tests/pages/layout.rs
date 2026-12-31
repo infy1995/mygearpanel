@@ -6,12 +6,15 @@
 
 use std::collections::HashSet;
 
-use mygearpanel_app::app::{self, Model, Msg, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use mygearpanel_app::app::{self, Model, Msg, Page, WINDOW_MIN_SIZE, WINDOW_SIZE};
+use mygearpanel_app::key_editor::KeysMsg;
+use mygearpanel_app::preferences::Preferences;
+use mygearpanel_app::sample::{SampleState, devices_in, steps_in};
 use mygearpanel_core::{PollingRate, Setting};
 use mygearpanel_i18n::Language;
-use mygearpanel_ui::canvas::{DrawCall, TextAlign, TextStyle};
+use mygearpanel_ui::canvas::{DrawCall, Fill, TextAlign, TextStyle};
 use mygearpanel_ui::element::{Draw, Interaction, State as ElementState};
-use mygearpanel_ui::widget::{Button, Card, Icon, Label};
+use mygearpanel_ui::widget::{Button, Card, Choices, Icon, Label};
 use mygearpanel_ui::{
     Align, Canvas, Element, Glyph, Length, Program, RecordingCanvas, Rect, Size, TextMeasure,
     TextRole, Theme,
@@ -659,4 +662,174 @@ fn mouse_page_fits_the_width_of_the_smallest_window_with_every_rate() {
             }
         }
     }
+}
+
+/// How many tabs the page of a device has at most.
+const TABS: usize = 11;
+
+/// Returns whether `element` is the trough of joined choices: a row that fills itself
+/// with the color of the trough behind its values.
+fn is_trough(element: &Element<Msg>, theme: &Theme) -> bool {
+    !element.children().is_empty()
+        && (element.rect().height - theme.metrics.control_height).abs() < TOLERANCE
+        && first_fill(element, theme)
+            == Some((element.rect(), Fill::Solid(theme.colors.control_pressed)))
+}
+
+/// Returns what `element` fills first, if that is how it begins to paint.
+fn first_fill(element: &Element<Msg>, theme: &Theme) -> Option<(Rect, Fill)> {
+    let mut canvas = RecordingCanvas::new();
+    element.paint(&mut canvas, theme, &Interaction::default());
+    match canvas.calls().first() {
+        Some(DrawCall::FillRect { rect, fill, .. }) => Some((*rect, *fill)),
+        _ => None,
+    }
+}
+
+/// Collects how many troughs lie in `element` and those that reach out of `room`: the
+/// inside of the padding of the card around them, or the window where there is none.
+fn troughs(element: &Element<Msg>, room: Rect, theme: &Theme, found: &mut (usize, Vec<String>)) {
+    let rect = element.rect();
+    let surface = Fill::Solid(theme.colors.surface);
+    let room = match first_fill(element, theme) {
+        Some((filled, fill)) if filled == rect && fill == surface => {
+            rect.inset(theme.spacing.l, theme.spacing.l)
+        }
+        _ => room,
+    };
+    if is_trough(element, theme) {
+        found.0 += 1;
+        if !contains(room, shrunk(rect)) {
+            let room = describe_rect(room);
+            found
+                .1
+                .push(format!("{} in {room}", describe(element, theme)));
+        }
+    }
+    // One choice that takes two lines looks like two settings: nothing but a trough right
+    // above nothing but a trough.
+    let lone_trough = |element: &Element<Msg>| match element.children() {
+        [only] => is_trough(only, theme),
+        _ => false,
+    };
+    for pair in element.children().windows(2) {
+        if lone_trough(&pair[0]) && lone_trough(&pair[1]) && pair[1].rect().y > pair[0].rect().y {
+            let [first, second] = [&pair[0], &pair[1]].map(|one| describe(one, theme));
+            found
+                .1
+                .push(format!("{first} over {second}: one choice in two troughs"));
+        }
+    }
+    for child in element.children() {
+        troughs(child, room, theme, found);
+    }
+}
+
+/// Returns the pages with every sample device, on each of its tabs.
+fn sample_pages(language: Language) -> Vec<(String, Model)> {
+    let mut pages = Vec::new();
+    for state in SampleState::ALL {
+        for tab in 0..TABS {
+            let mut model = Model::new(Page::Main, language, Vec::new(), Preferences::default());
+            app::update(&mut model, Msg::DevicesChanged(devices_in(state)));
+            app::update(&mut model, Msg::SelectTab(tab));
+            for step in steps_in(state) {
+                app::update(&mut model, step);
+            }
+            if state == SampleState::KeyboardWheel {
+                // No state shows what a press of the wheel does.
+                let mut pressing = model.clone();
+                app::update(&mut pressing, Msg::Keys(KeysMsg::ShowPressing(true)));
+                pages.push((format!("{} pressing, tab {tab}", state.name()), pressing));
+            }
+            pages.push((format!("{} tab {tab}", state.name()), model));
+        }
+    }
+    pages
+}
+
+#[test]
+fn check_finds_joined_choices_wider_than_their_card() {
+    let theme = Theme::dark();
+    let found = |width: f32| {
+        let names =
+            ["a long name of a value"; 4].map(|name| (name.to_owned(), Msg::DismissProblem));
+        let card = Card::new().child(Choices::new(names, 0));
+        let mut root: Element<Msg> =
+            Element::row(vec![Element::from(card).width(Length::Fixed(width))]);
+        root.layout(
+            Rect::new(0.0, 0.0, 1000.0, 400.0),
+            &mut RecordingCanvas::new(),
+            &theme,
+        );
+        let mut found = (0, Vec::new());
+        troughs(
+            &root,
+            Rect::new(0.0, 0.0, 1000.0, 400.0),
+            &theme,
+            &mut found,
+        );
+        (found.0, found.1.len())
+    };
+
+    assert_eq!(found(900.0), (1, 0));
+    assert_eq!(found(300.0), (1, 1));
+}
+
+#[test]
+fn check_finds_one_choice_in_two_troughs() {
+    let theme = Theme::dark();
+    let choices = |names: [&str; 2]| {
+        let options = names.map(|name| (name.to_owned(), Msg::DismissProblem));
+        Element::from(Choices::new(options, 0))
+    };
+    let found = |second: Vec<Element<Msg>>| {
+        let mut rows = vec![choices(["a", "b"])];
+        rows.extend(second);
+        let mut root = Element::column(rows);
+        let window = Rect::new(0.0, 0.0, 400.0, 400.0);
+        root.layout(window, &mut RecordingCanvas::new(), &theme);
+        let mut found = (0, Vec::new());
+        troughs(&root, window, &theme, &mut found);
+        found.1.len()
+    };
+
+    assert_eq!(found(vec![choices(["c", "d"])]), 1);
+    assert_eq!(
+        found(vec![Label::new("name").into(), choices(["c", "d"])]),
+        0
+    );
+}
+
+#[test]
+fn joined_choices_take_one_line_inside_their_card_in_every_language_and_window_size() {
+    let theme = Theme::dark();
+    let mut count = 0;
+    let mut problems = std::collections::BTreeMap::new();
+    for language in Language::ALL {
+        let named = states(language)
+            .into_iter()
+            .map(|state| (state.name.to_owned(), state.model));
+        for (name, model) in named.chain(sample_pages(language)) {
+            for window in WINDOWS {
+                let program = shown(&model, window);
+                let mut found = (0, Vec::new());
+                // A page scrolls down, so only the sides of the window bound it.
+                let room = Rect::new(0.0, 0.0, window.width, f32::INFINITY);
+                troughs(program.root(), room, &theme, &mut found);
+                count += found.0;
+                for problem in found.1 {
+                    let place = format!("{name}, {}x{}", window.width, window.height);
+                    let values = problem.split(" at (").next().unwrap_or_default().to_owned();
+                    problems
+                        .entry((format!("{language:?}"), values))
+                        .or_insert(format!("{place}: {problem}"));
+                }
+            }
+        }
+    }
+
+    assert!(count > 0, "no joined choices found");
+    let list: Vec<String> = problems.into_values().collect();
+    assert!(list.is_empty(), "{}", list.join("\n"));
 }

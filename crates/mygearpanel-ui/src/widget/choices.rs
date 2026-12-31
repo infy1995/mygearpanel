@@ -7,10 +7,15 @@ use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::color_sample;
 use crate::widget::face::FramedFace;
+use crate::widget::ring::{paint_gap, paint_outer_ring};
 
-/// Buttons side by side, each as wide as its label; at most one is chosen.
+/// Values side by side, each as wide as its label; at most one is chosen.
 ///
-/// Clicking a button sends its message; the app then shows the new choice.
+/// Plain choices are joined into one control: the values lie in a shared trough, which is
+/// exactly as wide as they are and does not wrap. Choices with [icons](Choices::icons),
+/// [samples](Choices::samples) or in [columns](Choices::columns) are buttons of their own.
+///
+/// Clicking a value sends its message; the app then shows the new choice.
 /// Disabled choices ([`Choices::enabled`]) keep the chosen one visible and
 /// send nothing.
 #[derive(Debug, Clone)]
@@ -25,7 +30,7 @@ pub struct Choices<Msg> {
 }
 
 impl<Msg> Choices<Msg> {
-    /// Creates buttons for `options` (label and message each), with option
+    /// Creates choices of `options` (label and message each), with option
     /// `selected` (an index into `options`) chosen. An index past the end
     /// chooses none, e.g. for a value between the options.
     pub fn new(options: impl IntoIterator<Item = (String, Msg)>, selected: usize) -> Self {
@@ -91,11 +96,17 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
         let icons = choices.icons;
         let mut samples = choices.samples;
         let wraps = !samples.is_empty();
+        let is_joined = !wraps && columns.is_none() && icons.iter().all(Option::is_none);
+        let count = choices.options.len();
         let buttons = choices
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (label, msg))| {
+                let joined = is_joined.then(|| Joined {
+                    first: index == 0,
+                    last: index + 1 == count,
+                });
                 let key = label.clone();
                 let button = Self::leaf(Choice {
                     label,
@@ -103,6 +114,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                     sample: samples.get_mut(index).map(std::mem::take),
                     selected: index == selected,
                     enabled,
+                    joined,
                 })
                 .key(key);
                 let button = if once_per_press {
@@ -122,13 +134,19 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 Self::grid(columns, Space::S, buttons.collect()).spacing(Space::S)
             }
             None if wraps => Self::wrapping_row(buttons.collect()).spacing(Space::S),
+            None if is_joined => {
+                // The outer row keeps the trough as wide as its values where the
+                // choices are stretched.
+                let values = Self::row(buttons.collect()).background(Trough);
+                Self::row(vec![values])
+            }
             None => Self::row(buttons.collect()).spacing(Space::S),
         }
     }
 }
 
 /// One button of a row that a page puts together by itself, looking like those of
-/// [`Choices`], which are the first thing to use. A [`Button`](crate::widget::Button) is
+/// [`Choices`] with [icons](Choices::icons); `Choices` are the first thing to use. A [`Button`](crate::widget::Button) is
 /// for actions.
 ///
 /// A button without a message ([`ChoiceButton::on_click`]) is shown disabled.
@@ -148,6 +166,7 @@ impl<Msg> ChoiceButton<Msg> {
                 sample: None,
                 selected: is_chosen,
                 enabled: false,
+                joined: None,
             },
             on_click: None,
         }
@@ -225,6 +244,46 @@ impl<Msg: 'static> From<Toggles<Msg>> for Element<Msg> {
     }
 }
 
+/// The trough that the values of joined [`Choices`] lie in.
+#[derive(Debug, Clone, Copy)]
+struct Trough;
+
+impl Draw for Trough {
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
+        let fill = Fill::Solid(theme.colors.control_pressed);
+        canvas.fill_rect(rect, theme.radii.medium, fill);
+    }
+}
+
+/// Which ends of the trough a value of joined choices is at.
+#[derive(Debug, Clone, Copy)]
+struct Joined {
+    first: bool,
+    last: bool,
+}
+
+impl Joined {
+    /// Returns the room of the trough left and right of the value.
+    fn room(self, theme: &Theme) -> (f32, f32) {
+        let room = theme.metrics.trough_room;
+        let at = |is_end| if is_end { room } else { 0.0 };
+        (at(self.first), at(self.last))
+    }
+
+    /// Returns the part of `rect` that the value shows itself in: the room of the trough
+    /// stays around it, but all of `rect` is clicked.
+    fn face(self, rect: Rect, theme: &Theme) -> Rect {
+        let (left, right) = self.room(theme);
+        let above = theme.metrics.trough_room;
+        Rect::new(
+            rect.x + left,
+            rect.y + above,
+            rect.width - left - right,
+            rect.height - 2.0 * above,
+        )
+    }
+}
+
 /// What one button of [`Choices`] or [`Toggles`], or a [`ChoiceButton`], looks like.
 #[derive(Debug, Clone)]
 struct Choice {
@@ -233,6 +292,8 @@ struct Choice {
     sample: Option<Vec<Vec<Color>>>,
     selected: bool,
     enabled: bool,
+    /// Set for a value on the trough of joined choices.
+    joined: Option<Joined>,
 }
 
 impl Choice {
@@ -274,6 +335,33 @@ impl Choice {
         })
     }
 
+    /// Returns the fill of a value on the trough, which has none while it rests.
+    fn joined_background(&self, theme: &Theme, state: State) -> Option<Color> {
+        let colors = &theme.colors;
+        match (self.selected, state.pressed, state.hovered) {
+            (true, ..) => Some(self.background(theme, state)),
+            (false, true, _) => Some(colors.control),
+            (false, false, true) => Some(colors.control_hover),
+            (false, false, false) => None,
+        }
+    }
+
+    /// Paints a value of joined choices on `rect`.
+    fn paint_joined(
+        &self,
+        joined: Joined,
+        rect: Rect,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+        state: State,
+    ) {
+        let face = joined.face(rect, theme);
+        if let Some(color) = self.joined_background(theme, state) {
+            canvas.fill_rect(face, theme.radii.small, Fill::Solid(color));
+        }
+        canvas.text(&self.label, face, &self.text_style(theme));
+    }
+
     /// Returns the fill of a button without such a picture; disabled choices have no
     /// message, so they are never hovered or pressed.
     const fn background(&self, theme: &Theme, state: State) -> Color {
@@ -301,13 +389,18 @@ impl Draw for Choice {
         let style = theme.text_style(TextRole::ControlSelected);
         let label = text.measure_text(&self.label, &style, f32::INFINITY);
         let metrics = &theme.metrics;
+        let (left, right) = self.joined.map_or((0.0, 0.0), |joined| joined.room(theme));
         Size::new(
-            label.width + self.icon_width(theme) + 2.0 * metrics.control_padding,
+            label.width + self.icon_width(theme) + 2.0 * metrics.control_padding + left + right,
             metrics.control_height,
         )
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
+        if let Some(joined) = self.joined {
+            self.paint_joined(joined, rect, canvas, theme, state);
+            return;
+        }
         let background = if let Some(face) = self.framed() {
             face.paint(rect, canvas, theme, state);
             face.fill(state, theme)
@@ -345,12 +438,25 @@ impl Draw for Choice {
         let (_, label) = rect.split_left(icon_width);
         canvas.text(&self.label, label, &style);
     }
+
+    fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        let color = theme.colors.focus;
+        let Some(joined) = self.joined else {
+            paint_outer_ring(rect, theme.radii.medium, color, canvas, theme);
+            return;
+        };
+        // The gap is painted, or the ring would melt into a chosen neighbor.
+        let (face, radius) = (joined.face(rect, theme), theme.radii.small);
+        paint_gap(face, radius, theme.colors.control_pressed, canvas, theme);
+        paint_outer_ring(face, radius, color, canvas, theme);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::canvas::{BlendWay, DrawCall, FontWeight, RecordingCanvas};
+    use crate::geometry::Point;
     use crate::widget::test_support::{Look, Touch, assert_looks, look, message_at, render};
 
     const SIZE: Size = Size::new(400.0, 32.0);
@@ -374,7 +480,12 @@ mod tests {
 
     fn rects(selected: usize) -> Vec<Rect> {
         let (element, _) = render(dpi_choices(selected), SIZE, None);
-        element.children().iter().map(Element::rect).collect()
+        values(&element).iter().map(Element::rect).collect()
+    }
+
+    /// Returns the values of joined choices, which lie in the row on the trough.
+    fn values<Msg>(element: &Element<Msg>) -> &[Element<Msg>] {
+        element.children()[0].children()
     }
 
     #[test]
@@ -384,25 +495,20 @@ mod tests {
             (dpi_choices(2).once_per_press(), true),
         ] {
             let element = Element::from(choices);
-            let mut buttons = element.children().iter();
+            let mut buttons = values(&element).iter();
             assert!(buttons.all(|button| button.is_once_per_press() == expected));
         }
     }
 
     #[test]
-    fn choices_fill_only_the_chosen_button_with_accent() {
+    fn choices_fill_only_the_chosen_value_with_accent_on_the_trough() {
         let colors = Theme::dark().colors;
 
         let (_, canvas) = render(dpi_choices(2), SIZE, None);
 
         assert_eq!(
             canvas.fill_colors(),
-            [
-                colors.control,
-                colors.control,
-                colors.accent,
-                colors.control
-            ]
+            [colors.control_pressed, colors.accent]
         );
         assert_eq!(canvas.texts(), ["400", "800", "1600", "3200"]);
     }
@@ -418,7 +524,7 @@ mod tests {
     #[test]
     fn choices_click_sends_message_of_button() {
         let (element, _) = render(dpi_choices(2), SIZE, None);
-        let last = element.children()[3].rect().center();
+        let last = values(&element)[3].rect().center();
 
         assert_eq!(message_at(&element, last), Some(3200));
     }
@@ -428,10 +534,13 @@ mod tests {
         let colors = Theme::dark().colors;
 
         let (element, canvas) = render(dpi_choices(3).enabled(false), SIZE, None);
-        let last = element.children()[3].rect().center();
+        let last = values(&element)[3].rect().center();
 
         assert_eq!(message_at(&element, last), None);
-        assert_eq!(canvas.fill_colors()[3], colors.selected_disabled);
+        assert_eq!(
+            canvas.fill_colors(),
+            [colors.control_pressed, colors.selected_disabled]
+        );
     }
 
     #[test]
@@ -509,7 +618,11 @@ mod tests {
 
         assert_eq!(glyphs(&canvas), [Glyph::PLAY]);
         let widths = |rects: Vec<Rect>| rects.iter().map(|rect| rect.width).collect::<Vec<_>>();
-        let plain = widths(rects(0));
+        // The joined values at the ends have the room of the trough too.
+        let room = Theme::dark().metrics.trough_room;
+        let mut plain = widths(rects(0));
+        plain[0] -= room;
+        plain[3] -= room;
         let shown = widths(element.children().iter().map(Element::rect).collect());
         assert_eq!(
             [shown[0], shown[2], shown[3]],
@@ -562,11 +675,12 @@ mod tests {
     }
 
     #[test]
-    fn choice_button_looks_and_measures_like_one_of_the_choices() {
+    fn choice_button_looks_and_measures_like_one_of_the_choices_with_icons() {
         for is_chosen in [false, true] {
             for enabled in [false, true] {
-                let choices = Choices::new([("A and D".to_owned(), 7)], usize::from(!is_chosen));
-                let button = ChoiceButton::new("A and D", is_chosen);
+                let choices = Choices::new([("A and D".to_owned(), 7)], usize::from(!is_chosen))
+                    .icons([Some(Glyph::PLAY)]);
+                let button = ChoiceButton::new("A and D", is_chosen).icon(Glyph::PLAY);
                 let button = if enabled { button.on_click(7) } else { button };
 
                 let (row, expected) = render(choices.enabled(enabled), SIZE, None);
@@ -585,22 +699,178 @@ mod tests {
 
         let (_, canvas) = render(dpi_choices(4), SIZE, None);
 
-        assert_eq!(canvas.fill_colors(), [theme.colors.control; 4]);
+        assert_eq!(canvas.fill_colors(), [theme.colors.control_pressed]);
+    }
+
+    #[test]
+    fn joined_choices_lie_side_by_side_in_a_trough_as_wide_as_they_are() {
+        let theme = Theme::dark();
+        let (element, canvas) = render(dpi_choices(1), SIZE, None);
+
+        let trough = element.children()[0].rect();
+        let values = rects(1);
+        assert_eq!(trough.height, theme.metrics.control_height);
+        assert!(
+            values
+                .iter()
+                .all(|value| (value.height - trough.height).abs() < 0.01)
+        );
+        assert_eq!(values[0].x, trough.x);
+        assert_eq!(values[3].right(), trough.right());
+        for pair in values.windows(2) {
+            assert_eq!(pair[0].right(), pair[1].x, "{values:?}");
+        }
+        let DrawCall::FillRect { rect, radius, .. } = &canvas.calls()[0] else {
+            panic!("{:?}", canvas.calls());
+        };
+        assert_eq!((*rect, *radius), (trough, theme.radii.medium));
+    }
+
+    #[test]
+    fn joined_choices_keep_two_dips_of_the_trough_around_the_values() {
+        let theme = Theme::dark();
+        let filled = |selected: usize| {
+            let (_, canvas) = render(dpi_choices(selected), SIZE, None);
+            let calls = canvas.calls().iter();
+            let fills = calls.filter_map(|call| match call {
+                DrawCall::FillRect { rect, radius, .. } => Some((*rect, *radius)),
+                _ => None,
+            });
+            fills.collect::<Vec<_>>()[1]
+        };
+        let trough = {
+            let (element, _) = render(dpi_choices(0), SIZE, None);
+            element.children()[0].rect()
+        };
+
+        let [(first, radius), (last, _)] = [filled(0), filled(3)];
+
+        assert_eq!(radius, theme.radii.small);
+        assert_eq!((first.x, first.y), (trough.x + 2.0, trough.y + 2.0));
+        assert_eq!(first.height, 28.0);
+        assert_eq!(last.right(), trough.right() - 2.0);
+    }
+
+    #[test]
+    fn joined_choices_click_over_their_whole_height_and_both_ends() {
+        let (element, _) = render(dpi_choices(1), SIZE, None);
+        let trough = element.children()[0].rect();
+
+        for y in [trough.y + 0.5, trough.bottom() - 0.5] {
+            assert_eq!(
+                message_at(&element, Point::new(trough.x + 0.5, y)),
+                Some(400)
+            );
+            assert_eq!(
+                message_at(&element, Point::new(trough.right() - 0.5, y)),
+                Some(3200)
+            );
+        }
+    }
+
+    #[test]
+    fn joined_choices_look_different_in_every_state() {
+        let colors = Theme::dark().colors;
+        let shown = |selected: bool, enabled, touch| {
+            let choices = Choices::new([("Sunset".to_owned(), 0)], usize::from(!selected));
+            look(choices.enabled(enabled), SIZE, touch)
+        };
+        let expected = |fill: Option<Color>, text, weight| Look {
+            fills: [Some(colors.control_pressed), fill]
+                .into_iter()
+                .flatten()
+                .collect(),
+            outlines: Vec::new(),
+            texts: vec![(text, weight)],
+        };
+        let (regular, semibold) = (FontWeight::Regular, FontWeight::Semibold);
+
+        assert_looks(&[
+            (
+                "rest",
+                shown(false, true, Touch::No),
+                expected(None, colors.text, regular),
+            ),
+            (
+                "hovered",
+                shown(false, true, Touch::Hovered),
+                expected(Some(colors.control_hover), colors.text, regular),
+            ),
+            (
+                "pressed",
+                shown(false, true, Touch::Pressed),
+                expected(Some(colors.control), colors.text, regular),
+            ),
+            (
+                "chosen",
+                shown(true, true, Touch::No),
+                expected(Some(colors.accent), colors.text_on_accent, semibold),
+            ),
+            (
+                "chosen, hovered",
+                shown(true, true, Touch::Hovered),
+                expected(Some(colors.accent_hover), colors.text_on_accent, semibold),
+            ),
+            (
+                "chosen, pressed",
+                shown(true, true, Touch::Pressed),
+                expected(Some(colors.accent_pressed), colors.text_on_accent, semibold),
+            ),
+            (
+                "disabled",
+                shown(false, false, Touch::No),
+                expected(None, colors.text_muted, regular),
+            ),
+            (
+                "disabled, chosen",
+                shown(true, false, Touch::No),
+                expected(Some(colors.selected_disabled), colors.text, semibold),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn joined_choices_paint_the_gap_of_the_focus_ring_in_the_color_of_the_trough() {
+        let theme = Theme::dark();
+        let (element, _) = render(dpi_choices(1), SIZE, None);
+        let value = &values(&element)[0];
+        let mut canvas = RecordingCanvas::new();
+
+        value.paint_focus(&mut canvas, &theme);
+
+        let face = value.rect().inset(2.0, 2.0);
+        let face = Rect::new(face.x, face.y, face.width + 2.0, face.height);
+        let rings: Vec<_> = canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::StrokeRect { rect, stroke, .. } => Some((*rect, stroke.color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rings,
+            [
+                (face.inset(-1.0, -1.0), theme.colors.control_pressed),
+                (face.inset(-3.0, -3.0), theme.colors.focus),
+            ]
+        );
     }
 
     /// Returns what the only button looks like, without its picture.
     fn choice_look(selected: bool, with_sample: bool, enabled: bool, touch: Touch) -> Look {
-        let choices = Choices::new([("Sunset".to_owned(), 0)], usize::from(!selected));
-        let choices = if with_sample {
-            choices.samples([vec![vec![Color::from_hex(0xFF_00_00)]]])
-        } else {
-            choices
-        };
+        if !with_sample {
+            let button = ChoiceButton::new("Sunset", selected);
+            let button = if enabled { button.on_click(0) } else { button };
+            return look(Element::row(vec![button.into()]), SIZE, touch);
+        }
+        let choices = Choices::new([("Sunset".to_owned(), 0)], usize::from(!selected))
+            .samples([vec![vec![Color::from_hex(0xFF_00_00)]]]);
         look(choices.enabled(enabled), SIZE, touch)
     }
 
     #[test]
-    fn choices_look_different_in_every_state() {
+    fn choice_buttons_look_different_in_every_state() {
         let colors = Theme::dark().colors;
         let shown = |selected, touch| choice_look(selected, false, true, touch);
         let expected = |fill, text, weight| Look {

@@ -46,7 +46,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
 use crate::raw_key::{RawKey, RawKeys};
 use crate::theme::{Color, Space, Theme};
-use crate::widget::ScrollBar;
+use crate::widget::{ScrollBar, paint_outer_ring};
 
 /// How much space an element takes along one axis.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -482,6 +482,12 @@ pub trait Draw {
 
     /// Paints into `rect`, looking the way `state` asks for.
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State);
+
+    /// Paints the ring of the keyboard focus for a leaf that has the focus. A leaf that
+    /// shows itself in a part of `rect` only puts the ring around that part.
+    fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        paint_outer_ring(rect, theme.radii.medium, theme.colors.focus, canvas, theme);
+    }
 
     /// Goes to the picture that belongs to `time` after the start of the app,
     /// for elements that move. Returns how long it stays; `None` when nothing
@@ -1252,6 +1258,17 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn rect(&self) -> Rect {
         self.rect
+    }
+
+    /// Paints the ring of the keyboard focus around the element.
+    pub(crate) fn paint_focus(&self, canvas: &mut dyn Canvas, theme: &Theme) {
+        match &self.content {
+            Content::Leaf(draw) => draw.paint_focus(self.rect, canvas, theme),
+            Content::Stack(_) => {
+                let color = theme.colors.focus;
+                paint_outer_ring(self.rect, theme.radii.medium, color, canvas, theme);
+            }
+        }
     }
 
     /// Returns the children of a stack (none for a leaf).

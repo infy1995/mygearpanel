@@ -3,9 +3,11 @@
 use mygearpanel_app::app::{HelpTopic, Msg};
 use mygearpanel_app::key_editor::KeysMsg;
 use mygearpanel_app::macros::{Macro, PlayMode};
+use mygearpanel_app::sample::{SampleState, StoredMacroState, devices_in, steps_in};
 use mygearpanel_core::{PartId, PlayCount};
 use mygearpanel_i18n::Language;
-use mygearpanel_ui::Key;
+use mygearpanel_ui::canvas::{DrawCall, Fill};
+use mygearpanel_ui::{Key, Rect};
 
 use super::{LARGE_WINDOW, TestApp, WINDOWS, app_with_macro, click_help, explanation, sender};
 
@@ -129,4 +131,45 @@ fn macro_help_tells_of_the_rules_of_games_and_moves_nothing() {
     assert_eq!(app.page_height(), height);
     app.key(Key::Escape);
     assert_eq!(app.model().open_help, None);
+}
+
+/// Each way to play is a button of its own, not a choice on a trough of its own.
+#[test]
+fn macro_modes_are_buttons_at_full_height_without_a_trough() {
+    let (with_macro, _) = app_with_macro();
+    let stored = SampleState::KeyboardStoredMacro(StoredMacroState::Saved);
+    let mut with_stored = TestApp::new(devices_in(stored));
+    for step in steps_in(stored) {
+        with_stored.worker(step);
+    }
+    for mut app in [with_macro, with_stored] {
+        app.program.resize(LARGE_WINDOW, &mut app.canvas);
+        let colors = &app.program.theme().colors;
+        let root = app.program.root();
+        let places: Vec<Rect> = root
+            .clickable_ids()
+            .into_iter()
+            .filter(|&id| matches!(root.message(id), Some(Msg::Keys(KeysMsg::SetMode(_)))))
+            .map(|id| root.find(id).expect("a clickable of this tree").rect())
+            .collect();
+        assert!(places.len() > 1, "{places:?}");
+
+        let canvas = app.painted();
+        let fills: Vec<(Rect, Fill)> = canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::FillRect { rect, fill, .. } => Some((*rect, *fill)),
+                _ => None,
+            })
+            .collect();
+        for place in places {
+            let faces = [colors.control, colors.accent].map(|color| (place, Fill::Solid(color)));
+            assert!(faces.iter().any(|face| fills.contains(face)), "{place:?}");
+            let trough = Fill::Solid(colors.control_pressed);
+            let on_trough =
+                |&(rect, fill): &(Rect, Fill)| fill == trough && rect.intersection(place).is_some();
+            assert!(!fills.iter().any(on_trough), "{place:?}");
+        }
+    }
 }

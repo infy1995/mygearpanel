@@ -30,7 +30,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
 use crate::raw_key::RawKey;
 use crate::theme::Theme;
-use crate::widget::{ScrollBar, paint_outer_ring, ring_reach};
+use crate::widget::{ScrollBar, ring_reach};
 
 /// How far one notch of the mouse wheel scrolls, in DIPs.
 const WHEEL_STEP: f32 = 48.0;
@@ -1128,8 +1128,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             let reach = ring_reach(&self.theme);
             canvas.push_clip(view.inset(-reach, -reach));
         }
-        let (rect, radius) = (element.rect(), self.theme.radii.medium);
-        paint_outer_ring(rect, radius, self.theme.colors.focus, canvas, &self.theme);
+        element.paint_focus(canvas, &self.theme);
         if view.is_some() {
             canvas.pop_clip();
         }
@@ -2685,6 +2684,43 @@ mod tests {
             Some(DrawCall::StrokeRect { rect, stroke, .. })
                 if *rect == place.inset(-3.0, -3.0) && (stroke.width - 2.0).abs() < 0.01
         ));
+    }
+
+    #[test]
+    fn program_puts_the_focus_ring_of_a_joined_value_around_its_face_with_a_painted_gap() {
+        let theme = Theme::dark();
+        let view = |(): &()| {
+            let values = ["one", "two", "three"].map(|name| (name.to_owned(), ()));
+            Element::column(vec![crate::widget::Choices::new(values, 0).into()])
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new((), |(), ()| (), view, theme.clone());
+        program.resize(Size::new(400.0, 100.0), &mut text);
+        // The second value, next to the chosen one.
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        program.handle(InputEvent::Key(Key::Tab), &mut text);
+        let mut canvas = RecordingCanvas::new();
+
+        program.paint(&mut canvas);
+
+        let trough = &program.root().children()[0].children()[0];
+        let value = trough.children()[1].rect();
+        let face = Rect::new(value.x, value.y + 2.0, value.width, 28.0);
+        let calls = canvas.calls();
+        let frame: Vec<_> = calls[calls.len() - 2..]
+            .iter()
+            .map(|call| match call {
+                DrawCall::StrokeRect { rect, stroke, .. } => (*rect, stroke.color),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            frame,
+            [
+                (face.inset(-1.0, -1.0), theme.colors.control_pressed),
+                (face.inset(-3.0, -3.0), theme.colors.focus),
+            ]
+        );
     }
 
     #[test]
