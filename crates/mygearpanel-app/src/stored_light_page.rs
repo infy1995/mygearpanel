@@ -32,7 +32,8 @@ use crate::effects::stored::StoredScene;
 use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::keyboard_page::{
-    DEFAULT_STATIC_COLOR, Drawing, LightsView, TabState, help_button, lights_map, plain_drawing,
+    DEFAULT_STATIC_COLOR, Drawing, LightsView, TabState, effect_options, help_button, lights_map,
+    plain_drawing,
 };
 use crate::light_preview::{
     effect_tile, still_stored_lights, stored_picture, stored_preview, tile_map,
@@ -673,8 +674,7 @@ impl<'a> Page<'a> {
             } else {
                 Vec::new()
             };
-            let rows = self.movement_rows(shown).into_iter().chain(colors);
-            Element::column(rows.collect()).spacing(Space::S)
+            effect_options(self.movement_rows(shown), colors)
         });
         let rows = std::iter::once(self.tiles(shown)).chain(options);
         Group::new()
@@ -820,7 +820,7 @@ impl<'a> Page<'a> {
         if color == StoredColor::Rainbow {
             return rows;
         }
-        rows.extend(self.color_picker(shown).rows(strings));
+        rows.push(self.color_picker(shown).view(strings));
         rows
     }
 }

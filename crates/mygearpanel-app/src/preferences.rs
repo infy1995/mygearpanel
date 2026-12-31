@@ -60,7 +60,7 @@ const LAST_COLORS_KEY: &str = "last_colors";
 const GRADIENT_KEY: &str = "gradient";
 
 /// How many of the colors used last are kept.
-const MAX_LAST_COLORS: usize = 7;
+pub(crate) const MAX_LAST_COLORS: usize = 7;
 
 /// The options of the app.
 ///

@@ -177,6 +177,7 @@ fn size_values(
             pick_button_width,
             kind_tile_width,
             blend_tile_width,
+            half_min_width,
             pair_tile_width,
         ],
         without [
@@ -186,6 +187,7 @@ fn size_values(
             key_sample_width,
             color_field_height,
             color_strip_width,
+            color_numbers_width,
             equalizer_height,
             bar_name_width,
             bar_value_width,

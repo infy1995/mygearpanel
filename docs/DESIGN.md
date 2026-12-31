@@ -304,8 +304,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   when a switch gets an option below it. A group is at most `content_max_width` wide. Its rows have
   `spacing.s` between them, so a row with a control 32 high and the gap after it
   take 40. Short rows (`short_rows` in `setting_rows.rs`) stand in two columns, `spacing.xxl`
-  apart, where the group is as wide as it can be. A row with the field that picks a color
-  never does: it needs the whole width.
+  apart, where the group is as wide as it can be.
+- **The field that picks a color** stands in the right half of the options of the lights
+  (`halves` in `setting_rows.rs`), beside what is chosen with the mouse on the left: the
+  pictures and the direction, or how an effect moves. The halves are `spacing.xxl` apart and
+  begin in one line. Where one would be narrower than `half_min_width`, so always beside the
+  drawing, the right one stands below the left. The bar of a blend and the choice of the color
+  of an effect stand above the field. Beside the field and its strip is a column of numbers
+  (`color_numbers_width`), the field takes the rest. Below it, in one line without a name, the
+  ready colors, then the colors used last, whose place is kept while there are none. An effect
+  without colors has no right half.
 - **A banner in the panel** (`Banner::in_panel`) has the fill of its tone and
   `radii.medium`, 10 inside above and below and `spacing.m` at the sides, 20 below it, and
   is at most `content_max_width` wide. Its action stands beside the text; where the text
@@ -405,7 +413,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   two words, and never holds another button. Below them stand pictures of the keyboard in
   one color and in each theme, four in a row where each gets `blend_tile_width`, else three;
   their names are never cut. A click fills the picked keys, or all, at once. Of a blend
-  follow its direction, as four pictures without words, and the bar with its colors.
+  follows its direction, as four pictures without words. The bar with its colors stands above
+  the field.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the options belong to the
   picked part: names in a column on the left, controls beside them. A part with
@@ -633,6 +642,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.pick_button_width` | `134` |
 | `metrics.kind_tile_width` | `73` |
 | `metrics.blend_tile_width` | `87` |
+| `metrics.half_min_width` | `356` |
 | `metrics.pair_tile_width` | `128` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |

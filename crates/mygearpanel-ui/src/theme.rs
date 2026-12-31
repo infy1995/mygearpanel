@@ -153,6 +153,8 @@ const METRICS: Metrics = Metrics {
     progress_height: 6.0,
     color_field_height: 160.0,
     color_strip_width: 24.0,
+    color_numbers_width: 148.0,
+    half_min_width: 356.0,
     slider_track: 4.0,
     slider_thumb: 18.0,
     slider_dot: 10.0,
@@ -573,7 +575,8 @@ pub struct Metrics {
     /// The room for the button that says how many keys are picked, and for the text that
     /// stands there while none is.
     pub pick_button_width: f32,
-    /// Width of the names of the rows of a macro, whose controls need more room.
+    /// Width of the names of rows whose controls need more room: those of a macro, and the
+    /// colors used last.
     pub row_label_width_narrow: f32,
     /// Least width of the tile of a kind of work, for all of them to stand in one row.
     pub kind_tile_width: f32,
@@ -608,6 +611,11 @@ pub struct Metrics {
     pub color_field_height: f32,
     /// Width of the strip of the values of a color.
     pub color_strip_width: f32,
+    /// Width of the column beside them with the color as numbers.
+    pub color_numbers_width: f32,
+    /// Least width of a half of the options of the lights, for two to stand side by side: the
+    /// field in it is as wide as it is high.
+    pub half_min_width: f32,
     /// Thickness of the tracks of sliders.
     pub slider_track: f32,
     /// Diameter of the thumb of the sliders of an equalizer, and of the ring on a field

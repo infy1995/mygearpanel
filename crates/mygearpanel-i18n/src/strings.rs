@@ -1702,7 +1702,7 @@ pub struct Strings {
     /// Lighting mode that sets one solid RGB color across the keyboard:
     /// "Static color".
     pub lighting_static: &'static str,
-    /// Name of the row of preset color swatches: "Preset colors".
+    /// Name of the preset color swatches: "Preset colors". The picker shows them without it.
     pub lighting_presets: &'static str,
     /// Name of the row of colors that the user chose last.
     pub lighting_last_colors: &'static str,

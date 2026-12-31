@@ -113,11 +113,10 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 } else {
                     button
                 };
-                let button = if enabled {
-                    button.on_click(msg)
-                } else {
-                    button
-                };
+                if !enabled {
+                    return button;
+                }
+                let button = button.on_click(msg);
                 match hint {
                     Some(hint) => button.popup_on_hover(move || popup_text(&hint), false),
                     None => button,
@@ -735,23 +734,14 @@ mod tests {
         let choices = Choices::new(options, 0).samples([red.clone(), red]);
 
         let choices = choices.samples_alone();
-        let has_hints = |element: &Element<u32>| {
-            let mut buttons = element.children().iter();
-            buttons.all(|button| element.has_hint(button.id()))
-        };
-
-        let (off, _) = render(choices.clone().enabled(false), SIZE, None);
         let (element, canvas) = render(choices, SIZE, None);
-
-        assert_eq!(off.clickable_ids(), []);
-        assert!(has_hints(&off), "also while they are disabled");
 
         assert_eq!(canvas.texts(), [""; 0]);
         let buttons = element.children();
         assert_eq!(buttons[0].rect(), Rect::new(0.0, 0.0, 40.0, 32.0));
         assert_eq!(buttons[1].rect(), Rect::new(48.0, 0.0, 40.0, 32.0));
         assert_eq!(message_at(&element, Point::new(60.0, 16.0)), Some(1));
-        assert!(has_hints(&element));
+        assert!(buttons.iter().all(|button| element.has_hint(button.id())));
     }
 
     #[test]

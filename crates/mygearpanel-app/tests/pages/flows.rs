@@ -2300,7 +2300,7 @@ fn worker_hears_of_the_effect_only_in_the_window_with_the_keyboard_focus() {
 fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
-    let mut app = app_in(LARGE_WINDOW, &keyboard, false);
+    let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
     let config = |app: &TestApp| app.model().preferences.control_config(key);
     let picked = |app: &TestApp| -> Vec<u8> {
@@ -2994,8 +2994,8 @@ fn keyboard_lighting_defaults_to_onboard_and_switches_by_mouse_and_keyboard() {
             Setting::Brightness(Brightness::new(50).unwrap())
         )]
     );
-    // The code and red come before it.
-    app.click_field(2);
+    // The brightness, the code and red come before it.
+    app.click_field(3);
     app.key(Key::Up);
     assert_eq!(
         app.effects(),
@@ -3471,7 +3471,7 @@ fn keyboard_with_its_own_lighting_shows_no_colors_and_nothing_moves() {
     app.click(strings.lighting_onboard);
 
     assert!(app.shows(strings.keyboard_in_control));
-    assert!(!app.shows(strings.lighting_presets) && !shows_code(&app));
+    assert!(!shows_code(&app));
     assert_ne!(text_color(&app, "W"), purple);
 
     app.click(strings.lighting_static);
@@ -3528,7 +3528,7 @@ fn keyboard_indicators_are_switched_by_mouse_and_keyboard() {
 
     assert_eq!(app.effects(), [], "nothing is sent");
     assert!(app.shows("Caps Lock") && app.shows(strings.shortcut_lock));
-    assert!(!app.shows(strings.lighting_presets));
+    assert!(!shows_code(&app));
     assert_eq!(app.clickables("W")[0].1, drawing);
     assert_eq!(switched(&app), [false, true], "the lock as always");
 
@@ -3552,7 +3552,7 @@ fn keyboard_indicators_are_switched_by_mouse_and_keyboard() {
 
     // A key picked on the drawing gets a color.
     app.click("W");
-    assert!(app.shows(strings.lighting_presets));
+    assert!(shows_code(&app));
 }
 
 /// Returns the colors that the Caps Lock key and the padlock have on the
@@ -3902,16 +3902,11 @@ fn click_color(app: &mut TestApp, color: RgbColor) {
         let is_it = root.message(id).is_some_and(|msg| is_color(msg, color));
         is_it.then(|| root.find(id).unwrap().rect())
     });
-    let at = places.find(is_swatch).expect("the color is there");
+    let at = places.next().expect("the color is there");
     app.click_at(at.center());
 }
 
 const RED: RgbColor = RgbColor::new(0xFF, 0x00, 0x00);
-
-/// Tells whether a color at `place` is a swatch, not the picture "One color".
-fn is_swatch(place: &Rect) -> bool {
-    place.width <= place.height
-}
 
 /// Returns the message that the keyboard did not take the last light.
 fn refused_light() -> Msg {
@@ -4205,7 +4200,6 @@ fn stored_light_shows_only_the_options_of_its_effect() {
         let names = app.texts();
         let names = names.iter().filter(|text| **text == strings.effect_colors);
         assert_eq!(names.count(), 1 + usize::from(colors), "{light}");
-        assert_eq!(app.shows(strings.lighting_presets), one_color, "{light}");
         assert_eq!(shows_code(&app), one_color, "{light}");
     }
 }
@@ -4560,11 +4554,12 @@ fn stored_light_page_keeps_no_room_for_what_is_not_chosen() {
 
             for light in [
                 "on wave 100 3 right rainbow",
-                "on static 100 3 - ff0000",
                 "on color_cycle 100 3 - rainbow",
             ] {
                 assert!(height(light) < tallest, "{light}, {language:?}, {window:?}");
             }
+            // Side by side, the color is as high as the movement or higher.
+            assert!(height("on static 100 3 - ff0000") <= tallest);
         }
     }
 }

@@ -888,6 +888,31 @@ mod tests {
     }
 
     #[test]
+    fn numbers_of_a_color_fit_beside_the_field() {
+        let mut theme = Theme::dark();
+        let column = theme.metrics.color_numbers_width;
+        let size = Size::new(f32::INFINITY, f32::INFINITY);
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut text = TextSystem::new(&theme.fonts).unwrap();
+            for language in Language::ALL {
+                let strings = language.strings();
+                for name in [strings.take_color, strings.take_color_hint] {
+                    let button: Element<()> = ChoiceButton::new(name, true).into();
+                    let width = button.measure(size, &mut text, &theme).width;
+                    assert!(width <= column, "{name}: {width}");
+                }
+            }
+            // Three in the column; a narrow field has less room beside its number.
+            let field: Element<()> = NumberField::new(255).digits(3).into();
+            let width = field.measure(size, &mut text, &theme).width;
+            let needed = width - 2.0 * (theme.metrics.control_padding - theme.spacing.s);
+            let place = (column - 2.0 * theme.spacing.s) / 3.0;
+            assert!(needed <= place, "{needed} in {place}");
+        }
+    }
+
+    #[test]
     fn notices_about_a_device_take_one_line_in_the_smallest_window() {
         let mut theme = Theme::dark();
         // The window is 880 wide; beside the bar, inside the panel.

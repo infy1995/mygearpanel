@@ -161,7 +161,9 @@ impl Draw for Face {
             _ => self.value.to_string(),
         };
         let unit_width = self.unit_width(canvas, theme);
-        let inner = rect.inset(theme.metrics.control_padding, 0.0);
+        // In a narrower place the number stays whole and the room beside it shrinks.
+        let missing = (self.measure(rect.size(), canvas, theme).width - rect.width).max(0.0);
+        let inner = rect.inset(theme.metrics.control_padding - missing / 2.0, 0.0);
         let (number_area, unit_area) = inner.split_left(inner.width - unit_width);
         let is_typed = state.draft.is_some();
         paint_box(rect, canvas, theme, state, (self.enabled, is_typed));
@@ -296,6 +298,24 @@ mod tests {
         let mut canvas = RecordingCanvas::new();
         program.paint(&mut canvas);
         canvas.texts().into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn number_field_in_a_narrow_place_keeps_its_digits_whole() {
+        let theme = Theme::dark();
+        let field = || NumberField::<u32>::new(255).digits(3);
+        let natural = measure(&field().into()).width;
+        let place = Size::new(natural - 8.0, 32.0);
+
+        let (_, canvas) = render(field(), place, None);
+
+        let digits = natural - 2.0 * theme.metrics.control_padding;
+        let mut calls = canvas.calls().iter();
+        let number = calls.find_map(|call| match call {
+            DrawCall::Text { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        assert_eq!(number, Some(Rect::new(10.0, 0.0, digits, 32.0)));
     }
 
     #[test]

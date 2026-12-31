@@ -40,8 +40,8 @@ use crate::part_colors::{Picking, common_color, views_head};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{
-    HeldKey, PercentSteps, brightness_element, named_row, percent_row, short_percent_slider,
-    short_rows, titled_row, with_help,
+    HeldKey, PercentSteps, brightness_element, halves, named_row, percent_row,
+    short_percent_slider, short_rows, titled_row, with_help,
 };
 use crate::settings_store::DeviceKey;
 
@@ -888,15 +888,12 @@ fn lighting_group(
         );
         let mut group = Group::new().child(titled_row(head));
         if is_static {
-            group = group.child(colors.groups(strings));
+            group = group.child(colors.view(strings).padding(Space::None, Space::Xs));
         }
         return Some(group.into());
     }
 
     let mut group = Group::new().title(strings.lighting).child(modes);
-    if caps.static_color {
-        group = group.child(colors.picker(strings));
-    }
     if has_brightness {
         group = group.child(brightness_control(
             key,
@@ -906,9 +903,7 @@ fn lighting_group(
         ));
     }
     if caps.static_color {
-        for row in colors.swatches(strings) {
-            group = group.child(row);
-        }
+        group = group.child(colors.view(strings).padding(Space::None, Space::Xs));
     }
     Some(with_help(group, HelpTopic::Lighting, strings.lighting_hint, help).into())
 }
@@ -1077,11 +1072,27 @@ fn effect_rows(
             shown[slot] = picker.preview().unwrap_or(color);
             colors.push(slot_row(effect.kind, &shown, slot, enabled, strings));
         }
-        colors.extend(picker.rows(strings));
+        colors.push(picker.view(strings));
     }
-    let options = movement.into_iter().chain(colors);
-    let options = Element::column(options.collect()).spacing(Space::S);
+    let options = effect_options(movement, colors);
     Element::column(vec![kinds, options]).spacing(Space::M)
+}
+
+/// Returns the options of an effect: the rows of how it moves, and beside or below them those
+/// of its `colors`. One that has only one of them takes the whole width.
+pub(crate) fn effect_options(
+    movement: Vec<Element<Msg>>,
+    colors: Vec<Element<Msg>>,
+) -> Element<Msg> {
+    if colors.is_empty() {
+        return short_rows(movement);
+    }
+    let colors = Element::column(colors).spacing(Space::M);
+    if movement.is_empty() {
+        return colors;
+    }
+    let movement = Element::column(movement).spacing(Space::S);
+    halves(movement, colors)
 }
 
 /// Returns the row that chooses which of the `colors` of the effect `kind` the
@@ -1104,7 +1115,7 @@ fn slot_row(
     let choices = Choices::new(options, slot)
         .samples(samples)
         .enabled(enabled);
-    let choices = Element::from(choices).width(Length::Fill).key("color slot");
+    let choices = Element::from(choices).key("color slot");
     named_row(strings.color_to_change, choices)
 }
 
