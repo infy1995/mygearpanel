@@ -26,7 +26,7 @@ use crate::app::{Msg, page};
 use crate::keyboard_page::{keyboard_map, map_part};
 use crate::mouse_page;
 use crate::sample::sample_dpi;
-use crate::setting_rows::warning;
+use crate::setting_rows::{named_row, warning};
 use crate::snap_tap_page::{pair_scene, rule_tile};
 
 /// DPI steps offered by the sample sensitivity control.
@@ -499,9 +499,26 @@ fn sample_groups(gallery: &Gallery, strings: &Strings) -> Groups<Msg> {
         switch(strings.start_with_windows, !gallery.switch),
         Group::new()
             .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
-            .child(dpi_choices(gallery))
+            .child(rate_choices(gallery))
             .child(warning(strings.high_rate_hint)),
+        sample_rows(gallery, strings),
     ])
+}
+
+/// Returns rows whose controls stand beside their names, or below them where the panel is
+/// too narrow.
+fn sample_rows(gallery: &Gallery, strings: &Strings) -> Group<Msg> {
+    let swatches = SWATCH_COLORS.iter().enumerate().map(|(index, &rgb)| {
+        ColorSwatch::new(Color::from_hex(rgb))
+            .selected(index == gallery.swatch)
+            .on_click(gallery_msg(GalleryMsg::SelectSwatch(index)))
+            .into()
+    });
+    let swatches = Element::row(swatches.collect()).spacing(Space::Xs);
+    Group::new()
+        .title(strings.lighting)
+        .child(named_row(strings.sensitivity, dpi_choices(gallery).into()))
+        .child(named_row(strings.lighting_presets, swatches))
 }
 
 /// Returns two groups of options, few enough to fit without scrolling.

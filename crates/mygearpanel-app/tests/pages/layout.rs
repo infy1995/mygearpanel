@@ -722,8 +722,13 @@ const TABS: usize = 11;
 /// Returns whether `element` is the trough of joined choices: a row that fills itself
 /// with the color of the trough behind its values.
 fn is_trough(element: &Element<Msg>, theme: &Theme) -> bool {
+    // Its children are the values, each one line high; a tile has the same fill.
+    let is_value = |child: &Element<Msg>| {
+        child.children().is_empty()
+            && (child.rect().height - theme.metrics.control_height).abs() < TOLERANCE
+    };
     !element.children().is_empty()
-        && (element.rect().height - theme.metrics.control_height).abs() < TOLERANCE
+        && element.children().iter().all(is_value)
         && first_fill(element, theme)
             == Some((element.rect(), Fill::Solid(theme.colors.control_pressed)))
 }
@@ -738,8 +743,12 @@ fn first_fill(element: &Element<Msg>, theme: &Theme) -> Option<(Rect, Fill)> {
     }
 }
 
-/// Collects how many troughs lie in `element` and those that reach out of `room`: the
-/// inside of the padding of the card around them, or the window where there is none.
+/// What [`troughs`] says of a trough whose values take more than one line.
+const WRAPPED: &str = "takes more than one line";
+
+/// Collects how many troughs lie in `element` and those that take more
+/// than one line or reach out of `room`: the inside of the padding of the card around them,
+/// or the window where there is none.
 fn troughs(element: &Element<Msg>, room: Rect, theme: &Theme, found: &mut (usize, Vec<String>)) {
     let rect = element.rect();
     let surface = Fill::Solid(theme.colors.surface);
@@ -751,6 +760,12 @@ fn troughs(element: &Element<Msg>, room: Rect, theme: &Theme, found: &mut (usize
     };
     if is_trough(element, theme) {
         found.0 += 1;
+        // A trough wraps only where even the whole width is too narrow, which no page is.
+        if rect.height > theme.metrics.control_height + 0.01 {
+            found
+                .1
+                .push(format!("{} {WRAPPED}", describe(element, theme)));
+        }
         if !contains(room, shrunk(rect)) {
             let room = describe_rect(room);
             found
@@ -821,11 +836,22 @@ fn check_finds_joined_choices_wider_than_their_card() {
             &theme,
             &mut found,
         );
-        (found.0, found.1.len())
+        found
     };
 
-    assert_eq!(found(900.0), (1, 0));
-    assert_eq!(found(300.0), (1, 1));
+    assert_eq!(found(900.0), (1, Vec::new()));
+    let (count, wrapped) = found(300.0);
+    assert_eq!((count, wrapped.len()), (1, 1));
+    assert!(wrapped[0].ends_with(WRAPPED), "{wrapped:?}");
+    // No card squeezes a trough out of itself, so one is checked against a narrower window.
+    let mut root = Element::<Msg>::from(Choices::new([("a".to_owned(), Msg::DismissProblem)], 0));
+    let window = Rect::new(0.0, 0.0, 1000.0, 400.0);
+    root.layout(window, &mut RecordingCanvas::new(), &theme);
+    let mut outside = (0, Vec::new());
+    let narrow = Rect::new(0.0, 0.0, 10.0, 400.0);
+    troughs(&root, narrow, &theme, &mut outside);
+    assert_eq!((outside.0, outside.1.len()), (1, 1), "{outside:?}");
+    assert!(!outside.1[0].ends_with(WRAPPED), "{outside:?}");
 }
 
 #[test]
@@ -857,6 +883,7 @@ fn check_finds_one_choice_in_two_troughs() {
 fn joined_choices_take_one_line_inside_their_card_in_every_language_and_window_size() {
     let theme = Theme::dark();
     let mut count = 0;
+    let mut skipped = 0;
     let mut problems = std::collections::BTreeMap::new();
     for language in Language::ALL {
         let named = states(language)
@@ -871,6 +898,11 @@ fn joined_choices_take_one_line_inside_their_card_in_every_language_and_window_s
                 troughs(program.root(), room, &theme, &mut found);
                 count += found.0;
                 for problem in found.1 {
+                    // The gallery shows one that wraps.
+                    if name == "gallery" && problem.ends_with(WRAPPED) {
+                        skipped += 1;
+                        continue;
+                    }
                     let place = format!("{name}, {}x{}", window.width, window.height);
                     let values = problem.split(" at (").next().unwrap_or_default().to_owned();
                     problems
@@ -882,6 +914,7 @@ fn joined_choices_take_one_line_inside_their_card_in_every_language_and_window_s
     }
 
     assert!(count > 0, "no joined choices found");
+    assert!(skipped > 0, "the gallery shows none that wraps");
     let list: Vec<String> = problems.into_values().collect();
     assert!(list.is_empty(), "{}", list.join("\n"));
 }

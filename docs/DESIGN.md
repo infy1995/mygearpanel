@@ -285,7 +285,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   width, the help button after the title and, at the right end of that line, a note in
   `Muted` and a badge; `spacing.s` between its controls. A `Switch` may take the place of
   the title. Groups are `group_gap` apart, but two that are only a switch `spacing.s`,
-  because they belong together. A group is at most `content_max_width` wide.
+  because they belong together. A group is at most `content_max_width` wide. Its rows have
+  `spacing.s` between them, so a row with a control 32 high and the gap after it
+  take 40.
 - **A banner in the panel** (`Banner::in_panel`) has the fill of its tone and
   `radii.medium`, 10 inside above and below and `spacing.m` at the sides, 20 below it, and
   is at most `content_max_width` wide. Its action stands beside the text; where the text
@@ -310,6 +312,15 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   card it takes the place of the title (`Card::switch`). A `Slider` has its name on
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
+- **A row** (`Element::named`, which `named_row` uses) is a name,
+  `row_label_width` wide, with its control `spacing.m` after it. A control that is wider by
+  itself than what is left stands below the name, `spacing.xs` apart, over the whole width,
+  with `spacing.xs` free under it, so the next name does not look like its own;
+  only what does not fit there either goes on in a next line, if it wraps by itself (as
+  choices do). A plain row of swatches or buttons does not. A control that fills the row
+  (a slider, a text beside its buttons) takes what is left and stays beside the name. This
+  follows from the width alone and keeps the controls the same ones, so the focus and an
+  open explanation outlive a resize.
 - **Inside a wide card** the title stands on the left and its controls beside it, so
   the controls of all cards begin in one line and end at the right edge
   (`Element::titled`, which `Card` uses). A `Switch` keeps its track at the right
