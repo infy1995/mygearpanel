@@ -46,7 +46,7 @@ nothing
   Arctis Nova 7 Wireless, Connected: Sound, Microphone, Battery, Device
   Arctis Nova 7 Wireless, Away: Battery
   Arctis Nova 7 Wireless, AppRuns: Sound, Microphone, Battery, Device
-  Arctis Nova 7 Wireless, AppRunsAway: Sound, Microphone, Battery, Device
+  Arctis Nova 7 Wireless, AppRunsAway: Battery
   K100 RGB, Connected: Lighting, Keys, Device
   K100 RGB, AppRunsAway: Lighting, Keys, Device
   K100 RGB, AppRunsRestarts: Lighting, Keys, Device
@@ -83,6 +83,7 @@ warning: The keyboard is restarting…
   K100 RGB, Restarts: Lighting, Keys, Device
 warning: Turn on the headset to change its settings.
   Arctis Nova 7 Wireless, Away: Sound, Microphone, Device
+  Arctis Nova 7 Wireless, AppRunsAway: Sound, Microphone, Device
   Virtuoso, Away: Device
 "#;
 

@@ -3017,24 +3017,19 @@ fn selected_device_tab_count(model: &Model) -> usize {
         .map_or(0, |view| tabs_of(view).len())
 }
 
-/// Returns whether the vendor application of `view` runs.
-pub(crate) fn has_running_app(model: &Model, view: &DeviceView) -> bool {
+/// Returns whether the worker leaves `view` alone because its vendor
+/// application runs.
+pub(crate) fn is_left_alone(model: &Model, view: &DeviceView) -> bool {
     model
         .running_vendor_apps
         .iter()
-        .any(|app| app.vendor_id() == view.info.vendor_id)
+        .any(|app| app.leaves_device_alone() && app.vendor_id() == view.info.vendor_id)
 }
 
-/// Returns whether the worker leaves `view` alone because its vendor
-/// application runs. It may work all the same, so "not connected" would be
-/// wrong.
+/// Returns whether `view` is away because the worker leaves it alone. It may work all the
+/// same, so "not connected" would be wrong.
 pub(crate) fn is_in_use(model: &Model, view: &DeviceView) -> bool {
-    view.keeps_settings
-        && view.connection.is_none()
-        && model
-            .running_vendor_apps
-            .iter()
-            .any(|app| app.leaves_device_alone() && app.vendor_id() == view.info.vendor_id)
+    view.keeps_settings && view.connection.is_none() && is_left_alone(model, view)
 }
 
 /// Returns the line about how `view` is and how full its battery is: `otherwise`, or the
@@ -4493,6 +4488,7 @@ mod tests {
 
         assert!(running.contains(&strings.not_connected.to_owned()));
         assert!(!running.contains(&strings.in_use.to_owned()));
+        assert!(running.contains(&strings.turn_on_headset.to_owned()));
     }
 
     #[test]
