@@ -68,8 +68,8 @@ impl From<TabContent> for Element<Msg> {
     }
 }
 
-/// Returns the parts of the page of `device`, the selected one: the [`banners`], and below
-/// them all that belongs to the device.
+/// Returns the parts of the page of `device`, the selected one: the head with the tabs, then
+/// the [`banners`] and what the open tab shows. A message moves only what is below the tabs.
 pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
     let strings = model.strings();
     let view = model.device_views.get(model.selected_device);
@@ -100,7 +100,8 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
         states.push(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted).into());
     }
     header.push(Element::row(states).spacing(Space::M).align(Align::Center));
-    let mut sections = vec![Element::column(header).spacing(Space::Xs)];
+    let mut top = vec![Element::column(header).spacing(Space::Xs)];
+    let mut below = banners(model);
     if let Some(view) = view {
         let tabs = tabs_of(view);
         let tab_items: Vec<(String, Msg)> = tabs
@@ -110,7 +111,7 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
             .collect();
         let control = profiles.as_ref().map(ControlProfiles::current);
         if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
-            sections.push(bar);
+            top.push(bar);
         }
         let active = tabs.get(model.selected_tab).copied();
         let content = active.map(|active| {
@@ -122,17 +123,17 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
                 ..content
             }
         });
-        sections.extend(content.map(Element::from));
+        // The same control of another device is another control: the keyboard focus must not
+        // move there. The banners belong to no device.
+        below.extend(content.map(|content| Element::from(content).key((&device.ids, "tab"))));
     }
-    // The same control of another device is another control: the keyboard
-    // focus must not move there.
-    let page = Element::column(sections).spacing(Space::L).key(&device.ids);
-    let mut parts = banners(model);
-    parts.push(page);
-    parts
+    vec![
+        Element::column(top).spacing(Space::L).key(&device.ids),
+        Element::column(below).spacing(Space::M),
+    ]
 }
 
-/// Returns the messages above the page of the selected device, or above the card that no
+/// Returns the messages above the cards of the selected device, or above the card that no
 /// device was found.
 pub(crate) fn banners(model: &Model) -> Vec<Element<Msg>> {
     let strings = model.strings();
