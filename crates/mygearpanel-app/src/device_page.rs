@@ -5,7 +5,8 @@
 //! is decided in [`device_tabs`](crate::device_tabs); what a tab shows comes from the module
 //! of the tab.
 
-use mygearpanel_core::{DeviceKind, KeyLayer};
+use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
+use mygearpanel_i18n::Strings;
 use mygearpanel_ui::widget::{Badge, Banner, Label, Tabs};
 use mygearpanel_ui::{Align, Element, Glyph, Length, Replay, Space, TextRole};
 
@@ -38,7 +39,8 @@ use crate::stored_works::stored_keys_of;
 /// What a tab hands over. The page puts it below the head and the tabs.
 #[derive(Debug)]
 pub(crate) struct TabContent {
-    /// What it says above the cards.
+    /// What it alone has to say above its cards. A [`notice`] about the whole device takes its
+    /// place.
     pub notice: Option<Banner<Msg>>,
     /// Its cards, one below the other.
     pub cards: Vec<Element<Msg>>,
@@ -105,7 +107,15 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
             sections.push(bar);
         }
         let active = tabs.get(model.selected_tab).copied();
-        let content = active.map(|active| tab_content(model, view, control, active));
+        let content = active.map(|active| {
+            let app_runs = has_running_app(model, view);
+            let why = notice(view, active, app_runs, strings);
+            let content = tab_content(model, view, control, active, why.is_some());
+            TabContent {
+                notice: why.or(content.notice),
+                ..content
+            }
+        });
         sections.extend(content.map(Element::from));
     }
     // The same control of another device is another control: the keyboard
@@ -164,6 +174,57 @@ fn failure_banners(model: &Model) -> impl Iterator<Item = Element<Msg>> {
     })
 }
 
+/// Returns what `tab` of the device `view` says above its cards about the device: why its
+/// settings cannot be changed now, or what is not known on its connection. While the
+/// application of its vendor runs (`app_runs`), the banner about that says why a device that
+/// stores its settings itself is away.
+///
+/// No other place decides it. What it says, and on which tab, differs by kind.
+fn notice(
+    view: &DeviceView,
+    tab: DeviceTab,
+    app_runs: bool,
+    strings: &Strings,
+) -> Option<Banner<Msg>> {
+    let is_battery = tab == DeviceTab::Battery;
+    match view.info.kind {
+        // Nothing on that tab needs the mouse.
+        DeviceKind::Mouse if is_battery => None,
+        DeviceKind::Mouse => {
+            let is_away = view.connection.is_none();
+            is_away.then(|| Banner::warning(strings.not_connected_hint))
+        }
+        DeviceKind::Keyboard => match view.connection {
+            None => keyboard_away(view, app_runs, strings),
+            Some(connection) if is_battery => (connection == Connection::Bluetooth)
+                .then(|| Banner::note(strings.charging_not_told)),
+            Some(_) => (!view.takes_settings).then(|| Banner::note(strings.keyboard_on_bluetooth)),
+        },
+        DeviceKind::Headset if view.connection.is_some() || app_runs => None,
+        // It may be on though it seems off. That is no warning where nothing needs it.
+        DeviceKind::Headset if view.answers_one_computer && is_battery => {
+            Some(Banner::note(strings.headset_silent))
+        }
+        DeviceKind::Headset if view.answers_one_computer => {
+            Some(Banner::warning(strings.headset_silent))
+        }
+        DeviceKind::Headset if is_battery => None,
+        DeviceKind::Headset => Some(Banner::warning(strings.turn_on_headset)),
+    }
+}
+
+/// Returns why the keyboard `view`, which is away, is.
+fn keyboard_away(view: &DeviceView, app_runs: bool, strings: &Strings) -> Option<Banner<Msg>> {
+    match view.keeps_settings {
+        true if app_runs => None,
+        true if view.restarts => Some(Banner::warning(strings.keyboard_restarts)),
+        // One with a battery sleeps many times a day, so this is no warning.
+        _ if view.capabilities.battery => Some(Banner::note(strings.keyboard_asleep)),
+        false => Some(Banner::warning(strings.not_connected_hint)),
+        true => Some(Banner::warning(strings.connect_keyboard)),
+    }
+}
+
 fn tabs_bar(tabs: &[(String, Msg)], selected: usize) -> Option<Element<Msg>> {
     if tabs.len() < 2 {
         return None;
@@ -180,11 +241,9 @@ fn connection_text(model: &Model, view: &DeviceView) -> &'static str {
     }
 }
 
-/// Returns what the tabs of the keyboard `view` need besides it.
-fn keyboard_tab_state<'a>(model: &'a Model, view: &DeviceView) -> keyboard_page::TabState<'a> {
+/// Returns what the tabs of a keyboard need besides it.
+fn keyboard_tab_state(model: &Model) -> keyboard_page::TabState<'_> {
     keyboard_page::TabState {
-        // The banner about its application says what to do.
-        app_runs: has_running_app(model, view),
         shows_animations: !model.without_animations,
         help: model.open_help,
         pick: model.color_pick.as_ref(),
@@ -227,9 +286,7 @@ fn stored_keys_tab(
         strings,
     };
     let keys = keys.view();
-    Some(keys_page::keys_tab(
-        view, layout, &keys, editor, tab, strings,
-    ))
+    Some(keys_page::keys_tab(layout, &keys, editor, tab, strings))
 }
 
 /// Returns what the tab with the pairs of keys of `view` shows.
@@ -264,16 +321,17 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
     }
 }
 
-/// Returns what the tab `active` of `view` shows.
+/// Returns what the tab `active` of `view` hands over. `has_notice` says whether something
+/// stands above its cards already.
 fn tab_content(
     model: &Model,
     view: &DeviceView,
     control: Option<ControlConfig>,
     active: DeviceTab,
+    has_notice: bool,
 ) -> TabContent {
     let strings = model.strings();
-    let keyboard = keyboard_tab_state(model, view);
-    let app_runs = keyboard.app_runs;
+    let keyboard = keyboard_tab_state(model);
     match active {
         DeviceTab::Sensor => sensor_tab(model, view),
         DeviceTab::Buttons => {
@@ -310,7 +368,7 @@ fn tab_content(
             let control = control.unwrap_or_default();
             let Some(layout) = view.controlled_layout().filter(|_| control.enabled) else {
                 let card = keyboard_page::take_over_card(view, model.open_help, strings);
-                return keyboard_page::tab_section(view, [card], keyboard, strings);
+                return TabContent::new([card]);
             };
             let keys = ControlledKeys {
                 device: view,
@@ -322,7 +380,7 @@ fn tab_content(
                 strings,
             };
             let editor = &model.key_editor;
-            keys_page::keys_tab(view, layout, &keys.view(), editor, keyboard, strings)
+            keys_page::keys_tab(layout, &keys.view(), editor, keyboard, strings)
         }
         DeviceTab::SnapTap => {
             let state = snap_tap_state(model, view);
@@ -335,7 +393,6 @@ fn tab_content(
                 debounce: shown_debounce(model, view),
                 headset: headset_page::shown_settings(view, &asked_of_headset(model, view.key)),
                 connection: connection_text(model, view),
-                app_runs,
                 help: model.open_help,
             };
             device_tab::device_tab(view, state, strings)
@@ -349,27 +406,18 @@ fn tab_content(
         DeviceTab::Battery => {
             let past = model.battery_past.as_ref();
             let state = BatteryState {
+                has_notice,
                 past: past.filter(|past| past.device == view.key),
                 view: model.battery_view,
                 preferences: &model.preferences,
                 help: model.open_help,
             };
-            // This tab opens first. A keyboard is away often, and a headset may be on
-            // though it seems off; the others need no explanation there.
-            let notice = match view.info.kind {
-                DeviceKind::Keyboard => keyboard_page::battery_notice(view, app_runs, strings),
-                _ if view.answers_one_computer => {
-                    headset_page::away_text(view, app_runs, strings).map(Banner::note)
-                }
-                _ => None,
-            };
-            battery_page::battery_tab(view, state, notice, strings)
+            battery_page::battery_tab(view, state, strings)
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls => {
             let asked = asked_of_headset(model, view.key);
             let settings = headset_page::shown_settings(view, &asked);
-            let notice = headset_page::away_text(view, app_runs, strings);
-            headset_page::tab(active, view, settings, notice, model.open_help, strings)
+            headset_page::tab(active, view, settings, model.open_help, strings)
         }
     }
 }

@@ -11,15 +11,14 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Banner, Card, Choices, Steps, Switch};
+use mygearpanel_ui::widget::{Card, Choices, Steps, Switch};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::ControlChange;
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::headset_page;
-use crate::keyboard_page::{control_hint, settings_notice};
-use crate::mouse_page;
+use crate::keyboard_page::control_hint;
 use crate::restore_card::restore_card;
 use crate::setting_rows::{
     NumberSteps, muted, named_row, steps_row, titled_row, warning, with_help,
@@ -51,8 +50,6 @@ pub(crate) struct DeviceTabState {
     pub headset: Vec<HeadsetSetting>,
     /// How it is connected, in the words of the page header.
     pub connection: &'static str,
-    /// Whether its vendor application runs.
-    pub app_runs: bool,
     /// The explanation that is open.
     pub help: Option<HelpTopic>,
 }
@@ -80,21 +77,7 @@ pub(crate) fn device_tab(
     let backup = restore_card(view, help, strings);
     let firmware = firmware_card(view, state.connection, strings);
     let cards = own.into_iter().flatten().chain(headset).chain(backup);
-    TabContent {
-        notice: notice(view, state.app_runs, strings),
-        ..TabContent::new(cards.chain([firmware]))
-    }
-}
-
-/// Returns why the cards of `view` are disabled, if they are.
-fn notice(view: &DeviceView, app_runs: bool, strings: &Strings) -> Option<Banner<Msg>> {
-    match view.info.kind {
-        DeviceKind::Keyboard => settings_notice(view, app_runs, strings),
-        DeviceKind::Headset => {
-            headset_page::away_text(view, app_runs, strings).map(Banner::warning)
-        }
-        DeviceKind::Mouse => mouse_page::notice(view, strings),
-    }
+    TabContent::new(cards.chain([firmware]))
 }
 
 /// Returns the card that says who controls the keyboard `view`.

@@ -23,11 +23,10 @@ use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
 use crate::device_page::TabContent;
-use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
-    PickingMap, TabState, button_when, help_button, keyboard_map, map_part, settings_notice,
+    PickingMap, TabState, button_when, help_button, keyboard_map, map_part,
 };
 use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
@@ -299,10 +298,9 @@ pub(crate) struct KeyOption {
     pub msg: Msg,
 }
 
-/// Returns the tab with the `keys` of the keyboard `view`. `editor` says where
-/// the user is on their drawing, `layout`.
+/// Returns the tab with the `keys` of a keyboard. `editor` says where the user is on their
+/// drawing, `layout`.
 pub(crate) fn keys_tab(
-    view: &DeviceView,
     layout: &'static KeyboardLayout,
     keys: &KeysView,
     editor: &KeyEditor,
@@ -323,9 +321,8 @@ pub(crate) fn keys_tab(
         Some(line.replay(number))
     });
     TabContent {
-        notice: settings_notice(view, state.app_runs, strings),
-        cards: cards.into(),
         replay,
+        ..TabContent::new(cards)
     }
 }
 
@@ -1088,11 +1085,8 @@ mod tests {
     }
 
     impl Tab {
-        /// Shows `keys` with `picked` picked, on a keyboard that takes settings or not.
-        fn new(keys: KeysView, picked: Option<PartId>, takes_settings: bool) -> Self {
-            // Any keyboard with a drawing will do.
-            let mut device = devices_in(SampleState::Keyboard).remove(0);
-            device.takes_settings = takes_settings;
+        /// Shows `keys` with `picked` picked.
+        fn new(keys: KeysView, picked: Option<PartId>) -> Self {
             let mut editor = KeyEditor::default();
             if let Some(part) = picked {
                 let index = key_parts(&LAYOUT).position(|key| key.id == part).unwrap();
@@ -1104,14 +1098,13 @@ mod tests {
                     blend: &BlendEdit::default(),
                     takes_color: false,
                     effect_filter: &crate::effects_box::EffectFilter::default(),
-                    app_runs: false,
                     shows_animations: true,
                     help: None,
                     pick: None,
                     last_colors: &[],
                 };
                 let strings = Language::English.strings();
-                keys_tab(&device, &LAYOUT, &keys, &editor, state, strings).into()
+                keys_tab(&LAYOUT, &keys, &editor, state, strings).into()
             };
             let sent = Rc::new(RefCell::new(Vec::new()));
             let sink = Rc::clone(&sent);
@@ -1217,7 +1210,7 @@ mod tests {
 
     #[test]
     fn tab_shows_only_the_kinds_and_options_of_the_view() {
-        let tab = Tab::new(view(), Some(G), true);
+        let tab = Tab::new(view(), Some(G));
 
         let strings = Language::English.strings();
         for shown in [
@@ -1242,7 +1235,7 @@ mod tests {
 
     #[test]
     fn tab_sends_what_the_clicked_option_says_only_while_the_view_can_change() {
-        let mut tab = Tab::new(view(), Some(G), true);
+        let mut tab = Tab::new(view(), Some(G));
         assert_eq!(tab.click("two"), [option_msg(G)]);
         let open = Msg::Keys(KeysMsg::Open(ActionKind::Media));
         let media = Language::English.strings().key_media;
@@ -1253,7 +1246,7 @@ mod tests {
             can_change: false,
             ..view()
         };
-        let mut tab = Tab::new(asleep, Some(G), true);
+        let mut tab = Tab::new(asleep, Some(G));
         for text in ["two", media, "A"] {
             assert_eq!(tab.click(text), [], "{text}");
         }
@@ -1266,20 +1259,17 @@ mod tests {
             ..view()
         };
 
-        let plain = Tab::new(view(), None, true).dots();
-        assert_eq!(Tab::new(marked, None, true).dots(), plain + 2);
+        let plain = Tab::new(view(), None).dots();
+        assert_eq!(Tab::new(marked, None).dots(), plain + 2);
     }
 
     #[test]
-    fn tab_says_what_can_be_picked_and_why_nothing_can_be_changed() {
+    fn tab_says_what_can_be_picked() {
         let nothing = KeysView {
             picked: None,
             ..view()
         };
-        let notice = Language::English.strings().keyboard_on_bluetooth;
 
-        let tab = Tab::new(nothing.clone(), None, true);
-        assert!(tab.shows("nothing is picked") && !tab.shows(notice));
-        assert!(Tab::new(nothing, None, false).shows(notice));
+        assert!(Tab::new(nothing, None).shows("nothing is picked"));
     }
 }

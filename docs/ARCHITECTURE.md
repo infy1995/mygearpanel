@@ -158,13 +158,17 @@ know nothing about devices, and the drivers know nothing about windows. Only
     the name, a muted line with the connection and battery ("Wireless receiver · 85%"),
     per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which
     there are, from what the device
-    declares) and one column of cards; `device_tab.rs` (the tab "Device", the same for every
-    device), `mouse_page.rs`, `keyboard_page.rs`,
+    declares) and one column of cards. `device_page.rs` alone builds it, for every kind of
+    device: the messages, the head, the tabs, one notice and the cards. A tab hands over a
+    `TabContent`: its cards, what it plays once and what it alone has to say;
+    `device_page::notice` says why the settings cannot be changed; its message then stands in
+    place of the tab's own.
+    `device_tab.rs` (the tab "Device", the same for every device), `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
     `effects_box.rs` (the effects of both, at first in at most three rows, with a filter and a search),
     `keys_page.rs` (what the keys do),
     `snap_tap_page.rs` (pairs of keys of which not both work), `headset_page.rs` and
-    `battery_page.rs` build them from the parts in `setting_rows.rs`.
+    `battery_page.rs` build the cards from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
     `--screenshot <path>` renders the page to a PNG file instead of opening a

@@ -33,7 +33,6 @@ use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::keyboard_page::{
     DEFAULT_STATIC_COLOR, LightsView, TabState, help_button, lights_map, plain_drawing_card,
-    settings_notice,
 };
 use crate::light_preview::{effect_tile, stored_picture, stored_preview, tile_map};
 use crate::part_colors::{PickingCard, views_head};
@@ -318,11 +317,9 @@ pub(crate) fn stored_light_tab(
         effect_filter: tab.effect_filter,
         strings,
     };
-    let notice = if page.can_change {
-        shown.and_then(|shown| page.note(shown))
-    } else {
-        settings_notice(view, tab.app_runs, strings)
-    };
+    let notice = shown
+        .filter(|_| page.can_change)
+        .and_then(|shown| page.note(shown));
     let drawing = view.layout.map(|layout| page.drawing(layout, shown));
     let card = match page.colors_in_view(shown) {
         Some(keys) => page.colors_card(keys, shown),

@@ -7,15 +7,15 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use mygearpanel_core::{
-    Brightness, BrightnessControl, Connection, DebounceLevel, Direction, KeyboardLayout,
-    KeyboardPart, LightFrame, Lighting, PartId, PartKind, PartLabel, PartName, Place, RgbColor,
-    Setting, SettingKind, SleepTime,
+    Brightness, BrightnessControl, DebounceLevel, Direction, KeyboardLayout, KeyboardPart,
+    LightFrame, Lighting, PartId, PartKind, PartLabel, PartName, Place, RgbColor, Setting,
+    SettingKind, SleepTime,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, Choices, HelpButton, Label, MapPart, MapPick, PartMap, PixelScreen,
-    Switch, Toggles, card_width_around, wide_tiles_width,
+    Button, Card, Choices, HelpButton, Label, MapPart, MapPick, PartMap, PixelScreen, Switch,
+    Toggles, card_width_around, wide_tiles_width,
 };
 use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
 
@@ -58,8 +58,6 @@ const KEY_SAMPLE: (u16, u16) = (175, 100);
 /// What the tabs of a keyboard need besides the device.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TabState<'a> {
-    /// Whether its vendor application runs.
-    pub app_runs: bool,
     /// Whether Windows shows animations.
     pub shows_animations: bool,
     /// The explanation that is open.
@@ -288,8 +286,7 @@ impl ControlledLights<'_> {
     }
 }
 
-/// Returns the lighting tab content of `view`, with the not-connected note
-/// when the keyboard is offline. While a keyboard that MyGearPanel can control
+/// Returns the lighting tab content of `view`. While a keyboard that MyGearPanel can control
 /// controls itself, it still offers its own lighting or brightness below the
 /// button to take over.
 pub(crate) fn lighting_tab(
@@ -330,12 +327,11 @@ pub(crate) fn lighting_tab(
         let card = brightness_card(view, brightness, enabled, strings);
         card.into_iter().collect()
     };
-    tab_section(view, cards, state, strings)
+    TabContent::new(cards)
 }
 
-/// Returns the content of the tab "Display" of `view`, with the not-connected note when
-/// the keyboard is offline. A keyboard with a drawing also has one of the
-/// display with the `picture` that MyGearPanel drew last.
+/// Returns the content of the tab "Display" of `view`. A keyboard with a drawing also has one
+/// of the display with the `picture` that MyGearPanel drew last.
 pub(crate) fn oled_tab(
     view: &DeviceView,
     (config, picture): (&OledConfig, Option<&OledPicture>),
@@ -349,61 +345,7 @@ pub(crate) fn oled_tab(
         Card::new().child(Element::row(row)).into()
     });
     let card = oled_card(view, config, view.connection.is_some(), state.help, strings);
-    tab_section(view, screen.into_iter().chain([card]), state, strings)
-}
-
-/// Returns the page with the cards of a keyboard tab.
-pub(crate) fn tab_section(
-    view: &DeviceView,
-    cards: impl IntoIterator<Item = Element<Msg>>,
-    state: TabState<'_>,
-    strings: &Strings,
-) -> TabContent {
-    TabContent {
-        notice: notice(view, state.app_runs, strings),
-        ..TabContent::new(cards)
-    }
-}
-
-/// Returns why the cards of the keyboard `view` are disabled, if they are.
-/// While the vendor application of a keyboard that keeps its settings runs,
-/// the banner about it (`app_runs`) says that.
-pub(crate) fn notice(view: &DeviceView, app_runs: bool, strings: &Strings) -> Option<Banner<Msg>> {
-    match (view.connection, view.keeps_settings) {
-        (Some(_), _) => None,
-        (None, true) if app_runs => None,
-        (None, true) if view.restarts => Some(Banner::warning(strings.keyboard_restarts)),
-        // One with a battery sleeps many times a day, so this is no warning.
-        (None, _) if view.capabilities.battery => Some(Banner::note(strings.keyboard_asleep)),
-        (None, false) => Some(Banner::warning(strings.not_connected_hint)),
-        (None, true) => Some(Banner::warning(strings.connect_keyboard)),
-    }
-}
-
-/// Returns why the settings of the keyboard `view` cannot be changed, if they
-/// cannot: it is away ([`notice`]), or it takes none on its connection.
-pub(crate) fn settings_notice(
-    view: &DeviceView,
-    app_runs: bool,
-    strings: &Strings,
-) -> Option<Banner<Msg>> {
-    let needs_other_connection = view.connection.is_some() && !view.takes_settings;
-    needs_other_connection
-        .then(|| Banner::note(strings.keyboard_on_bluetooth))
-        .or_else(|| notice(view, app_runs, strings))
-}
-
-/// Returns the notice above the battery of the keyboard `view`: that it is away
-/// ([`notice`]), or that it does not tell on Bluetooth whether it charges.
-pub(crate) fn battery_notice(
-    view: &DeviceView,
-    app_runs: bool,
-    strings: &Strings,
-) -> Option<Banner<Msg>> {
-    let is_on_bluetooth = view.connection == Some(Connection::Bluetooth);
-    is_on_bluetooth
-        .then(|| Banner::note(strings.charging_not_told))
-        .or_else(|| notice(view, app_runs, strings))
+    TabContent::new(screen.into_iter().chain([card]))
 }
 
 /// Returns the card of a keyboard whose lights only have a brightness, once
