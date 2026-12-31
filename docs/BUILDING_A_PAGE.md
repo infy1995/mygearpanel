@@ -13,7 +13,7 @@ name in a "Use" cell is in a model file of its row, outside comments.
 
 ## Frame of a page
 
-Order from the top: head, tabs, banners, notice, cards. A message never moves the
+Order from the top: head, tabs, banners, notice, groups. A message never moves the
 head or the tabs. How it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
 `view` in `app.rs` picks the page by
 `Page`; `main_page` is the one of the devices.
@@ -21,12 +21,13 @@ head or the tabs. How it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
 | Part | Built by |
 | ---- | -------- |
 | bar with the devices | `sidebar` in `app.rs`: `device_item`, `bar_state`, `bar_hint` |
-| window: the bar, the head, the part that scrolls | `shell` in `app.rs` |
+| window of a device: the bar and the page | `main_page` in `app.rs`, `device_page::view`: `Element::workbench` |
+| window of another page: the bar, the head, the part that scrolls | `shell` in `app.rs` |
 | head | `device_page::head`: `PageHead`, `profile_menu::view` |
-| tabs | `device_page::sections`; which: `tabs_of` and `tab_of` in `device_tabs.rs` |
+| tabs | `device_page::view`; which: `tabs_of` and `tab_of` in `device_tabs.rs` |
 | banners | `device_page::banners` |
 | notice | `device_page::notice`, else the `notice` of the `TabContent` |
-| cards | `device_page::tab_content` calls the function of the tab, which returns a `TabContent` |
+| groups | `device_page::tab_content` calls the function of the tab, which returns a `TabContent` |
 
 A tab builds no head, no tabs and no page margins.
 
@@ -40,7 +41,7 @@ states and controls are tested:
 
 ### Page of a new device
 
-It needs no page code: its tabs and cards follow from what its driver declares
+It needs no page code: its tabs and groups follow from what its driver declares
 ([ADDING_A_DEVICE.md](ADDING_A_DEVICE.md#11-build-its-pages-from-what-exists)).
 
 1. Add a sample of the device in `sample.rs`: a `SampleState`, also in
@@ -66,8 +67,8 @@ setting of a part that has a tab goes on that tab: then follow
    `crates/mygearpanel-i18n/src/pl.rs`).
 3. Write the function that returns its `TabContent` in the module of its kind,
    like `mouse_page::buttons_tab`, and call it from `tab_content` in
-   `device_page.rs`. A card for what the device does not support is left out.
-   Build its cards as in [New setting](#new-setting-on-a-tab).
+   `device_page.rs`. A group for what the device does not support is left out.
+   Build its groups as in [New setting](#new-setting-on-a-tab).
 4. Update what counts or numbers the tabs:
    - `TABS` in `crates/mygearpanel-app/tests/pages/layout.rs`,
    - `tab_names` and `NOTICES` in
@@ -88,9 +89,9 @@ Check that its text is true for the new one.
    ([ADDING_A_DEVICE.md](ADDING_A_DEVICE.md)). A setting of a headset is a
    `HeadsetSetting`, and its page is `headset_page.rs`.
 2. Give it its tab in `tab_of` (`device_tabs.rs`).
-3. Build its card. Models in `mouse_page.rs`: `scroll_guard_card` (a switch and
+3. Build its group. Models in `mouse_page.rs`: `scroll_guard_card` (a switch and
    a slider), `surface_card` and `lift_off_card` (one of a few values,
-   `setting_choices`). Add it to the list of cards of its tab (`settings` or
+   `setting_choices`). Add it to the list of groups of its tab (`settings` or
    `buttons_tab`); what it needs beyond the `DeviceView` comes through
    `device_page::tab_content`.
    - A control sends `Msg::ApplySetting`.
@@ -102,7 +103,7 @@ Check that its text is true for the new one.
    `Model`, a function returns the value to show (`shown_scroll_guard`), and it
    is dropped on a failure (`drop_asked`) and once the device reports it
    (`forget_answered_requests`). A value that a switch turns off is remembered
-   for the next time (`Model::scroll_guard_times`). Cards that show
+   for the next time (`Model::scroll_guard_times`). Groups that show
    `DeviceView::settings` as it is (`surface_card`, `lift_off_card`) have none; a
    headset setting has it already.
 5. Add its explanation: a `HelpTopic` and `with_help`.
@@ -126,8 +127,7 @@ it breaks the rule about explanations ([DESIGN.md](DESIGN.md#layout-and-spacing)
 
 1. Add a variant to `Page` and its arm in `view`.
 2. Head: `PageHead` with the name of the page. No tabs, no notice.
-3. Cards in one column with `Space::M` between them, given to `shell` with
-   `text_page_width`.
+3. Cards in one column with `Space::M` between them, given to `shell`.
 4. Escape leads back: `Element::on_escape` with `Msg::ShowPage`.
 5. How the user gets there is the owner's decision: the bar has the devices and
    Settings.
@@ -143,8 +143,8 @@ inside is in its doc comment.
 
 | Need | Use | Model file |
 | ---- | --- | ---------- |
-| a group of related controls | `Card` with a title; its explanation with `Card::help`, a switch as its title with `Card::switch` | `mouse_page.rs` |
-| a group of controls on the panel with the options (so far only in the gallery) | `Group`, which has what `Card` has under the same names, and `Group::note` for a text at the right end; it has no surface and no padding. Put them into `Groups`, which knows how far apart they stand; a banner above them is `Banner::in_panel` | `gallery.rs` |
+| a group of related controls of a device | `Group` with a title, which lies on the panel without a surface; its explanation with `Group::help` (`with_help`), a switch as its title with `Group::switch`, a text at the right end with `Group::note`. `device_page.rs` puts them into `Groups`, which knows how far apart they stand; a banner above them is `Banner::in_panel` | `mouse_page.rs`, `setting_rows.rs`, `device_page.rs`, `gallery.rs` |
+| a group of related controls on a page without a device | `Card` with a title | `app.rs` |
 | a text | `Label` with a `TextRole` ([DESIGN.md](DESIGN.md#typography)) | `setting_rows.rs` |
 | a glyph next to text | `Icon` | `setting_rows.rs` |
 | a control after its name | `named_row`, `slider_row`: a control that does not fit beside its name stands below it (`Element::named`) | `setting_rows.rs` |
@@ -155,20 +155,20 @@ inside is in its doc comment.
 | a value from a range | `Slider` plus `NumberField` for the exact value; `percent_row`, `stepped_percent_row`, or `steps_row` for a number in steps (a time, for example). The thumb is a dot in a ring; between them the card is seen, because the track ends at the ring | `mouse_page.rs`, `setting_rows.rs` |
 | an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name | `keys_page.rs` |
 | one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) | `stored_light_page.rs`, `device_tab.rs` |
-| the bands of an equalizer | `Equalizer`; its values are in the unit of the card title | `headset_page.rs` |
-| an action | `Button`: one filled primary per card at most, the others secondary | `restore_card.rs` |
+| the bands of an equalizer | `Equalizer`; its values are in the unit of the title | `headset_page.rs` |
+| an action | `Button`: one filled primary per group at most, the others secondary | `restore_card.rs` |
 | parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). What stands at its right end keeps its place | `keyboard_page.rs`, `keys_page.rs` |
 | actions that are seldom needed, or a choice that has no room as joined values | `Menu` with a `MenuItem` for each, on `Button::square` with `Glyph::MORE`, or on a button that names what is in force, with an arrow (`Button::chevron`). An item that asks has its question in the menu (`Menu::question`), the one place where the confirming button may lie where the item was | `profile_menu.rs` |
 | a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It takes every letter; Escape or its cross empties it | `effects_box.rs` |
-| the explanation of a card or a tile | `HelpButton`, with `Card::help` (`with_help`) or `Tile::help` | `effects_box.rs`, `setting_rows.rs`, `keyboard_page.rs` |
+| the explanation of a group or a tile | `HelpButton`, with `Group::help` (`with_help`) or `Tile::help` | `effects_box.rs`, `setting_rows.rs`, `keyboard_page.rs` |
 | what a choice costs, under its control | `warning`: one line with an icon, only while it applies | `setting_rows.rs`, `device_tab.rs` |
-| what kind of thing something is, where a picture helps to find it | `Tiles`: the glyph or a small drawing (`Tile::map`) over a short name; `Tile::spans` for choices that differ in what happens one thing after another. `Tile::help` explains a tile: an "i", or a sign that tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound); all tiles of a group have one or none. `Tiles::widens` where half as many again stay readable in a row | `effects_box.rs`, `snap_tap_page.rs` |
+| what kind of thing something is, where a picture helps to find it | `Tiles`: the glyph or a small drawing (`Tile::map`) over a short name; `Tile::spans` for choices that differ in what happens one thing after another. `Tile::help` explains a tile: an "i", or a sign that tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound); all tiles of a group have one or none. | `effects_box.rs`, `snap_tap_page.rs` |
 | more tiles than three rows | `EffectsBox`, made for lighting effects: give it each effect with its explanation, what drives it (`EffectGroup`) and the chosen one. It brings the filter, the search and the button that shows all | `effects_box.rs` |
 | a color of a device | `ColorCard`, with a `ColorPlace` for what has the color and `HeldKey` if the device may be asked again while a key is held. It has the field with the strip, a big sample, the color as numbers, for keys "From a key" (the next click on the drawing takes the color of a key; Escape gives up), then ready colors and, once there are any, the colors used last in rows of their own, so nothing stands below that last row: a brightness goes between the numbers and the ready colors | `color_card.rs` |
-| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A picked one gets smaller. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card | `color_card.rs` |
+| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A picked one gets smaller. A row of them stands `Space::Xs` apart, so nine fit beside their name | `color_card.rs` |
 | any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag | `color_card.rs` |
 | an exact color as its code, #rrggbb | `HexField` | `color_card.rs` |
-| several colors that pass into each other | `GradientBar`: the blend with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color, and the card below changes it. For keys: `KeysCard`, one color or a blend, with ready themes and directions; a theme or a direction is marked only while the keys show it | `blend_card.rs` |
+| several colors that pass into each other | `GradientBar`: the blend with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color, and the rows below change it. For keys: `KeysCard`, one color or a blend, with ready themes and directions; a theme or a direction is marked only while the keys show it | `blend_card.rs` |
 | colors of single keys | `PickingCard`, `views_head`, `picked_head_end`, `common_color`; they do not know who keeps the colors. A keyboard that stores them needs only `StoredEffects::key_colors`, `Device::key_colors` and `Device::change_key_colors` for its view in `stored_light_tab`. `KeysCard` colors the picked keys: one color or a blend | `part_colors.rs`, `blend_card.rs`, `stored_light_page.rs`, `crates/mygearpanel-core/src/device.rs` |
 | light, colors and effects of a keyboard | `lighting_tab`; for effects that the device stores itself `stored_light_tab`, listed in `StoredEffects` | `keyboard_page.rs`, `stored_light_page.rs` |
 | picking parts of a drawing, such as keys | `PartMap`: a click, a dragged frame or the arrow keys pick. A part under the mouse shows it, and is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do. `PartMap::body` puts the parts on the dark body of the device; `MapPart::shorter` says what stands on a key that is too small for its label, `MapPart::titled` the name that shows under the mouse | `keyboard_page.rs`, `programmed_keys.rs` |
@@ -187,20 +187,20 @@ inside is in its doc comment.
 | a level that can only be seen | `ProgressBar`, in `level_row` after its name. A bar of how much room is taken is `ProgressBar::warning` while something does not fit, with a line beside it that says what helps | `setting_rows.rs`, `keys_page.rs` |
 | one measured value as a tile or a ring | `StatTile`, `RingGauge`; no page uses them now | `gallery.rs` |
 | a battery | the Battery tab: nothing to build once the driver declares `Capabilities::battery` | `battery_page.rs` |
-| a polling rate, a sleep time, a debounce level, another setting of no part of the device | the tab "Device", for all kinds. The first three need no card: offer the setting; a polling rate also needs `Capabilities::polling_rates`, a debounce level `Capabilities::debounce_levels` | `device_tab.rs` |
-| DPI, or one of a few values of a mouse | `dpi_card`; a card with `setting_choices`, on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel | `mouse_page.rs` |
+| a polling rate, a sleep time, a debounce level, another setting of no part of the device | the tab "Device", for all kinds. The first three need no group of their own: offer the setting; a polling rate also needs `Capabilities::polling_rates`, a debounce level `Capabilities::debounce_levels` | `device_tab.rs` |
+| DPI, or one of a few values of a mouse | `dpi_card`; a group with `setting_choices`, on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel | `mouse_page.rs` |
 | sound, a microphone, an equalizer of a headset | the tabs of the headset. The equalizer offers only the presets of `EqualizerSpec::presets`, in their order, plus "Custom" while it is active | `headset_page.rs` |
 | a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`. Read the version only, never a unit ID or a serial number | `device_tab.rs` |
 | a backup to put back | nothing to build once `Device::can_restore` is true; a new kind of setting needs its sign and name in `name_of` | `restore_card.rs`, `crates/mygearpanel-core/src/device.rs` |
 | profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, the menu gets their names alone | `profiles.rs`, `profile_menu.rs` |
-| pages of one device | `Tabs`, hidden below two; `Tabs::glued` over the panel of `Element::workbench` (so far only in the gallery) | `device_page.rs`, `gallery.rs` |
-| what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::under_head` by `shell` | `device_page.rs`, `app.rs` |
+| pages of one device | `Tabs`, hidden below two, on top of the panel of `Element::workbench` | `device_page.rs` |
+| what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::workbench` by `device_page::view` and to `Element::under_head` by `shell` | `device_page.rs`, `app.rs` |
 | moving between devices and Settings | `NavItem` in the `Sidebar` | `app.rs` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text | `app.rs` |
 | a problem that concerns the whole app or a device | `Banner`, with a way to dismiss it. It stands where [Frame of a page](#frame-of-a-page) says. A failure of a device shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices and on the page without devices | `device_page.rs` |
 | why the settings cannot be changed now | `Banner::warning`, or the calm `Banner::note` for what is usual (a wireless keyboard that sleeps, or one that does not tell its color) | `device_page.rs`, `stored_light_page.rs` |
 | something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on | `stored_light_page.rs` |
-| a state that needs attention but is no failure | `Badge`: beside the title with `Card::badge`, or beside the name of the device with `PageHead::badge`: `Badge::warning`, filled, without a sign, for a low battery; `Badge::quiet`, a sign in the warning color, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) | `device_page.rs`, `headset_page.rs`, `app.rs` |
+| a state that needs attention but is no failure | `Badge`: beside the title with `Group::badge`, or beside the name of the device with `PageHead::badge`: `Badge::warning`, filled, without a sign, for a low battery; `Badge::quiet`, a sign in the warning color, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) | `device_page.rs`, `headset_page.rs`, `app.rs` |
 
 ## States every page has
 
@@ -215,8 +215,8 @@ A page shows every state that its device can be in. None of them hides the page.
 | the program of its vendor runs | a banner; "In use" for a device that stores its settings itself and is away | `vendor_app_texts`, `is_in_use` in `app.rs` | - |
 | a change failed | a banner with "Dismiss" on its page, "Error" in the bar | `device_page::banners` | `failure` |
 | a file is damaged or was not saved | a banner with "Dismiss" | `device_page::banners` | - |
-| a value is not known | nothing is chosen, or the row or card is left out; never a made-up value | the card | `keyboard-light-unknown` |
-| not supported | the card or tab is left out | `has_tab` in `device_tabs.rs`, the card | `headset-simple` |
+| a value is not known | nothing is chosen, or the row or group is left out; never a made-up value | the group | `keyboard-light-unknown` |
+| not supported | the group or tab is left out | `has_tab` in `device_tabs.rs`, the group | `headset-simple` |
 | no device, or the search runs | the head "Devices" and one card | `empty_devices_card` in `app.rs` | - |
 
 ## Do and do not

@@ -323,11 +323,11 @@ fn page_with_the_tab_device_alone_shows_the_card_without_a_row_of_tabs() {
 }
 
 #[test]
-fn connection_alone_stands_under_the_title_and_in_a_wide_window_beside_it() {
+fn connection_alone_stands_under_the_title_in_every_window() {
     for language in Language::ALL {
         let view = keeps_nothing();
         let strings = language.strings();
-        for (size, is_beside) in [(Size::new(880.0, 1400.0), false), (LARGE_WINDOW, true)] {
+        for size in [Size::new(880.0, 1400.0), LARGE_WINDOW] {
             let mut app = app_in(size, &view, false);
             app.worker(Msg::SetLanguage(language));
             app.worker(Msg::SelectTab(3));
@@ -339,8 +339,8 @@ fn connection_alone_stands_under_the_title_and_in_a_wide_window_beside_it() {
             assert_eq!(title, strings.connection);
             assert_eq!(value, strings.connection_wireless);
             assert_eq!(*color, Theme::dark().colors.text_muted);
-            assert_eq!(value_rect.x > title_rect.right(), is_beside, "{size:?}");
-            assert_eq!(value_rect.y >= title_rect.bottom(), !is_beside, "{size:?}");
+            assert_eq!(value_rect.x, title_rect.x, "{size:?}");
+            assert!(value_rect.y >= title_rect.bottom(), "{size:?}");
         }
     }
 }

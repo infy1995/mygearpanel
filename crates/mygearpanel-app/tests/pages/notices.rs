@@ -186,10 +186,10 @@ enum Part {
     Tabs(Vec<String>),
     /// A message about a failure or the application of a vendor.
     Banner,
-    /// The notice above the cards with its tone, its text and the name of its button.
+    /// The notice above the groups with its tone, its text and the name of its button.
     Notice(String),
-    /// The background of a card.
-    Card,
+    /// The groups of options.
+    Groups,
 }
 
 /// Returns the parts of the page of `model` in the order in which they are painted.
@@ -203,34 +203,41 @@ fn parts(model: &Model) -> Vec<(Part, Rect)> {
     let mut canvas = RecordingCanvas::new();
     page.paint(&mut canvas, &theme, &Interaction::default());
     let tab_names = tab_names(model.strings());
+    // An option may have the name of a tab.
+    let bar = page.children().get(2).map(mygearpanel_ui::Element::rect);
+    let is_tab = |text: &str, rect: Rect| {
+        tab_names.contains(&text) && bar.is_some_and(|bar| bar.contains(rect.center()))
+    };
     let mut found: Vec<(Part, Rect)> = Vec::new();
     let mut calls = canvas.calls();
     while let [call, rest @ ..] = calls {
         found.extend(message_at(calls, &theme, model.strings()));
         calls = rest;
-        match call {
-            DrawCall::FillRect {
-                rect,
-                fill: Fill::Solid(color),
-                ..
-            } if *color == theme.colors.surface => found.push((Part::Card, *rect)),
-            DrawCall::Text {
-                text, rect, style, ..
-            } => match found.last_mut() {
-                _ if *style == theme.text_style(TextRole::PageTitle) => {
-                    found.push((Part::Head, *rect));
-                }
-                Some((Part::Head, _)) if tab_names.contains(&text.as_str()) => {
-                    found.push((Part::Tabs(vec![text.clone()]), *rect));
-                }
-                Some((Part::Tabs(tabs), _)) if tab_names.contains(&text.as_str()) => {
-                    tabs.push(text.clone());
-                }
-                _ => {}
-            },
+        let DrawCall::Text {
+            text, rect, style, ..
+        } = call
+        else {
+            continue;
+        };
+        match found.last_mut() {
+            _ if *style == theme.text_style(TextRole::PageTitle) => {
+                found.push((Part::Head, *rect));
+            }
+            Some((Part::Head, _)) if is_tab(text, *rect) => {
+                found.push((Part::Tabs(vec![text.clone()]), *rect));
+            }
+            Some((Part::Tabs(tabs), _)) if is_tab(text, *rect) => {
+                tabs.push(text.clone());
+            }
             _ => {}
         }
     }
+    // They end what the tab shows, which ends what is on the panel.
+    let options = page.children().last();
+    let content = options.and_then(|options| options.children().last());
+    let groups = content.and_then(|content| content.children().last());
+    let shown = groups.filter(|groups| !groups.children().is_empty());
+    found.extend(shown.map(|groups| (Part::Groups, groups.rect())));
     found
 }
 
@@ -473,37 +480,28 @@ const fn order(part: &Part) -> usize {
         Part::Tabs(_) => 1,
         Part::Banner => 2,
         Part::Notice(_) => 3,
-        Part::Card => 4,
+        Part::Groups => 4,
     }
 }
 
 #[test]
-fn head_tabs_messages_notice_and_cards_stand_in_this_order_for_every_device() {
+fn head_tabs_messages_notice_and_groups_stand_in_this_order_for_every_device() {
     for case in cases() {
         let name = format!("{} on {}, {:?}", case.sample, case.tab, case.situation);
         let mut seen = Vec::new();
         let mut bottom = 0.0;
         for (part, rect) in &case.parts {
             let place = order(part);
-            let is_first = seen.last() != Some(&place);
-            // Cards may lie on another one, every other part is below the one before it.
-            assert!(
-                place == 4 || rect.y >= bottom,
-                "{name}: {part:?} is too high"
-            );
-            assert!(
-                !is_first || rect.y >= bottom,
-                "{name}: {part:?} is too high"
-            );
+            assert!(rect.y >= bottom, "{name}: {part:?} is too high");
             bottom = rect.bottom();
             seen.push(place);
         }
         assert!(seen.is_sorted(), "{name}: {seen:?}");
-        // Before anything was read of a headset, its settings have no cards.
-        let has_cards = case.sample != "headset-simple-off" || case.tab == "Device";
+        // Before anything was read of a headset, its settings have no groups.
+        let has_groups = case.sample != "headset-simple-off" || case.tab == "Device";
         let count = |place| seen.iter().filter(|&&other| other == place).count();
         assert_eq!(count(0), 1, "{name}: {seen:?}");
-        assert!(count(4) > 0 || !has_cards, "{name}: no cards");
+        assert!(count(4) > 0 || !has_groups, "{name}: no groups");
         assert!(count(1) <= 1 && count(3) <= 1, "{name}: {seen:?}");
     }
 }

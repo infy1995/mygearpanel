@@ -1067,7 +1067,7 @@ fn color_of_an_effect_is_in_view_at_2560x1400_and_a_ready_one_after_scrolling() 
         app.click(app.strings().effect);
         app.effects();
         // Above the fade of what goes on below.
-        let bottom = view(&app).bottom() - app.program.theme().spacing.xl;
+        let bottom = view(&app).bottom() - app.program.theme().spacing.xl + DRAWING_ON_PANEL;
         let field = app.program.root().find(field(&app)).unwrap().rect();
         assert!(field.bottom() <= bottom, "{language:?}: {field:?}");
         let numbers = numbers(&app);

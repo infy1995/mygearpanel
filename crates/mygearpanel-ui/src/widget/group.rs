@@ -4,7 +4,8 @@
 use crate::canvas::{Canvas, TextMeasure};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
-use crate::theme::{Space, TextRole, Theme};
+use crate::theme::{Glyph, Space, TextRole, Theme};
+use crate::widget::help_button::HelpFace;
 use crate::widget::{Badge, HelpButton, Label, Switch};
 
 /// A title with its controls below it, at most
@@ -89,13 +90,6 @@ impl<Msg> Default for Group<Msg> {
     }
 }
 
-impl<Msg> Group<Msg> {
-    /// Returns whether the group is its switch and nothing else.
-    const fn is_only_switch(&self) -> bool {
-        self.switch.is_some() && self.children.is_empty()
-    }
-}
-
 impl<Msg: 'static> From<Group<Msg>> for Element<Msg> {
     fn from(group: Group<Msg>) -> Self {
         let help = group.help;
@@ -127,8 +121,8 @@ impl<Msg: 'static> From<Group<Msg>> for Element<Msg> {
 }
 
 /// Returns the line of a title: the `help` after it, the `note` and the `badge` at the
-/// right end.
-pub(super) fn title_line<Msg: 'static>(
+/// right end. It is as high as the help button, with or without one.
+fn title_line<Msg: 'static>(
     title: &str,
     help: Option<HelpButton<Msg>>,
     note: Option<String>,
@@ -143,26 +137,26 @@ pub(super) fn title_line<Msg: 'static>(
     };
     let note = note.map(|note| Element::from(Label::new(note).role(TextRole::Muted)));
     let end: Vec<_> = note.into_iter().chain(badge.map(Element::from)).collect();
-    if end.is_empty() {
-        return title;
-    }
     let mut line = vec![title.width(Length::Fill)];
     line.extend(end);
-    Element::row(line).spacing(Space::M).align(Align::Center)
+    let line = Element::row(line).spacing(Space::M).align(Align::Center);
+    line.room_for(vec![Element::leaf(HelpFace {
+        is_open: false,
+        sign: Glyph::INFO,
+    })])
 }
 
 /// The groups of a panel, one below the other,
-/// [`Metrics::group_gap`](crate::theme::Metrics::group_gap) apart; two that are only a
-/// switch belong together and stand closer.
+/// [`Metrics::group_gap`](crate::theme::Metrics::group_gap) apart.
 #[derive(Debug)]
 pub struct Groups<Msg> {
-    groups: Vec<Group<Msg>>,
+    groups: Vec<Element<Msg>>,
 }
 
 impl<Msg> Groups<Msg> {
-    /// Creates a column of `groups`.
+    /// Creates a column of `groups`, each made from a [`Group`].
     #[must_use]
-    pub const fn new(groups: Vec<Group<Msg>>) -> Self {
+    pub const fn new(groups: Vec<Element<Msg>>) -> Self {
         Self { groups }
     }
 }
@@ -170,16 +164,11 @@ impl<Msg> Groups<Msg> {
 impl<Msg: 'static> From<Groups<Msg>> for Element<Msg> {
     fn from(groups: Groups<Msg>) -> Self {
         let mut parts = Vec::new();
-        let mut was_switch = None;
         for group in groups.groups {
-            let is_switch = group.is_only_switch();
-            if let Some(was_switch) = was_switch {
-                parts.push(Self::leaf(Gap {
-                    is_close: was_switch && is_switch,
-                }));
+            if !parts.is_empty() {
+                parts.push(Self::leaf(Gap));
             }
-            was_switch = Some(is_switch);
-            parts.push(group.into());
+            parts.push(group);
         }
         Self::column(parts)
     }
@@ -187,18 +176,11 @@ impl<Msg: 'static> From<Groups<Msg>> for Element<Msg> {
 
 /// The room between two groups.
 #[derive(Debug)]
-struct Gap {
-    is_close: bool,
-}
+struct Gap;
 
 impl Draw for Gap {
     fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let height = if self.is_close {
-            theme.spacing.s
-        } else {
-            theme.metrics.group_gap
-        };
-        Size::new(0.0, height)
+        Size::new(0.0, theme.metrics.group_gap)
     }
 
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
@@ -234,12 +216,15 @@ mod tests {
     #[test]
     fn group_has_its_title_above_its_controls_at_every_width() {
         let theme = Theme::dark();
+        // The line is as high as the help button that it may have.
+        let line = theme.metrics.icon_size + 2.0 * theme.spacing.xs;
         for width in [200.0, 500.0, 760.0, 1400.0] {
             let title = place(titled("Rate"), width, "Rate");
             let value = place(titled("Rate"), width, "Value");
 
             assert_eq!((title.x, value.x), (0.0, 0.0), "{width}");
-            assert_eq!(value.y - title.bottom(), theme.spacing.s, "{width}");
+            assert_eq!(value.y, line + theme.spacing.s, "{width}");
+            assert_eq!(title.center().y, line / 2.0, "{width}");
         }
     }
 
@@ -252,27 +237,20 @@ mod tests {
     }
 
     #[test]
-    fn groups_stand_closer_only_where_both_are_a_switch() {
-        let theme = Theme::dark();
+    fn groups_stand_equally_far_apart_whatever_is_in_them() {
         let groups = Groups::new(vec![
-            switch("A"),
-            switch("B"),
-            titled("C"),
-            switch("D"),
-            switch("E").child(Label::new("Time")),
+            switch("A").into(),
+            switch("B").into(),
+            titled("C").into(),
+            switch("D").child(Label::new("Time")).into(),
         ]);
 
         let (element, _) = render(groups, Size::new(400.0, 600.0), None);
 
-        let rects: Vec<Rect> = element
-            .children()
-            .iter()
-            .step_by(2)
-            .map(Element::rect)
-            .collect();
+        let groups = element.children().iter().step_by(2);
+        let rects: Vec<Rect> = groups.map(Element::rect).collect();
         let gaps: Vec<f32> = rects.windows(2).map(|w| w[1].y - w[0].bottom()).collect();
-        let wide = theme.metrics.group_gap;
-        assert_eq!(gaps, [theme.spacing.s, wide, wide, wide]);
+        assert_eq!(gaps, [Theme::dark().metrics.group_gap; 3]);
     }
 
     #[test]
@@ -280,8 +258,8 @@ mod tests {
         let theme = Theme::dark();
         let slider = Element::from(Slider::new(1, 3, |_| 2)).width(Length::Fill);
         let groups = Groups::new(vec![
-            switch("Gate"),
-            titled("Rate").note("All keys").child(slider),
+            switch("Gate").into(),
+            titled("Rate").note("All keys").child(slider).into(),
         ]);
 
         let (element, canvas) = render(groups, Size::new(1144.0, 600.0), None);
@@ -314,6 +292,26 @@ mod tests {
         assert!(note.x > title.right() && badge.x > note.right());
         assert!(badge.right() > 480.0, "{badge:?}");
         assert!((note.center().y - title.center().y).abs() < 1.0);
+    }
+
+    #[test]
+    fn group_begins_its_controls_at_one_height_whatever_stands_beside_its_title() {
+        let titled = || titled("Rate");
+        let found = [
+            titled(),
+            titled().help("Why", false, 4),
+            titled().note("All keys"),
+            titled().badge(Badge::warning("Muted")),
+        ]
+        .map(|group| {
+            let (element, _) = render(group, Size::new(400.0, 600.0), None);
+            let [line, controls] = element.children() else {
+                panic!("a title and its controls");
+            };
+            (line.rect().height, controls.rect().y)
+        });
+
+        assert_eq!(found, [found[1]; 4]);
     }
 
     #[test]
@@ -352,6 +350,7 @@ mod tests {
     fn group_keeps_the_identity_of_its_controls_by_its_title() {
         let button = || Element::from(Label::new("Go")).on_click(7).key("go");
         let found = |groups: Vec<Group<u8>>| {
+            let groups = groups.into_iter().map(Element::from).collect();
             let (element, _) = render(Groups::new(groups), Size::new(400.0, 600.0), None);
             let ids = element.clickable_ids();
             element.identity(*ids.last().unwrap()).unwrap()

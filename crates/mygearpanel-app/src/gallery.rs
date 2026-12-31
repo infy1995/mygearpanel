@@ -276,7 +276,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Element::workbench", workbenches(gallery, strings)),
             section("Group, Groups, Banner", panels(gallery, strings)),
             section("Badge", state_badges(strings)),
-            section("Card, Badge, Choices", settings(gallery, strings)),
+            section("Card, Choices", settings(gallery, strings)),
             section("Choices with samples", sample_choices(strings)),
             section("ChoiceButton", choice_buttons(gallery, strings)),
             section("Menu, MenuItem", menus(gallery, strings)),
@@ -431,7 +431,7 @@ fn sample_tabs(strings: &Strings) -> impl Iterator<Item = (String, Msg)> {
 fn workbenches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let page = |drawing: Option<PartMap>, name: &str, height| {
         let head = PageHead::new(name).state(strings.connection_cable);
-        let tabs = Tabs::new(sample_tabs(strings), gallery.tab).glued();
+        let tabs = Tabs::new(sample_tabs(strings), gallery.tab);
         let drawing = drawing.map(|map| {
             let proportion = map.proportion();
             (map.into(), proportion)
@@ -494,14 +494,16 @@ fn sample_groups(gallery: &Gallery, strings: &Strings) -> Groups<Msg> {
             )
             .note(strings.whole_keyboard)
             .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted))
-            .child(dpi_choices(gallery)),
-        switch(strings.dpi_separate_xy, gallery.switch),
-        switch(strings.start_with_windows, !gallery.switch),
+            .child(dpi_choices(gallery))
+            .into(),
+        switch(strings.dpi_separate_xy, gallery.switch).into(),
+        switch(strings.start_with_windows, !gallery.switch).into(),
         Group::new()
             .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
             .child(rate_choices(gallery))
-            .child(warning(strings.high_rate_hint)),
-        sample_rows(gallery, strings),
+            .child(warning(strings.high_rate_hint))
+            .into(),
+        sample_rows(gallery, strings).into(),
     ])
 }
 
@@ -573,13 +575,7 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     Element::column(vec![
         Card::new()
             .title(strings.sensitivity)
-            .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted))
             .child(dpi_choices(gallery))
-            .help(
-                strings.dpi_hint,
-                gallery.help,
-                gallery_msg(GalleryMsg::ToggleHelp),
-            )
             .into(),
         Card::new()
             .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))

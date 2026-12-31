@@ -6,7 +6,6 @@
 //! [`Theme::text_style`].
 
 use crate::canvas::{FontFamily, FontWeight, TextAlign, TextStyle};
-use crate::geometry::Size;
 
 /// A color with straight (not premultiplied) alpha, 8 bits per channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -131,15 +130,9 @@ const METRICS: Metrics = Metrics {
     drawing_gap_beside: 28.0,
     drawing_gap_below: 10.0,
     content_max_width: 760.0,
-    drawing_page_max_width: 1240.0,
-    drawing_page_ratio: 1.2,
-    content_slack: 48.0,
-    tile_min_width: 160.0,
-    group_min_width: 500.0,
-    title_width: 280.0,
     popup_max_width: 360.0,
     menu_min_width: 200.0,
-    row_label_width: 160.0,
+    row_label_width: 152.0,
     key_sample_width: 52.0,
     sidebar_width: 88.0,
     nav_margin_tight: 6.0,
@@ -555,22 +548,6 @@ pub struct Metrics {
     /// Largest width of the content of a page, so a switch stays near its
     /// label in a wide window.
     pub content_max_width: f32,
-    /// Largest width of the content of a page of a device, see
-    /// [`Theme::drawing_page_width`].
-    pub drawing_page_max_width: f32,
-    /// How much wider such a page may be than the window is high, so what is
-    /// below the drawing stays in view.
-    pub drawing_page_ratio: f32,
-    /// Free space that stays right of the content of a page before the content
-    /// moves to the middle: in a window that is hardly wider than the content
-    /// it begins where it does in a narrow one.
-    pub content_slack: f32,
-    /// Smallest width of a tile when half as many again stand side by side.
-    pub tile_min_width: f32,
-    /// Smallest width of a group of names and controls beside another group.
-    pub group_min_width: f32,
-    /// Width of the title of a card that has its controls beside it.
-    pub title_width: f32,
     /// Largest width of a popup.
     pub popup_max_width: f32,
     /// Smallest width of a menu.
@@ -744,32 +721,6 @@ impl Theme {
                 icon: &["Segoe Fluent Icons", "Segoe MDL2 Assets"],
             },
         }
-    }
-
-    /// Returns the largest width of a page with a drawing of a keyboard; the pages
-    /// of other devices are as wide. `room` is as wide as the place for the content
-    /// and as high as the window.
-    ///
-    /// The larger drawing pushes down what is below it. That pays only where the
-    /// controls there need fewer rows, from a page of `useful` on: with less room
-    /// the page is as wide as one without a device. From there it grows with the window
-    /// up to [`Metrics::drawing_page_max_width`].
-    #[must_use]
-    pub fn drawing_page_width(&self, room: Size, useful: f32) -> f32 {
-        let metrics = &self.metrics;
-        if room.width < useful {
-            return metrics.content_max_width;
-        }
-        let beside = room.width - 2.0 * metrics.content_slack;
-        let width = beside.min(room.height * metrics.drawing_page_ratio);
-        width.min(metrics.drawing_page_max_width).max(useful)
-    }
-
-    /// Returns how wide `columns` columns of `width` are with `gap` between them.
-    #[must_use]
-    pub fn columns_width(&self, columns: usize, width: f32, gap: Space) -> f32 {
-        let count = f32::from(u16::try_from(columns).unwrap_or(u16::MAX));
-        count * width + (count - 1.0).max(0.0) * self.spacing.get(gap)
     }
 
     /// Returns how text of `role` looks: size, weight and color.
@@ -1184,27 +1135,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn theme_page_with_a_drawing_grows_with_the_window_between_two_widths() {
-        let theme = Theme::dark();
-        let width = |width, height| theme.drawing_page_width(Size::new(width, height), 1000.0);
-
-        assert_eq!(width(804.0, 760.0), 760.0, "a new window");
-        assert_eq!(width(999.0, 1400.0), 760.0, "too little for a gain");
-        assert_eq!(width(1000.0, 1400.0), 1000.0);
-        assert_eq!(width(1200.0, 1400.0), 1104.0, "room beside it");
-        assert_eq!(width(1624.0, 700.0), 1000.0, "a low window");
-        assert_eq!(width(2264.0, 1400.0), 1240.0);
-    }
-
-    #[test]
-    fn theme_width_of_columns_counts_the_gaps_between_them() {
-        let theme = Theme::dark();
-
-        assert_eq!(theme.columns_width(1, 100.0, Space::S), 100.0);
-        assert_eq!(theme.columns_width(3, 100.0, Space::S), 316.0);
     }
 
     #[test]

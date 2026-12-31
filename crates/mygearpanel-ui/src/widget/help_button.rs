@@ -10,7 +10,7 @@ use crate::widget::{Label, Surface, SurfaceTone};
 /// popup ([`Element::popup`]). It sends its message when the popup should
 /// open or close.
 ///
-/// Cards add it themselves with [`Card::help`](crate::widget::Card::help). In a
+/// Groups add it themselves with [`Group::help`](crate::widget::Group::help). In a
 /// tile ([`Tile::help`](crate::widget::Tile::help)) the popup is also open while
 /// the mouse rests on the button.
 #[derive(Debug, Clone)]
@@ -81,9 +81,9 @@ pub(super) fn popup_text<Msg: 'static>(text: &str) -> Element<Msg> {
 
 /// What a [`HelpButton`] paints.
 #[derive(Debug, Clone, Copy)]
-struct HelpFace {
-    is_open: bool,
-    sign: Glyph,
+pub(super) struct HelpFace {
+    pub is_open: bool,
+    pub sign: Glyph,
 }
 
 impl Draw for HelpFace {

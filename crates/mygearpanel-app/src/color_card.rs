@@ -17,7 +17,7 @@ use mygearpanel_ui::{Align, Color, Element, Hsv, Length, Space, TextRole};
 
 use crate::app::Msg;
 use crate::keyboard_page::ui_color;
-use crate::setting_rows::{HeldKey, centered, named_row, row_groups, titled_row};
+use crate::setting_rows::{HeldKey, centered, named_row, titled_row};
 use crate::settings_store::DeviceKey;
 
 /// Ready colors, before the one for no light.
@@ -268,7 +268,8 @@ impl ColorCard<'_> {
             HeldKey::Repeats => (field, strip),
             HeldKey::MovesOnce => (field.once_per_press(), strip.once_per_press()),
         };
-        // The rings reach over the edges, so the gap is wider than that.
+        // The rings reach over the edges, so the gap is wider than that, also to the rows above
+        // and below.
         Element::row(vec![
             field.on_pick(on_pick()).into(),
             strip.on_pick(on_pick()).into(),
@@ -276,6 +277,7 @@ impl ColorCard<'_> {
         ])
         .key(&self.target)
         .spacing(Space::M)
+        .padding(Space::None, Space::Xs)
         .align(Align::Stretch)
     }
 
@@ -376,7 +378,7 @@ impl ColorCard<'_> {
             self.held.element(swatch.into())
         };
         let presets = PRESETS.into_iter().chain([BLACK]).map(swatch);
-        // Close together, so they fit beside another group of rows.
+        // Close together, so nine of them fit beside their name wherever that can be.
         let row = |name, swatches| named_row(name, Element::row(swatches).spacing(Space::Xs));
         let mut rows = vec![row(strings.lighting_presets, presets.collect())];
         if !self.last_colors.is_empty() {
@@ -393,11 +395,13 @@ impl ColorCard<'_> {
         rows
     }
 
-    /// Returns all rows of the card in two groups, with the row for the `brightness`
-    /// if there is one. It stands above the ready colors, as the card grows with the
+    /// Returns all rows of the card, with the row for the `brightness` if there is one. It
+    /// stands above the ready colors, as the card grows with the
     /// first color used last.
     pub fn groups(&self, brightness: Option<Element<Msg>>, strings: &Strings) -> Element<Msg> {
-        let rows = brightness.into_iter().chain(self.swatches(strings));
-        row_groups(vec![vec![self.picker(strings)], rows.collect()])
+        let mut rows = vec![self.picker(strings)];
+        rows.extend(brightness);
+        rows.extend(self.swatches(strings));
+        Element::column(rows).spacing(Space::S)
     }
 }

@@ -10,10 +10,10 @@ use crate::app::Msg;
 use crate::search::finds;
 use crate::setting_rows::{HeldKey, centered, muted};
 
-/// Effects in one row of a page that is not wide. A wide one has six.
-pub(crate) const EFFECT_COLUMNS: usize = 4;
+/// Effects in one row, at every width.
+const EFFECT_COLUMNS: usize = 4;
 
-/// Effects that are shown at first: three full rows, in a wide window two.
+/// Effects that are shown at first: three full rows.
 const FIRST: usize = 3 * EFFECT_COLUMNS;
 
 /// The widest the search gets, in DIPs.
@@ -211,7 +211,7 @@ impl EffectsBox<'_> {
             .position(|effect| Some(effect.name) == self.chosen);
         let tiles = effects.into_iter().map(|effect| (effect.tile, effect.msg));
         let tiles = Tiles::new(tiles, EFFECT_COLUMNS, chosen.unwrap_or(usize::MAX));
-        let tiles = self.held.tiles(tiles.widens().enabled(self.enabled));
+        let tiles = self.held.tiles(tiles.enabled(self.enabled));
         Element::from(tiles).key(self.strings.effect)
     }
 

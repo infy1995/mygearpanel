@@ -14,10 +14,10 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, EDGE_LIGHTS_BODY_MARGIN, HelpButton, KEYS_BODY_MARGIN, Label, MapPart,
-    MapPick, PartMap, PixelScreen, Switch, Toggles, card_width_around, wide_tiles_width,
+    Button, Choices, EDGE_LIGHTS_BODY_MARGIN, Group, HelpButton, KEYS_BODY_MARGIN, Label, MapPart,
+    MapPick, PartMap, PixelScreen, Switch, Toggles,
 };
-use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole, Theme};
+use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
@@ -28,7 +28,7 @@ use crate::devices::DeviceView;
 use crate::effects::{
     EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors, has_edge_lights,
 };
-use crate::effects_box::{EFFECT_COLUMNS, EffectFilter, EffectGroup, EffectsBox, ShownEffect};
+use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_names::full_name;
@@ -37,9 +37,7 @@ use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, Oled
 use crate::part_colors::{PickingCard, common_color, views_head};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
-use crate::setting_rows::{
-    HeldKey, named_row, percent_row, row_groups, titled_row, wide_groups_width, with_help,
-};
+use crate::setting_rows::{HeldKey, named_row, percent_row, short_rows, titled_row, with_help};
 use crate::settings_store::DeviceKey;
 
 /// How much of its width the ring of a wheel is thick.
@@ -155,16 +153,7 @@ pub(crate) fn take_over_card(
         Element::spacer(),
         button.into(),
     ]);
-    Card::new().child(row).into()
-}
-
-/// Returns the largest width of the page of a device, the same for all of them:
-/// nothing moves when another one is chosen. The page of a keyboard with a drawing
-/// sets it: it is wider only where the effects and the options below the drawing
-/// need fewer rows then.
-pub(crate) fn device_page_width(theme: &Theme, room: Size) -> f32 {
-    let inside = wide_tiles_width(EFFECT_COLUMNS, theme).max(wide_groups_width(theme));
-    theme.drawing_page_width(room, card_width_around(inside, theme))
+    Group::new().child(row).into()
 }
 
 /// Which controls the card below the drawing of the lights shows.
@@ -292,7 +281,7 @@ pub(crate) fn oled_tab(
         let screen = PixelScreen::new(oled.width, oled.height)
             .picture(picture.map(|picture| picture.dots.as_slice()));
         let row = vec![Element::spacer(), screen.into(), Element::spacer()];
-        Card::new().child(Element::row(row)).into()
+        Group::new().child(Element::row(row)).into()
     });
     let card = oled_card(view, config, view.connection.is_some(), state.help, strings);
     TabContent::new(screen.into_iter().chain([card]))
@@ -308,7 +297,7 @@ fn brightness_card(
 ) -> Option<Element<Msg>> {
     brightness(view)?;
     let control = brightness_control(view.key, shown, enabled, strings);
-    Some(Card::new().title(strings.lighting).child(control).into())
+    Some(Group::new().title(strings.lighting).child(control).into())
 }
 
 /// Returns the card with the drawing of a keyboard whose lights all have the
@@ -349,7 +338,7 @@ const fn static_target(view: &DeviceView) -> ColorTarget {
 /// Returns the card with a drawing on which nothing can be picked, so it is no
 /// stop for the Tab key.
 pub(crate) fn plain_drawing_card(map: PartMap, enabled: bool) -> Element<Msg> {
-    Card::new().child(map.enabled(enabled)).into()
+    Group::new().child(map.enabled(enabled)).into()
 }
 
 /// Returns how bright a light with `brightness` looks on a monitor: a light at a
@@ -669,7 +658,7 @@ fn lights_card(
         LightsView::Indicators => indicator_rows(view, layout, control, strings),
     };
     let head = views_head(views, shown, end, strings);
-    Card::new().child(head).child(body).into()
+    Group::new().child(head).child(body).into()
 }
 
 /// Returns the indicators that work on the keyboard `view`.
@@ -713,7 +702,7 @@ fn indicator_rows(
         Some(titled_row(row).key(name))
     };
     let rows = offered_indicators(view, layout).filter_map(row);
-    row_groups(rows.map(|row| vec![row]).collect())
+    short_rows(rows.collect())
 }
 
 /// Returns `part` of a keyboard alone, as the drawing shows it with a light of
@@ -856,11 +845,11 @@ fn lighting_card(
             ))
             .key("lighting help"),
         );
-        let card = Card::new().child(titled_row(head));
+        let card = Group::new().child(titled_row(head));
         return Some(card.child(body.room_for(vec![rows()])).into());
     }
 
-    let mut card = Card::new().title(strings.lighting).child(modes);
+    let mut card = Group::new().title(strings.lighting).child(modes);
     if caps.static_color {
         card = card.child(colors.picker(strings));
     }
@@ -1046,7 +1035,9 @@ fn effect_rows(
         }
         colors.extend(card.rows(strings));
     }
-    Element::column(vec![kinds, row_groups(vec![movement, colors])]).spacing(Space::M)
+    let options = movement.into_iter().chain(colors);
+    let options = Element::column(options.collect()).spacing(Space::S);
+    Element::column(vec![kinds, options]).spacing(Space::M)
 }
 
 /// Returns the row that chooses which of the `colors` of the effect `kind` the
@@ -1230,7 +1221,7 @@ fn oled_card(
             .into(),
         interval_picker.into(),
     ]);
-    let card = Card::new()
+    let card = Group::new()
         .title(strings.oled_display)
         .child(master)
         .child(now_playing)

@@ -737,7 +737,10 @@ fn is_trough(element: &Element<Msg>, theme: &Theme) -> bool {
 fn first_fill(element: &Element<Msg>, theme: &Theme) -> Option<(Rect, Fill)> {
     let mut canvas = RecordingCanvas::new();
     element.paint(&mut canvas, theme, &Interaction::default());
-    match canvas.calls().first() {
+    let mut calls = canvas.calls().iter();
+    // What scrolls is clipped first.
+    let first = calls.find(|call| !matches!(call, DrawCall::PushClip { .. }));
+    match first {
         Some(DrawCall::FillRect { rect, fill, .. }) => Some((*rect, *fill)),
         _ => None,
     }
@@ -747,14 +750,20 @@ fn first_fill(element: &Element<Msg>, theme: &Theme) -> Option<(Rect, Fill)> {
 const WRAPPED: &str = "takes more than one line";
 
 /// Collects how many troughs lie in `element` and those that take more
-/// than one line or reach out of `room`: the inside of the padding of the card around them,
-/// or the window where there is none.
+/// than one line or reach out of `room`: the inside of the padding of the card or the panel
+/// around them, or the window where there is none.
 fn troughs(element: &Element<Msg>, room: Rect, theme: &Theme, found: &mut (usize, Vec<String>)) {
     let rect = element.rect();
     let surface = Fill::Solid(theme.colors.surface);
     let room = match first_fill(element, theme) {
         Some((filled, fill)) if filled == rect && fill == surface => {
-            rect.inset(theme.spacing.l, theme.spacing.l)
+            let is_panel = element.scroll_view().is_some();
+            let (spacing, metrics) = (&theme.spacing, &theme.metrics);
+            if is_panel {
+                rect.inset(spacing.xl, metrics.panel_end)
+            } else {
+                rect.inset(spacing.l, spacing.l)
+            }
         }
         _ => room,
     };
@@ -793,7 +802,7 @@ fn troughs(element: &Element<Msg>, room: Rect, theme: &Theme, found: &mut (usize
 }
 
 /// Returns the pages with every sample device, on each of its tabs.
-fn sample_pages(language: Language) -> Vec<(String, Model)> {
+pub fn sample_pages(language: Language) -> Vec<(String, Model)> {
     let mut pages = Vec::new();
     for state in SampleState::ALL {
         for tab in 0..TABS {

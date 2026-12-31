@@ -213,7 +213,6 @@ impl<Msg> Tile<Msg> {
 pub struct Tiles<Msg> {
     options: Vec<(Tile<Msg>, Msg)>,
     columns: usize,
-    widens: bool,
     selected: usize,
     enabled: bool,
     once_per_press: bool,
@@ -230,7 +229,6 @@ impl<Msg> Tiles<Msg> {
         Self {
             options: options.into_iter().collect(),
             columns: columns.max(1),
-            widens: false,
             selected,
             enabled: true,
             once_per_press: false,
@@ -245,14 +243,6 @@ impl<Msg> Tiles<Msg> {
         self
     }
 
-    /// Returns the tiles with half as many again in a row where they stay wide
-    /// enough to be read ([`Metrics::tile_min_width`](crate::theme::Metrics::tile_min_width)).
-    #[must_use]
-    pub const fn widens(mut self) -> Self {
-        self.widens = true;
-        self
-    }
-
     /// Returns the tiles enabled (the default) or disabled.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
@@ -261,23 +251,11 @@ impl<Msg> Tiles<Msg> {
     }
 }
 
-/// Returns how wide a place must be for [`Tiles`] with `columns` columns that
-/// [widen](Tiles::widens) to have half as many again.
-#[must_use]
-pub fn wide_tiles_width(columns: usize, theme: &Theme) -> f32 {
-    theme.columns_width(wide_columns(columns), theme.metrics.tile_min_width, GAP)
-}
-
-const fn wide_columns(columns: usize) -> usize {
-    columns + columns / 2
-}
-
 impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
     fn from(tiles: Tiles<Msg>) -> Self {
         let Tiles {
             options,
             columns,
-            widens,
             selected,
             enabled,
             once_per_press,
@@ -327,12 +305,7 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
                 element
             }
         });
-        let grid = Self::grid(columns, GAP, faces.collect()).spacing(GAP);
-        if widens {
-            grid.widens_to(wide_columns(columns), |theme| theme.metrics.tile_min_width)
-        } else {
-            grid
-        }
+        Self::grid(columns, GAP, faces.collect()).spacing(GAP)
     }
 }
 
@@ -804,21 +777,6 @@ mod tests {
         assert_eq!(element.children()[0].rect().width, 100.0);
         assert_eq!((last.x, last.width), (0.0, 100.0));
         assert!(last.y > 0.0);
-    }
-
-    #[test]
-    fn half_as_many_tiles_again_stand_in_a_row_where_they_can_be_read() {
-        let in_first_row = |width, tiles: Tiles<u8>| {
-            let (element, _) = render(tiles, Size::new(width, 120.0), None);
-            let first = element.children()[0].rect().y;
-            let tiles = element.children().iter();
-            tiles.filter(|tile| tile.rect().y <= first).count()
-        };
-        // Three tiles of 160 and two gaps of 8.
-        assert_eq!(in_first_row(495.0, tiles(0).widens()), 2);
-        assert_eq!(in_first_row(496.0, tiles(0).widens()), 3);
-        assert_eq!(wide_tiles_width(2, &Theme::dark()), 496.0);
-        assert_eq!(in_first_row(496.0, tiles(0)), 2);
     }
 
     #[test]

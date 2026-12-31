@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{KeyboardLayout, PartId, PartKind, RgbColor};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Card, Choices, Label, MapPick, PartMap};
+use mygearpanel_ui::widget::{Choices, Group, Label, MapPick, PartMap};
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
@@ -70,7 +70,7 @@ impl PickingCard<'_> {
         ]);
         // Wider than between the groups, so "Deselect" does not look like one of them.
         let row = row.spacing(Space::M).align(Align::Start);
-        Card::new().child(map).child(row).into()
+        Group::new().child(map).child(row).into()
     }
 }
 

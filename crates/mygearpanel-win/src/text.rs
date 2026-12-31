@@ -666,7 +666,7 @@ mod tests {
                     // The tabs begin `spacing.m` from the left of the options.
                     let room = options - theme.spacing.m;
                     let tabs = names.map(|name| (name.to_owned(), ()));
-                    let tabs = Element::from(Tabs::new(tabs, 0).glued());
+                    let tabs = Element::from(Tabs::new(tabs, 0));
                     let endless = Size::new(f32::INFINITY, f32::INFINITY);
 
                     let size = tabs.measure(endless, &mut system, &theme);

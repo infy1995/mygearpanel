@@ -372,7 +372,7 @@ fn double_click_on_a_rule_of_a_new_pair_stores_that_rule() {
     let strings = app.strings();
     // So high that the shorter page after the choice has its tiles one row higher.
     let small = Size {
-        height: 620.0,
+        height: 540.0,
         ..WINDOWS[0]
     };
     app.program.resize(small, &mut app.canvas);

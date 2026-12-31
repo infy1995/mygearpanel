@@ -479,8 +479,8 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::program::{InputEvent, Key, Program};
 
-    /// The names take 160 DIPs and their gap 12, the time the other 200.
-    const WIDTH: f32 = 372.0;
+    /// The names take 152 DIPs and their gap 12, the time the other 200.
+    const WIDTH: f32 = 364.0;
 
     /// Returns a time line with a row for each of `names` and a bar for each of
     /// `bars`, its row and its time.
@@ -514,7 +514,7 @@ mod tests {
     /// Returns the bars of one row as where they start and how wide they are.
     fn across(bars: &[(usize, f32, f32)]) -> Vec<(f32, f32)> {
         let bars = self::bars(line(&["A"], bars));
-        bars.iter().map(|bar| (bar.x - 172.0, bar.width)).collect()
+        bars.iter().map(|bar| (bar.x - 164.0, bar.width)).collect()
     }
 
     #[test]
@@ -524,8 +524,8 @@ mod tests {
 
         let bars = bars(line.clone());
 
-        assert_eq!((bars[0].x, bars[0].width), (172.0, 99.0));
-        assert_eq!((bars[1].x, bars[1].width), (222.0, 29.0));
+        assert_eq!((bars[0].x, bars[0].width), (164.0, 99.0));
+        assert_eq!((bars[1].x, bars[1].width), (214.0, 29.0));
         assert_eq!((bars[0].y, bars[1].y), (tracks[0].y, tracks[1].y));
         assert_eq!(painted(line).texts(), ["Ctrl", "C"]);
     }
@@ -609,9 +609,9 @@ mod tests {
         assert_eq!(x(line.clone()), None);
 
         line.show_replay(Some(0.0));
-        assert_eq!(x(line.clone()), Some(173.0));
+        assert_eq!(x(line.clone()), Some(165.0));
         line.show_replay(Some(1.0));
-        assert_eq!(x(line.clone()), Some(371.0));
+        assert_eq!(x(line.clone()), Some(363.0));
         line.show_replay(None);
 
         assert_eq!(x(line), None);

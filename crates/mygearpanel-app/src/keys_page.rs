@@ -16,7 +16,7 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, ChoiceButton, Choices, Icon, IconTone, KeyCaps, Label, MapPart, MapSign,
+    Button, ChoiceButton, Choices, Group, Icon, IconTone, KeyCaps, Label, MapPart, MapSign,
     NumberField, PartTone, ProgressBar, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
@@ -30,7 +30,7 @@ use crate::keyboard_page::{
 };
 use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
-use crate::setting_rows::{centered, muted, named_row, short_row, titled_row, warning};
+use crate::setting_rows::{centered, muted, named_row, titled_row, warning};
 use crate::shortcut_list::ShortcutLine;
 use crate::work_names::{sign_forms, work_glyph, work_sign};
 
@@ -70,7 +70,7 @@ pub(crate) struct KeysView {
     /// What the card shows in place of all that, for every key: nothing can be chosen
     /// before it is settled.
     pub problem: Option<Problem>,
-    /// The rows of the tallest cards, which always have room.
+    /// The rows of the tallest groups, which always have room.
     pub tallest: Vec<Vec<KeyRow>>,
 }
 
@@ -405,8 +405,8 @@ impl KeysPage<'_> {
         };
         let map = map.view("keys", |pick| Msg::Keys(KeysMsg::Pick(pick)));
         match self.keys.layer {
-            Some(layer) => Card::new().child(self.layer_row(layer)).child(map).into(),
-            None => Card::new().child(map).into(),
+            Some(layer) => Group::new().child(self.layer_row(layer)).child(map).into(),
+            None => Group::new().child(map).into(),
         }
     }
 
@@ -445,7 +445,7 @@ impl KeysPage<'_> {
         let title = || self.title_row(&PickedKey::default());
         let others = tallest.map(|rows| self.card_body(title(), rows));
         let others = others.chain([self.nothing_picked()]);
-        Card::new().child(shown.room_for(others.collect())).into()
+        Group::new().child(shown.room_for(others.collect())).into()
     }
 
     fn card_body(&self, title: Element<Msg>, rows: &[KeyRow]) -> Element<Msg> {
@@ -539,7 +539,7 @@ impl KeysPage<'_> {
         match row {
             KeyRow::Note(text) => vec![Label::new(*text).into()],
             KeyRow::Muted(text) => vec![muted(text)],
-            KeyRow::Warning(text) => vec![short_row(warning(text))],
+            KeyRow::Warning(text) => vec![warning(text)],
             KeyRow::Link { text, name, msg } => vec![titled_row(vec![
                 muted(text).width(Length::Fill),
                 button_when(true, name, msg.clone()),
@@ -610,7 +610,7 @@ impl KeysPage<'_> {
             name.width_from_theme(name_width),
             line.width(Length::Fill),
         ]);
-        short_row(line.align(Align::Center).spacing(Space::M))
+        line.align(Align::Center).spacing(Space::M)
     }
 
     /// Returns the line that says whether the macro is in the keyboard, with the button that
@@ -638,7 +638,7 @@ impl KeysPage<'_> {
         };
         let texts = stored.texts.iter();
         let others = texts.map(|text| line(warning(text), SaveButton::Hidden));
-        short_row(line(text, stored.save).room_for(others.collect()))
+        line(text, stored.save).room_for(others.collect())
     }
 
     /// Returns the button of `option`, for a choice or one of several that are on.
@@ -736,13 +736,13 @@ impl KeysPage<'_> {
     fn time_line(&self, line: &MacroLine, picked: Option<PickedPress>) -> Element<Msg> {
         let shown = line.time_line(self.strings);
         if self.keys.is_recording {
-            return short_row(shown.enabled(!line.is_empty()));
+            return shown.enabled(!line.is_empty()).into();
         }
         let shown = shown.picked(picked.map(|press| press.index));
         if !self.is_enabled() || line.is_empty() {
-            return short_row(shown.enabled(self.is_enabled()));
+            return shown.enabled(self.is_enabled()).into();
         }
-        short_row(shown.on_pick(|press| Some(Msg::Keys(KeysMsg::PickPress(press)))))
+        shown.on_pick(|press| Some(Msg::Keys(KeysMsg::PickPress(press))))
     }
 
     /// Returns the line that corrects the `picked` press of the macro `line`. It has the
@@ -778,11 +778,11 @@ impl KeysPage<'_> {
                 pause_after: Some(Duration::ZERO),
             }),
         };
-        short_row(shown.room_for(vec![
+        shown.room_for(vec![
             self.press_line("", fullest),
             hint(correct),
             hint(remove),
-        ]))
+        ])
     }
 
     /// Returns the line with the key `name` of a `press`, its times and the button that
@@ -864,7 +864,9 @@ impl KeysPage<'_> {
             name.width_from_theme(name_width),
             modes.width(Length::Fill),
         ]);
-        short_row(line.align(Align::Start).spacing(Space::M)).key(strings.macro_playback)
+        line.align(Align::Start)
+            .spacing(Space::M)
+            .key(strings.macro_playback)
     }
 
     /// Returns the button for the `offered` way to play a macro, which plays as `mode`
@@ -940,7 +942,7 @@ impl KeysPage<'_> {
             let mut row = vec![Element::from(text).width(Length::Fill)];
             row.extend(buttons);
             let row = Element::row(row).spacing(Space::S).width(Length::Fill);
-            short_row(named_row(strings.macro_recording, row))
+            named_row(strings.macro_recording, row)
         };
         let stop = Button::primary(strings.stop_recording)
             .icon(Glyph::STOP)
@@ -1029,7 +1031,7 @@ fn problem_lines(problem: &Problem) -> Element<Msg> {
         )
     });
     let lines = [title, text].into_iter().chain(failure).chain(buttons);
-    short_row(Element::column(lines.collect()).spacing(Space::M))
+    Element::column(lines.collect()).spacing(Space::M)
 }
 
 const fn mode_name(mode: PlayMode, strings: &'static Strings) -> &'static str {
@@ -1192,7 +1194,7 @@ mod tests {
                     last_colors: &[],
                 };
                 let strings = Language::English.strings();
-                keys_tab(&LAYOUT, &keys, &editor, state, strings).into()
+                keys_tab(&LAYOUT, &keys, &editor, state, strings).options()
             };
             let sent = Rc::new(RefCell::new(Vec::new()));
             let sink = Rc::clone(&sent);

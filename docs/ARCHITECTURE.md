@@ -102,14 +102,14 @@ know nothing about devices, and the drivers know nothing about windows. Only
     and device (`shown_on_page`). The name is no key, so the focus outlives it. Only where
     another name puts its element out of view it is dropped: Enter must not act on something
     that the user has not seen on this page. A resize that does so leaves the focus.
-    The page of a device with its drawing is a workbench (`Element::workbench`): one stack
+    The page of a device is a workbench (`Element::workbench`): one stack
     with the head, the drawing, the tabs and the options, always in this order. The pure
     function `arrange` holds every rule about where they stand, beside or above each other,
     from the room, the proportion of the drawing and whether there are tabs; the stack only
     uses its rectangles. So the numbers, the focus, an open popup and the offset outlive a
     resize. A drawing or tabs that are missing are empty children. Only the options scroll;
     the element around a region tells it where else the wheel scrolls it (the head, the
-    drawing, the tabs). Only the gallery uses it yet.
+    drawing, the tabs).
     `Draw::show_pointed` tells an element whether the user points at its control, so the
     preview on a tile (`Tile::moving`) needs a timer only then.
     A popup is no child of its element, so walks through `Element::children` do not see it. One
@@ -191,9 +191,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     low battery and a muted microphone, and the profiles of a keyboard
     (`profile_menu.rs`). Below it are the per-device tabs (shown from two tabs on;
     `device_tabs.rs` alone decides which there are, from what the device declares) and one
-    column of cards. `device_page.rs` alone builds it, for every kind of
-    device: the head, the tabs, the messages, one notice and the cards. A tab hands over a
-    `TabContent`: its cards, what it plays once and what it alone has to say;
+    panel with the options, which alone scrolls. `device_page.rs` alone builds it, for every kind of
+    device: the head, the tabs, the messages, one notice and the groups of options. A tab hands over a
+    `TabContent`: its groups, its drawing if it has one, what it plays once and what it alone has to say;
     `device_page::notice` says why the settings cannot be changed; its message then stands in
     place of the tab's own.
     `device_tab.rs` (the tab "Device", the same for every device), `mouse_page.rs`, `keyboard_page.rs`,
@@ -201,7 +201,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `effects_box.rs` (the effects of both, at first in at most three rows, with a filter and a search),
     `keys_page.rs` (what the keys do),
     `snap_tap_page.rs` (pairs of keys of which not both work), `headset_page.rs` and
-    `battery_page.rs` build the cards from the parts in `setting_rows.rs`.
+    `battery_page.rs` build the groups from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about),
     `--screenshot <path>` renders the page to a PNG file instead of opening a

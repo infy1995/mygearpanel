@@ -55,7 +55,7 @@ pub use badge::Badge;
 pub use banner::{Banner, BannerTone};
 pub use battery_badge::{BATTERY_BADGE_SIZE, BatteryBadge, LOW_BATTERY_PERCENT, is_low};
 pub use button::{Button, ButtonVariant};
-pub use card::{Card, card_width_around};
+pub use card::Card;
 pub use choices::{ChoiceButton, Choices, Toggles};
 pub use color_field::{ColorField, Picking};
 pub use color_strip::ColorStrip;
@@ -93,7 +93,7 @@ pub use surface::{Surface, SurfaceTone};
 pub use switch::Switch;
 pub use tabs::Tabs;
 pub use text_field::TextField;
-pub use tiles::{Tile, TileMap, Tiles, wide_tiles_width};
+pub use tiles::{Tile, TileMap, Tiles};
 pub use time_line::{TimeBar, TimeLine};
 
 /// Helpers shared by the widget tests.

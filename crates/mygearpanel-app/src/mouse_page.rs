@@ -14,7 +14,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Card, Choices, NumberField, Slider, Switch};
+use mygearpanel_ui::widget::{Choices, Group, NumberField, Slider, Switch};
 
 use crate::app::{AppProblem, DpiAxis, HelpTopic, Msg};
 use crate::device_page::TabContent;
@@ -232,7 +232,7 @@ fn dpi_card(
             }),
         )
     };
-    let mut card = Card::new()
+    let mut card = Group::new()
         .title(format!("{} ({})", strings.sensitivity, strings.unit_dpi))
         .child(presets);
     // Axis names are the same in every language.
@@ -334,7 +334,7 @@ fn surface_card(
     ];
     // The mouse stores every change.
     let choices = setting_choices(view, options)?.once_per_press();
-    let card = Card::new().title(strings.surface).child(choices);
+    let card = Group::new().title(strings.surface).child(choices);
     let text = format!("{} {}", strings.surface_help, strings.stored_in_mouse);
     Some(with_help(card, HelpTopic::Surface, text, help).into())
 }
@@ -350,7 +350,7 @@ fn lift_off_card(
         (strings.lift_off_high, Setting::LiftOff(LiftOff::High)),
     ];
     let choices = setting_choices(view, options)?;
-    let card = Card::new().title(strings.lift_off).child(choices);
+    let card = Group::new().title(strings.lift_off).child(choices);
     let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
     Some(with_help(card, HelpTopic::LiftOff, text, help).into())
 }
@@ -403,7 +403,7 @@ fn switches_card(
     ];
     // The mouse stores every change.
     let choices = setting_choices(view, options)?.once_per_press();
-    let card = Card::new().title(strings.main_buttons).child(choices);
+    let card = Group::new().title(strings.main_buttons).child(choices);
     let text = format!("{} {}", strings.switches_help, strings.stored_in_mouse);
     Some(with_help(card, HelpTopic::Switches, text, help).into())
 }
@@ -442,7 +442,7 @@ fn scroll_guard_card(
         let guard = ScrollGuard::after_ms(ms).unwrap_or(ScrollGuard::DEFAULT);
         Msg::ApplySetting(key, Setting::ScrollGuard(guard))
     });
-    let card = Card::new().switch(switch).child(time);
+    let card = Group::new().switch(switch).child(time);
     let text = format!(
         "{} {}",
         strings.scroll_guard_help, strings.values_kept_by_app

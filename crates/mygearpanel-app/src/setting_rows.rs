@@ -5,17 +5,17 @@
 use mygearpanel_core::Level;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Card, Choices, Icon, IconTone, Label, NumberField, ProgressBar, Slider, Tiles,
+    Choices, Group, Icon, IconTone, Label, NumberField, ProgressBar, Slider, Tiles,
 };
-use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
+use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 
-/// How many groups of rows stand side by side in a wide card.
-const GROUPS_BESIDE: usize = 2;
+/// How many short rows stand side by side on a wide panel.
+const COLUMNS: usize = 2;
 
-/// The gap between groups that stand side by side.
-const GROUP_GAP: Space = Space::Xxl;
+/// The gap between rows that stand side by side.
+const COLUMN_GAP: Space = Space::Xxl;
 
 /// The end of a slider in percent.
 const PERCENT_MAX: u8 = 100;
@@ -169,36 +169,24 @@ pub(crate) fn steps_row(
 }
 
 /// Returns `control` after its name. All names are equally wide, so the
-/// controls of a card start in one line; one that does not fit beside its name stands
+/// controls of a group start in one line; one that does not fit beside its name stands
 /// below it ([`Element::named`]).
 pub(crate) fn named_row(name: &str, control: Element<Msg>) -> Element<Msg> {
     Element::named(Label::new(name).into(), control).key(name)
 }
 
-/// Returns `groups` of rows: one below the other, or two side by side in a card
-/// that is wide enough, so controls stay near their names. Empty groups are left
-/// out.
-pub(crate) fn row_groups(groups: Vec<Vec<Element<Msg>>>) -> Element<Msg> {
-    let groups = groups.into_iter().filter(|rows| !rows.is_empty());
-    let groups = groups.map(|rows| Element::column(rows).spacing(Space::M));
-    Element::grid(1, GROUP_GAP, groups.collect())
-        .spacing(Space::M)
-        .widens_to(GROUPS_BESIDE, |theme| theme.metrics.group_min_width)
+/// Returns `rows` that are short: one below the other, or in two columns where a group is as
+/// wide as it can be, so each stays near its name. A row with the field that picks a color
+/// needs the whole width.
+pub(crate) fn short_rows(rows: Vec<Element<Msg>>) -> Element<Msg> {
+    Element::grid(1, COLUMN_GAP, rows)
+        .spacing(Space::S)
+        .widens_to(COLUMNS, |theme| {
+            (theme.metrics.content_max_width - theme.spacing.get(COLUMN_GAP)) / 2.0
+        })
 }
 
-/// Returns how wide a card must be inside for [`row_groups`] side by side.
-pub(crate) fn wide_groups_width(theme: &Theme) -> f32 {
-    theme.columns_width(GROUPS_BESIDE, theme.metrics.group_min_width, GROUP_GAP)
-}
-
-/// Returns `row` never wider than on a narrow page, so what is at its right end
-/// stays near its name.
-pub(crate) fn short_row(row: impl Into<Element<Msg>>) -> Element<Msg> {
-    let row: Element<Msg> = row.into();
-    row.max_width_from_theme(|theme| theme.metrics.content_max_width)
-}
-
-/// Returns the first line of a card or of a part of it: a title with what
+/// Returns the first line of a group or of a part of it: a title with what
 /// belongs beside it.
 pub(crate) fn titled_row(parts: Vec<Element<Msg>>) -> Element<Msg> {
     Element::row(parts).spacing(Space::S).align(Align::Center)
@@ -222,7 +210,7 @@ pub(crate) fn centered(line: Vec<Element<Msg>>) -> Element<Msg> {
 
 /// Returns a slider with a number field for a `value` from 0 to 100, after
 /// its `name` and the unit. The unit is there and not in the field, so all
-/// fields of a card are equally wide.
+/// fields of a group are equally wide.
 pub(crate) fn percent_row(
     name: &str,
     value: u8,
@@ -304,15 +292,15 @@ fn percent(number: u32) -> u8 {
     u8::try_from(number).map_or(PERCENT_MAX, |percent| percent.min(PERCENT_MAX))
 }
 
-/// Returns `card` with a button that shows and hides its explanation `text`;
+/// Returns `group` with a button that shows and hides its explanation `text`;
 /// `open` is the topic that is shown now.
 pub(crate) fn with_help(
-    card: Card<Msg>,
+    group: Group<Msg>,
     topic: HelpTopic,
     text: impl Into<String>,
     open: Option<HelpTopic>,
-) -> Card<Msg> {
-    card.help(text, open == Some(topic), Msg::ToggleHelp(topic))
+) -> Group<Msg> {
+    group.help(text, open == Some(topic), Msg::ToggleHelp(topic))
 }
 
 /// Returns a warning about the value chosen above it.

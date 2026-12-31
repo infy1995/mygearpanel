@@ -1161,10 +1161,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return;
         };
         let regions = self.root.regions();
-        let view = regions
-            .iter()
-            .find(|region| region.has_inside(id))
-            .and_then(|region| region.scroll_view());
+        let mut regions = regions.into_iter();
+        let region = regions.find(|region| region.has_inside(id));
+        let view = region.and_then(Element::scroll_view);
         if view.is_some_and(|view| element.rect().intersection(view).is_none()) {
             return;
         }
@@ -1172,7 +1171,13 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             // The ring lies around the element, so it needs its own width
             // (the gap and the line) around the region too.
             let reach = ring_reach(&self.theme);
-            canvas.push_clip(view.inset(-reach, -reach));
+            let mut around = view.inset(-reach, -reach);
+            // The tabs stand right above the panel of a workbench.
+            if region.is_some_and(Element::is_on_surface) {
+                around.y += reach;
+                around.height -= reach;
+            }
+            canvas.push_clip(around);
         }
         element.paint_focus(canvas, &self.theme);
         if view.is_some() {
@@ -6006,6 +6011,31 @@ mod tests {
             let shown = program.model();
             assert_ne!(shown.cursor, cursor);
             assert_eq!(shown.key, shown.cursor);
+        }
+
+        #[test]
+        fn ring_of_a_scrolled_option_does_not_reach_over_the_tabs() {
+            for window in [ABOVE, BESIDE] {
+                let (mut program, mut text) = page_in(window);
+                press(&mut program, &mut text, &[Key::Tab; 6]);
+                assert_eq!(focused_part(&program), Some(3));
+                let options = parts(&program)[3];
+                // Half of the control is above the panel.
+                let half = option_rect(&program, 1).center().y - options.y;
+                program.scroll_to(1, half, &mut text);
+                let mut canvas = RecordingCanvas::new();
+
+                program.paint(&mut canvas);
+
+                let mut calls = canvas.calls().iter().rev();
+                let clip = calls.find_map(|call| match call {
+                    DrawCall::PushClip { rect } => Some(*rect),
+                    _ => None,
+                });
+                let clip = clip.expect("the ring is clipped");
+                assert_eq!(clip.y, options.y, "{window:?}");
+                assert_eq!(clip.x, options.x - ring_reach(program.theme()));
+            }
         }
 
         #[test]

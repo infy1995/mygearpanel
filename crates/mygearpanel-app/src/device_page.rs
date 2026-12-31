@@ -7,15 +7,15 @@
 
 use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Badge, Banner, PageHead, Tabs};
-use mygearpanel_ui::{Element, Glyph, Replay, Space};
+use mygearpanel_ui::widget::{Badge, Banner, Groups, PageHead, Tabs};
+use mygearpanel_ui::{Element, Glyph, Length, Replay};
 
 use crate::app::{
     DeviceSummary, DeviceTab, Model, Msg, ShownFailure, asked_of_headset, bar_number,
     controlled_lights, device_line, failure_message, has_low_battery, has_running_app, is_in_use,
     last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs, shown_keys,
-    shown_lighting, shown_scroll_guard, shown_sleep, shown_stored_light, shown_works,
-    vendor_app_texts,
+    shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep, shown_stored_light,
+    shown_works, vendor_app_texts,
 };
 use crate::battery_page::{self, BatteryState};
 use crate::control::ControlConfig;
@@ -33,45 +33,83 @@ use crate::mouse_page;
 use crate::profile_menu::{self, ProfileList};
 use crate::profiles::ControlProfiles;
 use crate::programmed_keys::ProgrammedKeys;
+use crate::settings_store::DeviceKey;
 use crate::snap_tap_page::{self, SnapTapState};
 use crate::stored_light_page::{self, KeysState, StoredState};
 use crate::stored_works::stored_keys_of;
 
-/// What a tab hands over. The page puts it below the head and the tabs.
+/// What a tab hands over. The page puts it into its workbench ([`Element::workbench`]).
 #[derive(Debug)]
 pub(crate) struct TabContent {
-    /// What it alone has to say above its cards. A [`notice`] about the whole device takes its
+    /// The drawing of the device that its options are about, and how high it is when it is one
+    /// wide.
+    pub drawing: Option<(Element<Msg>, f32)>,
+    /// What it alone has to say above its groups. A [`notice`] about the whole device takes its
     /// place.
     pub notice: Option<Banner<Msg>>,
-    /// Its cards, one below the other.
-    pub cards: Vec<Element<Msg>>,
+    /// Its groups of options, one below the other.
+    pub groups: Vec<Element<Msg>>,
     /// What it plays once.
     pub replay: Option<Replay>,
 }
 
 impl TabContent {
-    /// Creates a tab with `cards`, which says and plays nothing.
-    pub fn new(cards: impl IntoIterator<Item = Element<Msg>>) -> Self {
+    /// Creates a tab with `groups`, which draws, says and plays nothing.
+    pub fn new(groups: impl IntoIterator<Item = Element<Msg>>) -> Self {
         Self {
+            drawing: None,
             notice: None,
-            cards: cards.into_iter().collect(),
+            groups: groups.into_iter().collect(),
             replay: None,
         }
     }
+
+    /// Returns its options as they lie on the panel, below its notice.
+    pub fn options(self) -> Element<Msg> {
+        let notice = self.notice.map(|notice| notice.in_panel().into());
+        // By a name, so the focus stays when the notice comes or goes.
+        let groups = Element::from(Groups::new(self.groups)).key("groups");
+        Element::column(notice.into_iter().chain([groups]).collect()).replay(self.replay)
+    }
 }
 
-impl From<TabContent> for Element<Msg> {
-    fn from(content: TabContent) -> Self {
-        let notice = content.notice.map(Self::from);
-        Self::column(notice.into_iter().chain(content.cards).collect())
-            .spacing(Space::M)
-            .replay(content.replay)
+/// Returns the page of `device`, the selected one: the [`head`], the drawing and the tabs, which
+/// stay, and the panel with the [`banners`] and the options of the open tab, which scrolls. A
+/// message moves only what is on the panel.
+pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
+    let mut on_panel = banners(model, |banner| banner.in_panel().into());
+    let mut drawing = None;
+    let mut bar = None;
+    if let Some(view) = model.device_views.get(model.selected_device) {
+        let strings = model.strings();
+        let tabs = tabs_of(view);
+        let names = tabs.iter().enumerate();
+        let names =
+            names.map(|(index, tab)| (tab_name(*tab, strings).into(), Msg::SelectTab(index)));
+        // As in the head, those of another device are others.
+        bar =
+            tabs_bar(names.collect(), model.selected_tab).map(|bar| bar.key((&device.ids, "tabs")));
+        if let Some(&active) = tabs.get(model.selected_tab) {
+            let profiles = profiles_of(model, view);
+            let control = profiles.as_ref().map(ControlProfiles::current);
+            let why = notice(view, active, has_running_app(model, view), strings);
+            let mut content = tab_content(model, view, control, active, why.is_some());
+            content.notice = why.or(content.notice);
+            drawing = content.drawing.take();
+            // The banners belong to no device.
+            on_panel.push(content.options().key((&device.ids, "tab")));
+        }
     }
+    let options = Element::column(on_panel)
+        .width(Length::Fill)
+        .scrollable()
+        .scroll_name(shown_on_page(model));
+    Element::workbench(head(model, device), drawing, bar, options)
 }
 
 /// Returns the head of the page of `device`, the selected one: its name, its state with the
 /// badges, and its profiles.
-pub(crate) fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
+fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let strings = model.strings();
     let view = model.device_views.get(model.selected_device);
     let mut head = PageHead::new(&device.name);
@@ -120,75 +158,35 @@ fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlProfiles> {
     can_control.then(|| model.preferences.control_profiles(view.key))
 }
 
-/// Returns what is below the [`head`] of the page of `device`, the selected one: the tabs,
-/// then the [`banners`] and what the open tab shows. A message moves only what is below the
-/// tabs.
-pub(crate) fn sections(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
-    let strings = model.strings();
-    let mut sections = Vec::new();
-    let mut below = banners(model);
-    if let Some(view) = model.device_views.get(model.selected_device) {
-        let tabs = tabs_of(view);
-        let tab_items: Vec<(String, Msg)> = tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| (tab_name(*tab, strings).to_owned(), Msg::SelectTab(index)))
-            .collect();
-        let profiles = profiles_of(model, view);
-        let control = profiles.as_ref().map(ControlProfiles::current);
-        if let Some(bar) = tabs_bar(&tab_items, model.selected_tab) {
-            // As in the head, those of another device are others.
-            sections.push(bar.key((&device.ids, "tabs")));
-        }
-        let active = tabs.get(model.selected_tab).copied();
-        let content = active.map(|active| {
-            let app_runs = has_running_app(model, view);
-            let why = notice(view, active, app_runs, strings);
-            let content = tab_content(model, view, control, active, why.is_some());
-            TabContent {
-                notice: why.or(content.notice),
-                ..content
-            }
-        });
-        // The banners belong to no device.
-        below.extend(content.map(|content| Element::from(content).key((&device.ids, "tab"))));
-    }
-    sections.push(Element::column(below).spacing(Space::M));
-    sections
-}
-
-/// Returns the messages above the cards of the selected device, or above the card that no
-/// device was found.
-pub(crate) fn banners(model: &Model) -> Vec<Element<Msg>> {
+/// Returns the messages above the options of the selected device, or above the card that no
+/// device was found, each as `place` puts it there.
+pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> Vec<Element<Msg>> {
     let strings = model.strings();
     let apps = vendor_app_texts(model).into_iter();
-    let mut banners: Vec<Element<Msg>> = apps.map(|text| Banner::warning(text).into()).collect();
+    let mut banners: Vec<Element<Msg>> = apps.map(|text| place(Banner::warning(text))).collect();
     if let Some(problem) = model.file_problem {
         let text = match problem {
             FileProblem::Damaged => strings.file_damaged,
             FileProblem::Unreadable => strings.file_unreadable,
         };
-        banners.push(
-            Element::from(
-                Banner::warning(text).action(strings.dismiss, Msg::DismissFileProblem),
-            )
-            // The banner below has the same button.
-            .key("file problem"),
-        );
+        let banner = Banner::warning(text).action(strings.dismiss, Msg::DismissFileProblem);
+        // The banner below has the same button.
+        banners.push(place(banner).key("file problem"));
     }
     if let Some(problem) = model.app_problem {
         let banner = Banner::danger(mouse_page::problem_text(problem, strings))
             .action(strings.dismiss, Msg::DismissProblem);
         // Its own button, whatever failures stand below it.
-        banners.push(Element::from(banner).key("app problem"));
+        banners.push(place(banner).key("app problem"));
     }
-    banners.extend(failure_banners(model));
+    // Each has the same button.
+    banners.extend(failure_banners(model).map(|(device, banner)| place(banner).key(device)));
     banners
 }
 
 /// Returns the messages about failures on the page of the selected device: its own, and
 /// those of devices that are not in the list.
-fn failure_banners(model: &Model) -> impl Iterator<Item = Element<Msg>> {
+fn failure_banners(model: &Model) -> impl Iterator<Item = (DeviceKey, Banner<Msg>)> {
     let strings = model.strings();
     let selected = model.device_views.get(model.selected_device);
     let selected = selected.map(|view| view.key);
@@ -200,12 +198,11 @@ fn failure_banners(model: &Model) -> impl Iterator<Item = Element<Msg>> {
         let device = shown.failure.device;
         let banner = Banner::danger(failure_message(model, shown))
             .action(strings.dismiss, Msg::DismissFailure(device));
-        // Each has the same button.
-        Element::from(banner).key(device)
+        (device, banner)
     })
 }
 
-/// Returns what `tab` of the device `view` says above its cards about the device: why its
+/// Returns what `tab` of the device `view` says above its groups about the device: why its
 /// settings cannot be changed now, or what is not known on its connection. While the
 /// application of its vendor runs (`app_runs`), the banner about that says why a device that
 /// stores its settings itself is away.
@@ -256,11 +253,11 @@ fn keyboard_away(view: &DeviceView, app_runs: bool, strings: &Strings) -> Option
     }
 }
 
-fn tabs_bar(tabs: &[(String, Msg)], selected: usize) -> Option<Element<Msg>> {
+fn tabs_bar(tabs: Vec<(String, Msg)>, selected: usize) -> Option<Element<Msg>> {
     if tabs.len() < 2 {
         return None;
     }
-    Some(Tabs::new(tabs.iter().cloned(), selected).into())
+    Some(Tabs::new(tabs, selected).into())
 }
 
 /// Returns how `view` is connected, or why it is not, as its page says it.
@@ -353,7 +350,7 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
 }
 
 /// Returns what the tab `active` of `view` hands over. `has_notice` says whether something
-/// stands above its cards already.
+/// stands above its groups already.
 fn tab_content(
     model: &Model,
     view: &DeviceView,
@@ -461,11 +458,11 @@ mod tests {
 
     #[test]
     fn tabs_bar_shown_only_with_two_or_more_tabs() {
-        assert!(tabs_bar(&[], 0).is_none());
-        assert!(tabs_bar(&[("Settings".to_owned(), Msg::SelectTab(0))], 0).is_none());
+        assert!(tabs_bar(vec![], 0).is_none());
+        assert!(tabs_bar(vec![("Settings".to_owned(), Msg::SelectTab(0))], 0).is_none());
 
         let mut bar = tabs_bar(
-            &[
+            vec![
                 ("Settings".to_owned(), Msg::SelectTab(0)),
                 ("Lighting".to_owned(), Msg::SelectTab(1)),
             ],
