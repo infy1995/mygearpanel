@@ -50,6 +50,27 @@ pub struct State {
     pub model: Model,
 }
 
+/// Returns the page of a device with a failure of its own, below a message of the app and
+/// above the failures of two devices that left.
+fn two_left(language: Language) -> Model {
+    let devices = devices_in(SampleState::Several);
+    let failed = |view: &DeviceView| {
+        Msg::ApplyFailed(DeviceFailure {
+            device: view.key,
+            action: FailedAction::Apply,
+            setting: Some(SettingKind::PollingRate),
+            reason: FailureReason::TimedOut,
+        })
+    };
+    let msgs = std::iter::once(Msg::DevicesChanged(devices.clone()))
+        .chain(devices.iter().map(failed))
+        .chain([
+            Msg::DevicesChanged(devices[..1].to_vec()),
+            Msg::SaveFailed(SaveFailure::NoLocation),
+        ]);
+    model(Page::Main, language, msgs)
+}
+
 /// Returns every state, with the texts in `language`.
 pub fn states(language: Language) -> Vec<State> {
     let main = |devices: Vec<DeviceView>, msgs: Vec<Msg>| {
@@ -88,6 +109,7 @@ pub fn states(language: Language) -> Vec<State> {
             main(devices_in(SampleState::NotConnected), Vec::new()),
         ),
         ("device-failure", main(vec![mouse()], vec![failure.clone()])),
+        ("failures-of-devices-that-left", two_left(language)),
         (
             "save-failure",
             main(

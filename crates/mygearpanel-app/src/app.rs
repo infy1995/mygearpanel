@@ -194,10 +194,15 @@ pub struct Model {
     pub devices: Vec<DeviceSummary>,
     /// The devices as the device worker last reported them.
     pub device_views: Vec<DeviceView>,
-    /// The last problem of the device worker, until the next one.
-    pub device_problem: Option<DeviceProblem>,
-    /// The name of the device that it is about. It stays when the device leaves the list.
-    pub problem_device: Option<String>,
+    /// The last problem of the app itself, until the next one.
+    pub app_problem: Option<AppProblem>,
+    /// What devices did not do, at most the last failure of each, in the order the devices
+    /// failed first.
+    pub failures: Vec<ShownFailure>,
+    /// The full name, with its number in the bar, that each device had when it last left
+    /// the list: a failure can be told after its device has left. At most one for each
+    /// device seen in this run.
+    pub names_of_left_devices: Vec<(DeviceKey, String)>,
     /// A saved file that was damaged or unreadable at start, until the user
     /// hides the message.
     pub file_problem: Option<FileProblem>,
@@ -366,11 +371,20 @@ impl Model {
     }
 }
 
-/// A problem of the device worker, for the page to word.
+/// A failure of a device that the app tells of, until it is dismissed or over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownFailure {
+    /// What failed, and of which device.
+    pub failure: DeviceFailure,
+    /// The name of the device, with its number in the bar. It stays when the device leaves
+    /// the list.
+    pub name: Option<String>,
+}
+
+/// A problem of the app itself, not of a device, for the page to word. It shows on every
+/// page but Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeviceProblem {
-    /// A device did not take or give a setting.
-    Failed(DeviceFailure),
+pub enum AppProblem {
     /// The settings file was not saved.
     NotSaved(SaveFailure),
     /// The device worker could not start.
@@ -449,8 +463,10 @@ pub enum Msg {
     SetDpi(DeviceKey, DpiAxis, u32),
     /// The user switched separate X and Y sensitivity on (`true`) or off.
     SetSeparateXy(DeviceKey, bool),
-    /// The user hid the shown device problem.
+    /// The user hid the shown problem of the app.
     DismissProblem,
+    /// Hides the message about the failure of this device.
+    DismissFailure(DeviceKey),
     /// A saved file was damaged or could not be read at start.
     FileProblem(FileProblem),
     /// The user hid the message about a saved file.
@@ -799,6 +815,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
         Msg::DismissProblem => dismiss_problem(model),
+        Msg::DismissFailure(device) => dismiss_failure(model, device),
         Msg::FileProblem(problem) => show_file_problem(model, Some(problem)),
         Msg::DismissFileProblem => show_file_problem(model, None),
         Msg::SearchingDevices => searching_devices(model),
@@ -886,7 +903,14 @@ fn vendor_apps_running(model: &mut Model, apps: Vec<VendorApp>) -> Effect {
 }
 
 fn dismiss_problem(model: &mut Model) -> Effect {
-    model.device_problem = None;
+    model.app_problem = None;
+    Effect::None
+}
+
+fn dismiss_failure(model: &mut Model, device: DeviceKey) -> Effect {
+    model
+        .failures
+        .retain(|shown| shown.failure.device != device);
     Effect::None
 }
 
@@ -898,7 +922,7 @@ const fn start_blocked(model: &mut Model, blocked: bool) -> Effect {
 /// Says that no device can be used, for this reason.
 fn worker_failed(model: &mut Model, kind: std::io::ErrorKind) -> Effect {
     model.searching = false;
-    model.device_problem = Some(DeviceProblem::WorkerNotStarted(kind));
+    model.app_problem = Some(AppProblem::WorkerNotStarted(kind));
     Effect::None
 }
 
@@ -1506,6 +1530,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         })
         .map(|view| view.key);
     let open_tab = open_tab(model);
+    remember_names_of_leaving(model, &views);
     model.searching = false;
     model.devices = views
         .iter()
@@ -1562,7 +1587,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
     let tabs = views.get(model.selected_device).map(tabs_of);
     let is_same_device = views.get(model.selected_device).map(|view| view.key) == selected;
     model.device_views = views;
-    name_problem_device(model);
+    name_failed_devices(model);
     follow_pairs(model);
     macro_drafts::follow(model);
     // A device can get or lose a tab before the open one, so its place changes.
@@ -2258,22 +2283,29 @@ fn show_oled(model: &mut Model, picture: Option<OledPicture>) -> Effect {
 
 /// Shows that a file of the settings could not be written.
 fn save_failed(model: &mut Model, failure: SaveFailure) -> Effect {
-    model.device_problem = Some(DeviceProblem::NotSaved(failure));
+    model.app_problem = Some(AppProblem::NotSaved(failure));
     Effect::None
 }
 
 /// Records a failed device action, clearing stale pending values.
 fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
-    if matches!(
+    // A failed change of keys names no setting, but is about none of those that wait
+    // either. The change itself went with `Msg::KeyColorsRefused`, `Msg::KeyPairRefused`
+    // or `Msg::StoredKeyRefused`.
+    if !matches!(
         failure.action,
         FailedAction::ChangeKeyColors | FailedAction::ChangeKeyPair | FailedAction::ChangeStoredKey
     ) {
-        // It names no setting, but is about none of those that wait either. The
-        // change itself went with `Msg::KeyColorsRefused`, `Msg::KeyPairRefused`
-        // or `Msg::StoredKeyRefused`.
-        model.device_problem = Some(DeviceProblem::Failed(failure));
-        return Effect::None;
+        drop_asked(model, failure);
     }
+    if !is_link_failure_of_worker(failure) {
+        keep_failure(model, failure);
+    }
+    Effect::None
+}
+
+/// Drops what was asked of a device and is not coming after `failure`.
+fn drop_asked(model: &mut Model, failure: DeviceFailure) {
     let dpi_failed = matches!(
         failure.setting,
         Some(SettingKind::Dpi | SettingKind::DpiXy) | None
@@ -2318,20 +2350,52 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
                 .setting
                 .is_some_and(|kind| kind != SettingKind::Headset(setting.kind()))
     });
-    if !is_link_failure_of_worker(failure) {
-        model.device_problem = Some(DeviceProblem::Failed(failure));
-        model.problem_device = None;
-        name_problem_device(model);
-    }
-    Effect::None
 }
 
-/// Remembers the name of the device that the shown failure is about, if it is known.
-fn name_problem_device(model: &mut Model) {
-    if let Some(DeviceProblem::Failed(failure)) = model.device_problem {
-        let mut views = model.device_views.iter();
-        if let Some(index) = views.position(|view| view.key == failure.device) {
-            model.problem_device = Some(full_name(model, index));
+/// Keeps `failure` as the last one of its device, in the place of the one before it.
+fn keep_failure(model: &mut Model, failure: DeviceFailure) {
+    let mut shown = model.failures.iter_mut();
+    if let Some(shown) = shown.find(|shown| shown.failure.device == failure.device) {
+        shown.failure = failure;
+    } else {
+        let name = None;
+        model.failures.push(ShownFailure { failure, name });
+    }
+    name_failed_devices(model);
+}
+
+/// Remembers the full name of each device of the list that is not in `views`, the next list.
+fn remember_names_of_leaving(model: &mut Model, views: &[DeviceView]) {
+    for (index, view) in model.device_views.iter().enumerate() {
+        if views.iter().all(|next| next.key != view.key) {
+            let name = full_name(model, index);
+            let names = &mut model.names_of_left_devices;
+            names.retain(|&(key, _)| key != view.key);
+            names.push((view.key, name));
+        }
+    }
+}
+
+/// Gives each failure the name of its device: the one it has in the list, or the one it left
+/// with.
+fn name_failed_devices(model: &mut Model) {
+    let names: Vec<Option<String>> = model
+        .failures
+        .iter()
+        .map(|shown| {
+            let mut views = model.device_views.iter();
+            let device = shown.failure.device;
+            let index = views.position(|view| view.key == device);
+            let mut left = model.names_of_left_devices.iter();
+            index.map(|index| full_name(model, index)).or_else(|| {
+                left.find(|(key, _)| *key == device)
+                    .map(|(_, name)| name.clone())
+            })
+        })
+        .collect();
+    for (shown, name) in model.failures.iter_mut().zip(names) {
+        if name.is_some() {
+            shown.name = name;
         }
     }
 }
@@ -2339,30 +2403,42 @@ fn name_problem_device(model: &mut Model) {
 /// Hides the message about `over`, which has worked by now. The reason may differ: the
 /// page leaves out some failures, so it can show an earlier one of the same thing.
 fn failure_over(model: &mut Model, over: DeviceFailure) -> Effect {
-    if let Some(DeviceProblem::Failed(shown)) = model.device_problem
-        && shown.is_same_as(&over)
-    {
-        model.device_problem = None;
-    }
+    model
+        .failures
+        .retain(|shown| !shown.failure.is_same_as(&over));
     Effect::None
 }
 
-/// Returns the message about `problem`. One of a device starts with its name, because
-/// it shows on the pages of all devices.
-fn device_problem_text(model: &Model, problem: DeviceProblem) -> String {
+/// Returns the message about `shown`. It starts with the name of the device, because it can
+/// show on the pages of other devices once that one has left.
+fn failure_message(model: &Model, shown: &ShownFailure) -> String {
     let strings = model.strings();
-    let view = match problem {
-        DeviceProblem::Failed(failure) => {
-            let mut views = model.device_views.iter();
-            views.find(|view| view.key == failure.device)
-        }
-        _ => None,
-    };
-    let text = mouse_page::problem_text(problem, view, strings);
-    match (&model.problem_device, problem) {
-        (Some(name), DeviceProblem::Failed(_)) => (strings.failure_of_device)(name, &text),
-        _ => text,
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == shown.failure.device);
+    let text = mouse_page::failure_text(shown.failure, view, strings);
+    match &shown.name {
+        Some(name) => (strings.failure_of_device)(name, &text),
+        None => text,
     }
+}
+
+/// Returns the messages about failures on the page of the selected device: its own, and
+/// those of devices that are not in the list.
+fn failure_banners(model: &Model) -> impl Iterator<Item = Element<Msg>> {
+    let strings = model.strings();
+    let selected = model.device_views.get(model.selected_device);
+    let selected = selected.map(|view| view.key);
+    let shows = move |shown: &&ShownFailure| {
+        let device = shown.failure.device;
+        selected == Some(device) || model.device_views.iter().all(|view| view.key != device)
+    };
+    model.failures.iter().filter(shows).map(move |shown| {
+        let device = shown.failure.device;
+        let banner = Banner::danger(failure_message(model, shown))
+            .action(strings.dismiss, Msg::DismissFailure(device));
+        // Each has the same button.
+        Element::from(banner).key(device)
+    })
 }
 
 /// Shows `problem` of a saved file, unless a worse one is shown; `None` hides
@@ -3014,13 +3090,13 @@ fn has_low_battery(model: &Model, view: &DeviceView) -> bool {
             .is_some_and(|battery| is_low(battery.percent, battery.charging, low_at))
 }
 
-/// Returns the failure of the last change of `device`, while the app shows it. Whoever wants
-/// to know whether a change failed asks here.
+/// Returns the failure the app tells of for `device`: of a change the user asked for, also
+/// of saving it into the device, or of reading, restoring or taking control, unless the
+/// device was then only asleep or silent. Whoever wants to know whether a device has one
+/// asks here.
 fn failure_of(model: &Model, device: DeviceKey) -> Option<DeviceFailure> {
-    match model.device_problem {
-        Some(DeviceProblem::Failed(failure)) if failure.device == device => Some(failure),
-        _ => None,
-    }
+    let mut failures = model.failures.iter().map(|shown| shown.failure);
+    failures.find(|failure| failure.device == device)
 }
 
 /// Returns the line below the name of the device at `index` in the bar: one short text for
@@ -3073,9 +3149,10 @@ fn bar_hint(model: &Model, index: usize) -> String {
     let mut lines = vec![full_name(model, index)];
     if let Some(view) = model.device_views.get(index) {
         lines.push(device_line(model, view, mouse_page::state_line));
-        lines.extend(failure_of(model, view.key).map(|failure| {
-            mouse_page::problem_text(DeviceProblem::Failed(failure), Some(view), strings)
-        }));
+        lines.extend(
+            failure_of(model, view.key)
+                .map(|failure| mouse_page::failure_text(failure, Some(view), strings)),
+        );
         if has_low_battery(model, view) {
             lines.push(strings.low_battery_title.to_owned());
         }
@@ -3239,13 +3316,13 @@ fn main_page(model: &Model) -> Element<Msg> {
             .key("file problem"),
         );
     }
-    if let Some(problem) = model.device_problem {
-        sections.push(
-            Banner::danger(device_problem_text(model, problem))
-                .action(strings.dismiss, Msg::DismissProblem)
-                .into(),
-        );
+    if let Some(problem) = model.app_problem {
+        let banner = Banner::danger(mouse_page::problem_text(problem, strings))
+            .action(strings.dismiss, Msg::DismissProblem);
+        // Its own button, whatever failures stand below it.
+        sections.push(Element::from(banner).key("app problem"));
     }
+    sections.extend(failure_banners(model));
     if model.devices.is_empty() {
         sections.push(empty_devices_card(model));
     } else if let Some(device) = model.devices.get(model.selected_device) {
@@ -4212,7 +4289,7 @@ mod tests {
         update(&mut model, Msg::ApplyFailed(failure));
 
         assert_eq!(model.running_vendor_apps, [VendorApp::LogitechGHub]);
-        assert_eq!(model.device_problem, Some(DeviceProblem::Failed(failure)));
+        assert_eq!(failures(&model), [failure]);
     }
 
     #[test]
@@ -4241,8 +4318,8 @@ mod tests {
 
         assert!(!model.searching);
         assert_eq!(
-            model.device_problem,
-            Some(DeviceProblem::WorkerNotStarted(
+            model.app_problem,
+            Some(AppProblem::WorkerNotStarted(
                 std::io::ErrorKind::OutOfMemory
             ))
         );
@@ -5228,12 +5305,16 @@ mod tests {
         };
         headset.answers_one_computer = false;
         update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
-        let usual = device_problem_text(&model, DeviceProblem::Failed(failed));
+        let shown = ShownFailure {
+            failure: failed,
+            name: None,
+        };
+        let usual = failure_message(&model, &shown);
         assert!(usual.ends_with(model.strings().reason_not_connected));
         headset.answers_one_computer = true;
         update(&mut model, Msg::DevicesChanged(vec![headset]));
 
-        let text = device_problem_text(&model, DeviceProblem::Failed(failed));
+        let text = failure_message(&model, &shown);
 
         assert!(text.ends_with(model.strings().headset_silent));
     }
@@ -5523,7 +5604,7 @@ mod tests {
     }
 
     #[test]
-    fn view_device_problem_is_worded_in_language_and_dismissable() {
+    fn view_app_problem_is_worded_in_language_and_dismissable() {
         let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
         model.language = Language::Polish;
         update(
@@ -5605,7 +5686,8 @@ mod tests {
                 bar_state(&model, 0),
                 BarState::new(text).tone(BarTone::Danger)
             );
-            update(&mut model, Msg::DismissProblem);
+            let device = model.device_views[0].key;
+            update(&mut model, Msg::DismissFailure(device));
             assert_eq!(bar_state(&model, 0), before);
         }
     }
@@ -5620,7 +5702,7 @@ mod tests {
 
         update(&mut model, Msg::SaveFailed(SaveFailure::NoLocation));
 
-        assert_eq!(bar_state(&model, 0), BarState::new("85%"));
+        assert_eq!(bar_state(&model, 2), BarState::new("62%"));
     }
 
     #[test]
@@ -5748,7 +5830,8 @@ mod tests {
         let with_low_battery = error.warning_sign_before(Glyph::BATTERY_LOW);
         assert_eq!(bar_state(&model, 0), with_low_battery);
 
-        update(&mut model, Msg::DismissProblem);
+        let device = model.device_views[0].key;
+        update(&mut model, Msg::DismissFailure(device));
         let low = BarState::new("5%")
             .tone(BarTone::Warning)
             .sign(Glyph::BATTERY_LOW);
@@ -5767,6 +5850,24 @@ mod tests {
             let error = BarState::new("Error").tone(BarTone::Danger);
             assert_eq!(bar_state(&model, 0), error, "{battery:?}");
         }
+    }
+
+    #[test]
+    fn bar_state_of_a_failed_device_that_is_away_is_offline_until_it_is_back() {
+        let mut model = model_with_changed(SampleState::Connected, |_| {});
+        fail_a_change(&mut model);
+        let back = model.device_views.clone();
+        let mut away = back.clone();
+        away[0].connection = None;
+        let message = failure_message(&model, &model.failures[0]);
+
+        update(&mut model, Msg::DevicesChanged(away));
+        assert_eq!(bar_state(&model, 0), BarState::new("Offline"));
+        assert!(texts(&model).contains(&message), "the banner stays");
+
+        update(&mut model, Msg::DevicesChanged(back));
+        let error = BarState::new("Error").tone(BarTone::Danger);
+        assert_eq!(bar_state(&model, 0), error);
     }
 
     #[test]
@@ -5984,6 +6085,11 @@ mod tests {
         }
     }
 
+    /// Returns the failures that the app tells of.
+    fn failures(model: &Model) -> Vec<DeviceFailure> {
+        model.failures.iter().map(|shown| shown.failure).collect()
+    }
+
     #[test]
     fn update_worker_link_failure_is_not_shown() {
         for (action, reason) in [
@@ -5996,7 +6102,7 @@ mod tests {
 
             update(&mut model, Msg::ApplyFailed(failure(action, reason)));
 
-            assert_eq!(model.device_problem, None, "{action:?} {reason:?}");
+            assert_eq!(failures(&model), [], "{action:?} {reason:?}");
         }
     }
 
@@ -6017,7 +6123,7 @@ mod tests {
 
             update(&mut model, Msg::ApplyFailed(failure));
 
-            assert_eq!(model.device_problem, Some(DeviceProblem::Failed(failure)));
+            assert_eq!(failures(&model), [failure]);
         }
     }
 
@@ -6032,38 +6138,195 @@ mod tests {
         update(&mut model, Msg::ApplyFailed(later));
 
         update(&mut model, Msg::FailureOver(other));
-        let after_other = model.device_problem;
+        let after_other = failures(&model);
         update(&mut model, Msg::FailureOver(later));
 
-        assert_eq!(after_other, Some(DeviceProblem::Failed(shown)));
-        assert_eq!(model.device_problem, None);
+        assert_eq!(after_other, [shown]);
+        assert_eq!(failures(&model), []);
+    }
+
+    /// Returns a model with the sample devices of different kinds, and those.
+    fn model_with_several() -> (Model, Vec<DeviceView>) {
+        let views = crate::sample::devices_in(SampleState::Several);
+        let mut model = Model::default();
+        update(&mut model, Msg::DevicesChanged(views.clone()));
+        (model, views)
+    }
+
+    /// Returns a failed change of the DPI of the device `view`.
+    fn failure_on(view: &DeviceView, reason: FailureReason) -> DeviceFailure {
+        DeviceFailure {
+            device: view.key,
+            ..failure(FailedAction::Apply, reason)
+        }
+    }
+
+    /// Returns the message about `failure` of the device `view`.
+    fn told(view: &DeviceView, failure: DeviceFailure) -> String {
+        let strings = Language::English.strings();
+        let text = mouse_page::failure_text(failure, Some(view), strings);
+        (strings.failure_of_device)(&view.info.name, &text)
+    }
+
+    /// Returns what the page of the device at `index` shows beside the bar, each text
+    /// with its place.
+    fn page_of(model: &mut Model, index: usize) -> Vec<(String, mygearpanel_ui::Rect)> {
+        update(model, Msg::SelectDevice(index));
+        let bar = Theme::dark().metrics.sidebar_width;
+        let canvas = painted(model);
+        let texts = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::Text { text, rect, .. } if rect.x >= bar => Some((text.clone(), *rect)),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    /// Returns whether the page of the device at `index` shows `text`.
+    fn tells(model: &mut Model, index: usize, text: &str) -> bool {
+        page_of(model, index).iter().any(|(shown, _)| shown == text)
     }
 
     #[test]
-    fn view_failure_names_its_device_also_on_the_page_of_another() {
-        let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
-        let mut other = model.device_views[0].clone();
-        other.key = DeviceKey::new(0x10f5, 0x2287);
-        other.info.name = "Headset".to_owned();
-        other.short_name = Some("Headset");
-        let mut views = model.device_views.clone();
-        views.push(other.clone());
-        update(&mut model, Msg::DevicesChanged(views.clone()));
-        let failed = DeviceFailure {
-            device: other.key,
-            ..failure(FailedAction::Apply, FailureReason::Protocol)
-        };
+    fn two_failed_devices_each_tell_their_own_on_their_own_page() {
+        let (mut model, views) = model_with_several();
+        let first = failure_on(&views[0], FailureReason::TimedOut);
+        let second = failure_on(&views[1], FailureReason::Protocol);
+        update(&mut model, Msg::ApplyFailed(first));
+        update(&mut model, Msg::ApplyFailed(second));
+        let [first, second] = [told(&views[0], first), told(&views[1], second)];
+
+        let error = BarState::new("Error").tone(BarTone::Danger);
+        assert_eq!(bar_state(&model, 0), error);
+        assert_eq!(bar_state(&model, 1), error);
+        assert!(tells(&mut model, 0, &first) && !tells(&mut model, 0, &second));
+        assert!(tells(&mut model, 1, &second) && !tells(&mut model, 1, &first));
+    }
+
+    #[test]
+    fn failure_moves_nothing_on_the_page_of_another_device() {
+        let (mut model, views) = model_with_several();
+        let before = page_of(&mut model, 0);
+
+        let failed = failure_on(&views[1], FailureReason::TimedOut);
         update(&mut model, Msg::ApplyFailed(failed));
-        let text = mouse_page::problem_text(DeviceProblem::Failed(failed), None, model.strings());
 
-        let named = texts(&model);
+        assert_eq!(page_of(&mut model, 0), before);
+    }
+
+    #[test]
+    fn failure_of_a_device_that_left_shows_on_every_page_until_it_is_back() {
+        let (mut model, views) = model_with_several();
+        let failed = failure_on(&views[1], FailureReason::TimedOut);
+        update(&mut model, Msg::ApplyFailed(failed));
+        let text = told(&views[1], failed);
+        let others = vec![views[0].clone(), views[2].clone()];
+
+        update(&mut model, Msg::DevicesChanged(others.clone()));
+        assert!(tells(&mut model, 0, &text) && tells(&mut model, 1, &text));
+        update(&mut model, Msg::ShowPage(Page::Settings));
+        assert!(!texts(&model).contains(&text), "not in the settings");
+        update(&mut model, Msg::ShowPage(Page::Main));
+        update(&mut model, Msg::DevicesChanged(Vec::new()));
+        assert!(texts(&model).contains(&text), "on the page without devices");
+
+        update(&mut model, Msg::DevicesChanged(views.clone()));
+        assert!(!tells(&mut model, 0, &text), "it has its own page again");
+        assert!(tells(&mut model, 1, &text));
+
+        update(&mut model, Msg::DevicesChanged(others));
+        update(&mut model, Msg::DismissFailure(views[1].key));
+        assert!(!tells(&mut model, 0, &text));
+    }
+
+    #[test]
+    fn failure_told_after_its_device_left_has_its_name_and_number() {
+        let (mut model, mut views) = model_with_several();
+        let mut twin = views[0].clone();
+        twin.info.product_id += 1;
+        twin.key = DeviceKey::new(twin.info.vendor_id, twin.info.product_id);
+        views.push(twin.clone());
+        update(&mut model, Msg::DevicesChanged(views.clone()));
         views.pop();
+        update(&mut model, Msg::DevicesChanged(views.clone()));
+        // Another report without it must not forget the name.
         update(&mut model, Msg::DevicesChanged(views));
-        let after_it_left = texts(&model);
 
-        assert_eq!(model.selected_device, 0);
-        assert!(named.contains(&format!("Headset: {text}")), "{named:?}");
-        assert!(after_it_left.contains(&format!("Headset: {text}")));
+        let failed = failure_on(&twin, FailureReason::TimedOut);
+        update(&mut model, Msg::ApplyFailed(failed));
+
+        let strings = Language::English.strings();
+        let text = mouse_page::failure_text(failed, None, strings);
+        let name = format!("{} (2)", twin.info.name);
+        let told = (strings.failure_of_device)(&name, &text);
+        assert!(tells(&mut model, 0, &told), "{told}");
+    }
+
+    #[test]
+    fn failure_that_is_over_drops_that_of_its_device_only() {
+        let (mut model, views) = model_with_several();
+        let first = failure_on(&views[0], FailureReason::TimedOut);
+        let second = failure_on(&views[1], FailureReason::Protocol);
+        update(&mut model, Msg::ApplyFailed(first));
+        update(&mut model, Msg::ApplyFailed(second));
+
+        update(&mut model, Msg::FailureOver(second));
+
+        assert!(tells(&mut model, 0, &told(&views[0], first)));
+        assert!(!tells(&mut model, 1, &told(&views[1], second)));
+    }
+
+    #[test]
+    fn second_failure_of_a_device_takes_the_place_of_the_first() {
+        let (mut model, views) = model_with_several();
+        let first = failure_on(&views[0], FailureReason::TimedOut);
+        let second = failure_on(&views[0], FailureReason::Protocol);
+        update(&mut model, Msg::ApplyFailed(first));
+        update(&mut model, Msg::ApplyFailed(second));
+
+        assert!(!tells(&mut model, 0, &told(&views[0], first)));
+        assert!(tells(&mut model, 0, &told(&views[0], second)));
+        update(&mut model, Msg::DismissFailure(views[0].key));
+        assert!(!texts(&model).contains(&model.strings().dismiss.to_owned()));
+    }
+
+    #[test]
+    fn refused_change_of_keys_names_its_own_device() {
+        for action in [
+            FailedAction::ChangeKeyColors,
+            FailedAction::ChangeKeyPair,
+            FailedAction::ChangeStoredKey,
+        ] {
+            let (mut model, views) = model_with_several();
+            let earlier = failure_on(&views[0], FailureReason::TimedOut);
+            update(&mut model, Msg::ApplyFailed(earlier));
+            let refused = DeviceFailure {
+                action,
+                setting: None,
+                ..failure_on(&views[1], FailureReason::Protocol)
+            };
+
+            update(&mut model, Msg::ApplyFailed(refused));
+
+            let text = told(&views[1], refused);
+            assert!(tells(&mut model, 1, &text), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn message_about_a_file_not_saved_does_not_hide_a_failure() {
+        let (mut model, views) = model_with_several();
+        let failed = failure_on(&views[0], FailureReason::TimedOut);
+        update(&mut model, Msg::ApplyFailed(failed));
+        update(&mut model, Msg::SaveFailed(SaveFailure::NoLocation));
+        let [failed, unsaved] = [
+            told(&views[0], failed),
+            model.strings().save_no_location.to_owned(),
+        ];
+
+        assert!(tells(&mut model, 0, &failed) && tells(&mut model, 0, &unsaved));
+        assert!(tells(&mut model, 1, &unsaved), "on every page");
+        update(&mut model, Msg::DismissProblem);
+        assert!(tells(&mut model, 0, &failed) && !tells(&mut model, 0, &unsaved));
     }
 
     #[test]

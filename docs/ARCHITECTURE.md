@@ -349,9 +349,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   reports `Msg::SearchingDevices`, `Msg::DevicesChanged` (only when the list
   changed), `Msg::ApplyFailed`, `Msg::SaveFailed` and `Msg::VendorAppsRunning`.
   It remembers what it reported as failed and sends `Msg::FailureOver` once the same
-  thing has worked, so the page removes the message;
-  failures are data (`DeviceFailure`, `SaveFailure`) that the page words in
-  its language. It sends the saved settings again on every connect (start,
+  thing has worked, so the page removes the message. The page keeps one such failure
+  for each device, its last one. Failures are data (`DeviceFailure`, `SaveFailure`)
+  that the page words in its language. It sends the saved settings again on every connect (start,
   `DeviceEvent::Connected`, a rescan that finds the device, G HUB closed) and
   lists the HID devices again when told to (a device of a supported vendor
   arrived, a link went down within 5 s of that, a keyboard that reports waking fell
