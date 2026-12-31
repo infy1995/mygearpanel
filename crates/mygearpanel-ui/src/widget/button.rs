@@ -5,6 +5,7 @@ use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Glyph, TextRole, Theme};
 use crate::widget::face::{OutlinedFace, touched_fill};
+use crate::widget::ring::paint_outer_ring;
 
 /// How prominent a [`Button`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +82,12 @@ impl<Msg: 'static> From<Button<Msg>> for Element<Msg> {
     }
 }
 
+/// Returns the face of a link under the mouse: wider than its place, since the text begins
+/// at the edge of it.
+fn link_face(rect: Rect, theme: &Theme) -> Rect {
+    rect.inset(-theme.spacing.xs, 0.0)
+}
+
 /// What a button paints; the message stays with the element.
 #[derive(Debug, Clone)]
 struct ButtonFace {
@@ -109,8 +116,7 @@ impl ButtonFace {
             }
             ButtonVariant::Link => {
                 if let Some(color) = touched_fill(state, theme) {
-                    // The text begins at the edge of its place.
-                    let around = rect.inset(-theme.spacing.xs, 0.0);
+                    let around = link_face(rect, theme);
                     canvas.fill_rect(around, theme.radii.small, Fill::Solid(color));
                 }
             }
@@ -175,6 +181,14 @@ impl Draw for ButtonFace {
         let (label_rect, _) = label_area.split_left(label_width);
         canvas.text(&self.label, label_rect, &style.aligned(TextAlign::Center));
     }
+
+    fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        let (rect, radius) = match self.variant {
+            ButtonVariant::Link => (link_face(rect, theme), theme.radii.small),
+            ButtonVariant::Primary | ButtonVariant::Secondary => (rect, theme.radii.medium),
+        };
+        paint_outer_ring(rect, radius, theme.colors.focus, canvas, theme);
+    }
 }
 
 #[cfg(test)]
@@ -186,6 +200,27 @@ mod tests {
     use crate::widget::test_support::{
         Look, Touch, assert_looks, look, measure, message_at, render,
     };
+
+    #[test]
+    fn button_link_has_its_focus_ring_around_the_face_under_the_mouse() {
+        let theme = Theme::dark();
+        let size = Size::new(80.0, 20.0);
+        let (element, _) = render(Button::link("More").on_click(1), size, None);
+        let mut canvas = crate::canvas::RecordingCanvas::new();
+
+        element.paint_focus(&mut canvas, &theme);
+
+        let face = element.rect().inset(-theme.spacing.xs, 0.0);
+        let rings: Vec<_> = canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::StrokeRect { rect, stroke, .. } => Some((*rect, stroke.color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rings, [(face.inset(-3.0, -3.0), theme.colors.focus)]);
+    }
 
     #[test]
     fn button_primary_paints_accent_background_and_label() {

@@ -525,9 +525,15 @@ impl KeysPage<'_> {
                 vec![self.choices(options).columns(*columns).into()]
             }
             KeyRow::Buttons { options, columns } => {
-                let rows = options.chunks(*columns);
-                let rows = rows.map(|options| self.choices(options).into()).collect();
-                vec![Element::column(rows).spacing(Space::S)]
+                // Each line of joined choices would look like a setting of its own.
+                if options.len() <= *columns {
+                    return vec![self.choices(options).into()];
+                }
+                let rows = options.chunks(*columns).map(|options| {
+                    let buttons = options.iter().map(|option| self.button(option));
+                    Element::row(buttons.collect()).spacing(Space::S)
+                });
+                vec![Element::column(rows.collect()).spacing(Space::S)]
             }
             KeyRow::Press { modifiers, key } => self.press_lines(modifiers, key.as_deref()),
             KeyRow::Macro {
@@ -607,6 +613,21 @@ impl KeysPage<'_> {
         short_row(line(text, stored.save).room_for(others.collect()))
     }
 
+    /// Returns the button of `option`, for a choice or one of several that are on.
+    fn button(&self, option: &KeyOption) -> Element<Msg> {
+        let button = ChoiceButton::new(option.name, option.is_chosen);
+        let button = match option.icon {
+            Some(glyph) => button.icon(glyph),
+            None => button,
+        };
+        let button = if self.is_enabled() {
+            button.on_click(option.msg.clone())
+        } else {
+            button
+        };
+        Element::from(button).once_per_press()
+    }
+
     /// Returns `options` side by side, of which one is chosen.
     fn choices(&self, options: &[KeyOption]) -> Choices<Msg> {
         let selected = options.iter().position(|option| option.is_chosen);
@@ -657,15 +678,7 @@ impl KeysPage<'_> {
         let editor = self.editor;
         let mut lines = Vec::new();
         if !modifiers.is_empty() {
-            let modifiers = modifiers.iter().map(|option| {
-                let button = ChoiceButton::new(option.name, option.is_chosen);
-                let button = if self.is_enabled() {
-                    button.on_click(option.msg.clone())
-                } else {
-                    button
-                };
-                Element::from(button).once_per_press()
-            });
+            let modifiers = modifiers.iter().map(|option| self.button(option));
             let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
             lines.push(named_row(strings.press_modifiers, modifiers));
         }
@@ -832,18 +845,18 @@ impl KeysPage<'_> {
     fn mode_choice(&self, mode: PlayMode, offered: PlayMode) -> Element<Msg> {
         let is_chosen = mem::discriminant(&mode) == mem::discriminant(&offered);
         let offered = if is_chosen { mode } else { offered };
-        let button = self.choices(&[KeyOption {
+        let button = self.button(&KeyOption {
             name: mode_name(offered, self.strings),
             icon: None,
             is_chosen,
             msg: Msg::Keys(KeysMsg::SetMode(offered)),
-        }]);
+        });
         let PlayMode::Times(count) = offered else {
-            return button.into();
+            return button;
         };
         let field = self.count_field(count);
         let field = if is_chosen { field } else { field.only_place() };
-        Element::row(vec![button.into(), field]).spacing(Space::S)
+        Element::row(vec![button, field]).spacing(Space::S)
     }
 
     /// Returns the field with the number of times that a macro plays.
