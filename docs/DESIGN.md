@@ -174,7 +174,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   (`Element::when_tight`).
 - **Kept in view**: the chosen item of a list that scrolls
   (`Element::kept_in_view`) is in view, `spacing.xl` away from the ends, when the
-  window opens or gets lower and when another one is chosen. Otherwise the list
+  window opens, when the list gets lower and when another one is chosen. Otherwise it
   stays where the user scrolled it.
 - **Popup beside**: a popup is above its owner, or below it without room there. In
   a narrow bar it is on the right with the tops in line (`Element::popup_beside`),
@@ -256,6 +256,23 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   "Connection and settings" if it has the row "Settings", else the card
   "Connection": the title and the value alone, without the name of a row. The order of the
   tabs and the tab of every setting are in `device_tabs.rs` alone.
+- **A drawing and its options** (`Element::workbench`, so far only in the gallery): the head,
+  the drawing of the device, the tabs and one panel with the options. Only the options
+  scroll. `arrange` in `mygearpanel-ui/src/arrange.rs` places them, by the room and the shape
+  of the drawing, never by the device. A wide drawing (its height is below half of its
+  width) stands beside the options where they leave it `drawing_width_beside`, in a window
+  lower than `drawing_low_window` from `drawing_width_beside_low` on, else above them. At one
+  height that changes at most once over the width. The options beside it are `options_width`
+  wide (`options_width_narrow` in a window narrower than `options_narrow_below`,
+  `options_width_wide` from `options_wide_from` on, where the drawing still gets
+  `drawing_width_beside`). Above them the drawing takes at most `drawing_height_share` of the
+  height of the window, but is never narrower than `drawing_min_width`. Without a drawing the
+  panel stands alone in the middle, at most `options_max_width` wide. Without tabs the panel
+  begins where they would, so no empty row is left. The name, the drawing
+  and the tabs below it begin in one line, `spacing.m` from the left edge; beside the drawing
+  the tabs begin as far from the edge of the panel. The panel is `surface` without a radius
+  and reaches the lower edge of the window; inside it are `panel_top`, `spacing.xl` at the
+  sides and `panel_end`.
 - **Wide windows**: the content stops growing and stands in the middle of the
   panel (`Element::content_width`); room beside it stays empty. The settings
   and a page without a device stop at `content_max_width`. The pages of all devices
@@ -516,6 +533,24 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.control_padding` | `14` |
 | `metrics.head_height` | `56` |
 | `metrics.label_min_size` | `11` |
+| `metrics.tab_height` | `38` |
+| `metrics.panel_top` | `20` |
+| `metrics.panel_end` | `16` |
+| `metrics.head_end` | `20` |
+| `metrics.options_width` | `500` |
+| `metrics.options_width_narrow` | `444` |
+| `metrics.options_width_wide` | `560` |
+| `metrics.options_narrow_below` | `1000` |
+| `metrics.options_wide_from` | `1500` |
+| `metrics.options_max_width` | `808` |
+| `metrics.drawing_width_beside` | `900` |
+| `metrics.drawing_width_beside_low` | `642` |
+| `metrics.drawing_low_window` | `760` |
+| `metrics.drawing_min_width` | `602` |
+| `metrics.drawing_max_width` | `1160` |
+| `metrics.drawing_height_share` | `0.36` |
+| `metrics.drawing_gap_beside` | `28` |
+| `metrics.drawing_gap_below` | `10` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |
 | `metrics.nav_margin_tight` | `6` |

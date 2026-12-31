@@ -94,7 +94,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     leaves). It is one tree with the same numbers, keys and regions in both, so the focus,
     an open popup and the scroll offsets outlive the change. `Program` scrolls to the
     element with `Element::kept_in_view` at the first layout in a window with a size, when
-    that is another element than before and when the window gets lower, and on no other
+    that is another element than before and when its region gets lower, and on no other
     rebuild; a picture without a `Program` (`render_to_png`) does not scroll to it.
     How far a region is scrolled belongs to its number in the tree and to its name
     (`Element::scroll_name`): with another name it starts at its top. The name alone is
@@ -102,6 +102,14 @@ know nothing about devices, and the drivers know nothing about windows. Only
     and device (`shown_on_page`). The name is no key, so the focus outlives it. Only where
     another name puts its element out of view it is dropped: Enter must not act on something
     that the user has not seen on this page. A resize that does so leaves the focus.
+    The page of a device with its drawing is a workbench (`Element::workbench`): one stack
+    with the head, the drawing, the tabs and the options, always in this order. The pure
+    function `arrange` holds every rule about where they stand, beside or above each other,
+    from the room, the proportion of the drawing and whether there are tabs; the stack only
+    uses its rectangles. So the numbers, the focus, an open popup and the offset outlive a
+    resize. A drawing or tabs that are missing are empty children. Only the options scroll;
+    the element around a region tells it where else the wheel scrolls it (the head, the
+    drawing, the tabs). Only the gallery uses it yet.
     `Draw::show_pointed` tells an element whether the user points at its control, so the
     preview on a tile (`Tile::moving`) needs a timer only then.
     A popup is no child of its element, so walks through `Element::children` do not see it. One

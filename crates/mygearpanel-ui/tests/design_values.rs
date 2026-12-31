@@ -36,7 +36,7 @@ fn code_values() -> BTreeMap<String, String> {
         fonts: _,
     } = Theme::dark();
     let mut values = color_values(&colors);
-    values.extend(size_values(spacing, radii, font_sizes, metrics));
+    values.extend(size_values(spacing, radii, font_sizes, &metrics));
     values
 }
 
@@ -88,7 +88,7 @@ fn size_values(
     spacing: Spacing,
     radii: Radii,
     font_sizes: FontSizes,
-    metrics: Metrics,
+    metrics: &Metrics,
 ) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     macro_rules! sizes {
@@ -120,6 +120,24 @@ fn size_values(
             trough_room,
             head_height,
             label_min_size,
+            tab_height,
+            panel_top,
+            panel_end,
+            head_end,
+            options_width,
+            options_width_narrow,
+            options_width_wide,
+            options_narrow_below,
+            options_wide_from,
+            options_max_width,
+            drawing_width_beside,
+            drawing_width_beside_low,
+            drawing_low_window,
+            drawing_min_width,
+            drawing_max_width,
+            drawing_height_share,
+            drawing_gap_beside,
+            drawing_gap_below,
             menu_min_width,
             control_height,
             control_padding,

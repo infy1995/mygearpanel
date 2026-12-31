@@ -10,9 +10,9 @@ use crate::widget::numbered_name::{NumberedName, width_of};
 /// The line at the top of a page: its title, the state of what it shows, badges for what
 /// needs attention, and at the right end the controls that belong to the whole page.
 ///
-/// Give it to [`Element::under_head`], which keeps it in view. Where the room ends the state
-/// is cut first and then the title; the badges, the number of the title and what stands at the
-/// end are always whole.
+/// Give it to [`Element::under_head`] or [`Element::workbench`], which keep it in view. Where
+/// the room ends the state is cut first and then the title; the badges, the number of the
+/// title and what stands at the end are always whole.
 #[derive(Debug)]
 pub struct PageHead<Msg> {
     face: PageHeadFace,

@@ -338,8 +338,8 @@ pub struct Program<Model, Msg> {
     scrolls: Vec<f32>,
     /// What each of `scrolls` belongs to (see [`Element::scroll_name`]).
     scroll_names: Vec<Option<u64>>,
-    /// The element kept in view (see [`Element::kept_in_view`]) and the height of the
-    /// window, both as of the last layout in a window with a size.
+    /// The element kept in view (see [`Element::kept_in_view`]) and how much of the height of
+    /// its region is in view, both as of the last layout in a window with a size.
     kept: (Option<Identity>, f32),
     pointer: Option<Point>,
     interaction: Interaction,
@@ -471,6 +471,8 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     pub fn resize(&mut self, viewport: Size, text: &mut dyn TextMeasure) {
         self.viewport = viewport;
         self.relayout(text);
+        // The thumb is elsewhere now, and the next move of the mouse must not jump.
+        self.hold_bar_again();
     }
 
     /// Reacts to one input event.
@@ -1855,9 +1857,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return Some(0);
         }
         let point = self.pointer?;
-        // The margin with the scroll bar and the head above it belong to the region too.
+        // The margin with the scroll bar belongs to the region too, and so does the page around it
+        // (`Element::under_head`, `Element::workbench`).
         regions.iter().position(|region| {
-            let area = region.wheel_area(&self.theme);
+            let area = region.wheel_area();
             area.is_some_and(|area| area.contains(point))
         })
     }
@@ -1956,13 +1959,14 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return None;
         }
         let kept = self.root.kept_element();
-        let now = (kept.map(|(_, identity)| identity), self.viewport.height);
+        let region = kept.and_then(|(id, _)| self.region_of(id));
+        let height = region.map_or(0.0, |region| self.view_of(region).height);
+        let now = (kept.map(|(_, identity)| identity), height);
         let before = mem::replace(&mut self.kept, now);
         if now.0 == before.0 && now.1 >= before.1 {
             return None;
         }
-        let (id, _) = kept?;
-        let region = self.region_of(id)?;
+        let ((id, _), region) = kept.zip(region)?;
         let rect = self.root.find(id)?.rect();
         let view = self.view_of(region);
         let scroll = self.scroll_of(region);
@@ -5749,6 +5753,436 @@ mod tests {
             let grounds: Vec<_> = program.bars().iter().map(|bar| bar.is_on_surface).collect();
 
             assert_eq!(grounds, [false, true]);
+        }
+    }
+
+    /// The page of a device ([`Element::workbench`]) beside a bar 88 wide, as in the app.
+    mod workbench {
+        use super::*;
+        use crate::widget::{Button, HelpButton, MapPick, Menu, MenuItem, Tabs};
+
+        #[derive(Debug, Clone, Default)]
+        struct Shown {
+            tab: usize,
+            /// The key picked on the drawing.
+            key: Option<usize>,
+            /// Where the arrow keys are on it.
+            cursor: Option<usize>,
+            /// Whether the explanation in the options is open.
+            has_help: bool,
+            /// Whether the menu in the head is open.
+            has_menu: bool,
+            /// How often a control in the options was used.
+            count: u32,
+            extra: Extra,
+            /// How often a drag of the slider was cancelled.
+            cancelled: u32,
+        }
+
+        /// What only some of the tests need among the options.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+        enum Extra {
+            #[default]
+            Nothing,
+            /// The first control is a slider that previews.
+            Slider,
+            /// The last control is the one kept in view.
+            KeptLast,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Act {
+            Tab(usize),
+            Pick(usize),
+            Cursor(usize),
+            Help,
+            Menu,
+            Count,
+            Preview,
+            Cancelled,
+        }
+
+        type Page = Program<Shown, Act>;
+
+        /// A window with the drawing above the options, one with it beside them, and one that
+        /// is only a little higher, where it is above them again.
+        const ABOVE: Size = Size::new(880.0, 520.0);
+        const BESIDE: Size = Size::new(1280.0, 680.0);
+        const HIGHER: Size = Size::new(1280.0, 760.0);
+
+        /// Windows that go over every limit, there and back.
+        const WINDOWS: [Size; 9] = [
+            ABOVE,
+            BESIDE,
+            HIGHER,
+            Size::new(1548.0, 760.0),
+            Size::new(2234.0, 1222.0),
+            Size::new(1487.0, 760.0),
+            Size::new(1230.0, 759.0),
+            Size::new(1229.0, 759.0),
+            ABOVE,
+        ];
+
+        fn update(shown: &mut Shown, act: Act) {
+            match act {
+                Act::Tab(tab) => shown.tab = tab,
+                Act::Pick(key) => {
+                    (shown.key, shown.cursor) = (Some(key), Some(key));
+                }
+                Act::Cursor(key) => shown.cursor = Some(key),
+                Act::Help => shown.has_help = !shown.has_help,
+                Act::Menu => shown.has_menu = !shown.has_menu,
+                Act::Count => shown.count += 1,
+                Act::Preview => {}
+                Act::Cancelled => shown.cancelled += 1,
+            }
+        }
+
+        fn view(shown: &Shown) -> Element<Act> {
+            let items = (0..8).map(|item| MenuItem::new(format!("Profile {item}"), Act::Menu));
+            let menu = Menu::new(Button::secondary("Profile"), shown.has_menu, Act::Menu);
+            let menu = items.fold(menu, Menu::item);
+            let head = Element::row(vec![Element::spacer(), menu.into()]);
+
+            let keys = (0_u8..3).map(|key| {
+                let place = Rect::new(100.0 * f32::from(key), 0.0, 90.0, 90.0);
+                MapPart::new(place, "K").selected(shown.key == Some(usize::from(key)))
+            });
+            let map = PartMap::new(Size::new(290.0, 90.0), keys.collect());
+            let proportion = map.proportion();
+            let map = map.cursor(shown.cursor);
+            let map = map.on_pick(|pick| match pick {
+                MapPick::Part(key) => Some(Act::Pick(key)),
+                MapPick::Cursor(key) => Some(Act::Cursor(key)),
+                MapPick::Frame { .. } | MapPick::Clear => None,
+            });
+            let map = map.key("drawing");
+
+            let names = ["Lighting", "Keys"].into_iter().enumerate();
+            let tabs = names.map(|(index, name)| (name.to_owned(), Act::Tab(index)));
+            let tabs = Tabs::new(tabs, shown.tab);
+
+            let control = |key: &'static str| {
+                let block = Element::leaf(Block).height(Length::Fixed(40.0));
+                block.key(key).on_click(Act::Count)
+            };
+            let first = if shown.extra == Extra::Slider {
+                let slider = Element::leaf(Block).height(Length::Fixed(40.0));
+                let slider = slider.key("slider").on_adjust(|_| Some(Act::Count));
+                slider.on_drag(|_| Some(Act::Preview), Act::Cancelled)
+            } else {
+                control("first")
+            };
+            let end = if shown.extra == Extra::KeptLast {
+                control("last").kept_in_view()
+            } else {
+                control("last")
+            };
+            let options = Element::column(vec![
+                HelpButton::new("Why", shown.has_help, Act::Help).into(),
+                first,
+                Element::leaf(Block).height(Length::Fixed(900.0)),
+                end,
+            ]);
+            let options = options.scrollable().scroll_name(shown.tab);
+            let page =
+                Element::workbench(head, Some((map, proportion)), Some(tabs.into()), options);
+            let list = Element::column(vec![Element::leaf(Block).height(Length::Fixed(3000.0))]);
+            let bar = list.width(Length::Fixed(88.0)).scrollable();
+            Element::row(vec![bar, page]).align(Align::Stretch)
+        }
+
+        fn page_in(window: Size) -> (Page, RecordingCanvas) {
+            showing(Shown::default(), window)
+        }
+
+        fn showing(shown: Shown, window: Size) -> (Page, RecordingCanvas) {
+            let mut text = RecordingCanvas::new();
+            let mut program = Program::new(shown, update, view, Theme::dark());
+            program.resize(window, &mut text);
+            (program, text)
+        }
+
+        /// Returns where the `index`th of the options is.
+        fn option_rect(program: &Page, index: usize) -> Rect {
+            program.root().regions()[1].children()[index].rect()
+        }
+
+        /// Returns the head, the drawing, the tabs and the visible part of the options.
+        fn parts(program: &Page) -> [Rect; 4] {
+            let page = &program.root().children()[1];
+            let [head, drawing, tabs, options] = page.children() else {
+                panic!("{page:?}");
+            };
+            let view = options.scroll_view().unwrap();
+            [head.rect(), drawing.rect(), tabs.rect(), view]
+        }
+
+        fn is_beside(program: &Page) -> bool {
+            let [_, drawing, _, options] = parts(program);
+            options.x >= drawing.right()
+        }
+
+        fn press(program: &mut Page, text: &mut RecordingCanvas, keys: &[Key]) {
+            for &key in keys {
+                program.handle(InputEvent::Key(key), text);
+            }
+        }
+
+        fn click_at(program: &mut Page, text: &mut RecordingCanvas, at: Point) {
+            program.handle(InputEvent::PointerMoved(at), text);
+            program.handle(InputEvent::PointerPressed(at), text);
+            program.handle(InputEvent::PointerReleased(at), text);
+        }
+
+        /// Returns which part of the page has the focus.
+        fn focused_part(program: &Page) -> Option<usize> {
+            let page = &program.root().children()[1];
+            let mut children = page.children().iter();
+            children.position(|child| child.has_inside(program.focused.unwrap()))
+        }
+
+        #[test]
+        fn tab_goes_through_head_drawing_tabs_and_options_in_both_arrangements() {
+            for window in [ABOVE, BESIDE] {
+                let (mut program, mut text) = page_in(window);
+                let mut order = Vec::new();
+                for _ in 0..7 {
+                    press(&mut program, &mut text, &[Key::Tab]);
+                    order.push(focused_part(&program));
+                }
+
+                let expected = [0, 1, 2, 2, 3, 3, 3].map(Some);
+                assert_eq!(order, expected, "{window:?}");
+            }
+        }
+
+        #[test]
+        fn focus_picked_key_and_offset_survive_every_limit() {
+            // The menu, the drawing, the first tab, the explanation and the first control.
+            for stops in [1, 2, 3, 5, 6] {
+                let (mut program, mut text) = page_in(ABOVE);
+                let middle = parts(&program)[1].center();
+                click_at(&mut program, &mut text, middle);
+                assert_eq!(program.model().key, Some(1));
+                program.focused = None;
+                press(&mut program, &mut text, &vec![Key::Tab; stops]);
+                program.handle(InputEvent::Wheel { notches: -0.25 }, &mut text);
+                let mut offset = program.scrolls()[1];
+                assert!(offset > 0.0);
+                let focused = program.focused;
+                let part = focused_part(&program);
+
+                for window in WINDOWS {
+                    program.resize(window, &mut text);
+
+                    assert_eq!(program.focused, focused, "{window:?}");
+                    assert_eq!(focused_part(&program), part, "{window:?}");
+                    assert_eq!(program.model().key, Some(1));
+                    let limit = program.root().regions()[1].scroll_limit().unwrap();
+                    // As far as the options still go.
+                    offset = offset.min(limit);
+                    assert_eq!(program.scrolls()[1], offset, "{window:?}");
+                }
+
+                // Rebuilt in the other arrangement it is the same element too.
+                program.resize(BESIDE, &mut text);
+                program.dispatch(Act::Count, &mut text);
+                assert_eq!(program.focused, focused);
+            }
+        }
+
+        #[test]
+        fn keys_act_on_the_same_element_in_the_other_arrangement() {
+            let (mut program, mut text) = page_in(ABOVE);
+            press(&mut program, &mut text, &[Key::Tab, Key::Tab, Key::Right]);
+            let cursor = program.model().cursor;
+            assert!(cursor.is_some());
+
+            program.resize(BESIDE, &mut text);
+            assert!(is_beside(&program));
+            press(&mut program, &mut text, &[Key::Right, Key::Activate]);
+
+            let shown = program.model();
+            assert_ne!(shown.cursor, cursor);
+            assert_eq!(shown.key, shown.cursor);
+        }
+
+        #[test]
+        fn another_tab_keeps_the_focus_on_it_and_shows_the_top_of_its_options() {
+            for window in [ABOVE, BESIDE] {
+                let (mut program, mut text) = page_in(window);
+                let [.., options] = parts(&program);
+                program.handle(InputEvent::PointerMoved(options.center()), &mut text);
+                program.handle(InputEvent::Wheel { notches: -100.0 }, &mut text);
+                press(&mut program, &mut text, &[Key::Tab; 4]);
+                assert!(program.scrolls()[1] > 0.0, "the tabs do not scroll");
+
+                press(&mut program, &mut text, &[Key::Activate]);
+
+                assert_eq!((program.model().tab, program.scrolls()[1]), (1, 0.0));
+                assert_eq!(focused_part(&program), Some(2));
+            }
+        }
+
+        #[test]
+        fn wheel_over_every_part_scrolls_the_options_and_over_the_bar_the_bar() {
+            for window in [ABOVE, BESIDE, Size::new(2234.0, 900.0)] {
+                let (mut program, mut text) = page_in(window);
+                let places = parts(&program);
+                let mut expected = 0.0;
+                // Also in the free corner at the right end of the page.
+                let corner = Point::new(window.width - 1.0, 1.0);
+                for at in places.map(|part| part.center()).into_iter().chain([corner]) {
+                    program.handle(InputEvent::PointerMoved(at), &mut text);
+                    program.handle(InputEvent::Wheel { notches: -0.25 }, &mut text);
+                    expected += WHEEL_STEP * 0.25;
+
+                    assert_eq!(program.scrolls(), [0.0, expected], "{window:?} {at:?}");
+                    let [head, drawing, tabs, options] = parts(&program);
+                    assert_eq!([head, drawing, tabs, options], places, "nothing else moves");
+                }
+
+                program.handle(InputEvent::PointerMoved(Point::new(87.0, 100.0)), &mut text);
+                program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text);
+                assert_eq!(program.scrolls(), [WHEEL_STEP, expected]);
+            }
+        }
+
+        #[test]
+        fn held_scroll_bar_stays_in_the_hand_over_every_limit() {
+            for (before, after) in [(BESIDE, HIGHER), (HIGHER, BESIDE), (ABOVE, BESIDE)] {
+                let (mut program, mut text) = page_in(before);
+                let thumb = program.bars()[1].thumb(program.theme()).center();
+                let down = Point::new(thumb.x, thumb.y + 30.0);
+                program.handle(InputEvent::PointerMoved(thumb), &mut text);
+                program.handle(InputEvent::PointerPressed(thumb), &mut text);
+                program.handle(InputEvent::PointerMoved(down), &mut text);
+                assert!(program.scrolls()[1] > 0.0);
+
+                program.resize(after, &mut text);
+                let kept = program.scrolls()[1];
+                program.handle(InputEvent::PointerMoved(down), &mut text);
+
+                let moved = (program.scrolls()[1] - kept).abs();
+                assert!(moved < 0.01, "{before:?} to {after:?}: {moved}");
+            }
+        }
+
+        #[test]
+        fn held_slider_is_cancelled_when_another_arrangement_moves_it() {
+            for (before, after) in [(BESIDE, HIGHER), (HIGHER, BESIDE)] {
+                let shown = Shown {
+                    extra: Extra::Slider,
+                    ..Shown::default()
+                };
+                let (mut program, mut text) = showing(shown, before);
+                let slider = option_rect(&program, 1).center();
+                program.handle(InputEvent::PointerMoved(slider), &mut text);
+                program.handle(InputEvent::PointerPressed(slider), &mut text);
+                assert_eq!(program.model().cancelled, 0);
+
+                program.resize(after, &mut text);
+                program.handle(InputEvent::PointerReleased(slider), &mut text);
+
+                let shown = program.model();
+                assert_eq!((shown.cancelled, shown.count), (1, 0), "{after:?}");
+            }
+        }
+
+        #[test]
+        fn kept_option_is_shown_again_when_its_region_gets_lower_and_not_the_window() {
+            let shown = Shown {
+                extra: Extra::KeptLast,
+                ..Shown::default()
+            };
+            let (mut program, mut text) = showing(shown, BESIDE);
+            let is_in_view = |program: &Page| {
+                let [.., view] = parts(program);
+                option_rect(program, 3).intersection(view).is_some()
+            };
+            let scroll_away = |program: &mut Page, text: &mut RecordingCanvas| {
+                let middle = parts(program)[3].center();
+                program.handle(InputEvent::PointerMoved(middle), text);
+                program.handle(InputEvent::Wheel { notches: 100.0 }, text);
+                assert!(!is_in_view(program));
+            };
+            assert!(is_in_view(&program));
+
+            // Above the options the drawing takes room from them in the higher window.
+            scroll_away(&mut program, &mut text);
+            program.resize(HIGHER, &mut text);
+            assert!(is_in_view(&program));
+
+            scroll_away(&mut program, &mut text);
+            program.resize(BESIDE, &mut text);
+            assert!(!is_in_view(&program), "the options have more room now");
+        }
+
+        #[test]
+        fn focus_that_a_resize_puts_out_of_view_stays_and_still_acts() {
+            let (mut program, mut text) = page_in(BESIDE);
+            press(&mut program, &mut text, &[Key::Tab; 7]);
+            // The last control is at the lower end of the options, so it leaves with less room.
+            let focused = program.focused;
+            assert_eq!(focused_part(&program), Some(3));
+
+            program.resize(HIGHER, &mut text);
+
+            let [.., view] = parts(&program);
+            assert_eq!(option_rect(&program, 3).intersection(view), None);
+            assert_eq!(program.focused, focused);
+            press(&mut program, &mut text, &[Key::Activate]);
+            assert_eq!(program.model().count, 1);
+        }
+
+        #[test]
+        fn explanation_stays_open_over_the_drawing_and_goes_with_its_button() {
+            let (mut program, mut text) = page_in(ABOVE);
+            program.dispatch(Act::Help, &mut text);
+            for window in WINDOWS {
+                program.resize(window, &mut text);
+
+                let popup = program.root().open_popup().expect("it is open").rect();
+                let [_, drawing, tabs, options] = parts(&program);
+                assert!(
+                    popup.bottom() <= options.y + 20.0,
+                    "above its button: {popup:?}"
+                );
+                let inside = Rect::from_origin_size(Point::default(), window);
+                assert_eq!(popup.intersection(inside), Some(popup), "{window:?}");
+                // It covers what is below it: a click there picks no tab and no key.
+                let covers = tabs.y.max(popup.y) + 1.0;
+                let at = Point::new(popup.x + 1.0, covers);
+                assert!(popup.contains(at), "{popup:?} {drawing:?}");
+                assert_eq!(program.root().hit_test(at), None, "{window:?}");
+            }
+
+            // Under the edge of the options it is not shown.
+            program.scroll_to(1, 60.0, &mut text);
+            assert!(program.root().open_popup().is_none());
+        }
+
+        #[test]
+        fn menu_of_the_head_lies_over_the_page_and_takes_the_clicks() {
+            for window in [ABOVE, BESIDE] {
+                let (mut program, mut text) = page_in(window);
+                program.dispatch(Act::Menu, &mut text);
+                let menu = program.root().open_popup().expect("it is open");
+                let last = *menu.clickable_ids().last().unwrap();
+                let item = menu.find(last).unwrap().rect();
+                let [head, drawing, _, options] = parts(&program);
+                assert!(item.y > head.bottom());
+                let covered = [drawing, options].into_iter();
+                let covered = covered.filter(|part| part.intersection(item).is_some());
+                assert!(covered.count() > 0, "{window:?}: {item:?}");
+
+                click_at(&mut program, &mut text, item.center());
+
+                let shown = program.model();
+                assert!(!shown.has_menu);
+                assert_eq!((shown.key, shown.count), (None, 0), "nothing below it");
+            }
         }
     }
 

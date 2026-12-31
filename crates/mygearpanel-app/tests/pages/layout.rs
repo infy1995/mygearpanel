@@ -158,12 +158,12 @@ impl Checker<'_> {
         let children = element.children();
         let rect = element.rect();
         let (view, surface) = match element.scroll_view() {
-            Some(view) => {
-                self.check_view(element, view, surface);
+            Some(own) => {
+                self.check_view(element, own, view.is_some(), surface);
                 // The region clips its content at the top and the bottom, so
                 // only the sides of the background matter in it.
                 let surface = surface.map(|s| Rect::new(s.x, rect.y, s.width, rect.height));
-                (Some(view), surface)
+                (Some(own), surface)
             }
             None => (view, surface),
         };
@@ -192,12 +192,21 @@ impl Checker<'_> {
     }
 
     /// Checks that the visible part `view` of the scrolling region `element`
-    /// has room for something and lies in the window and on its background.
-    fn check_view(&mut self, element: &Element<Msg>, view: Rect, surface: Option<Rect>) {
+    /// has room for something and lies in the window and on its background. One that
+    /// `is_nested` in another region moves with that one and does not scroll on its own, so
+    /// it may lie below the window, but all of it has to fit.
+    fn check_view(
+        &mut self,
+        element: &Element<Msg>,
+        view: Rect,
+        is_nested: bool,
+        surface: Option<Rect>,
+    ) {
+        let hidden = element.scroll_limit().filter(|_| is_nested).unwrap_or(0.0);
         let what = || format!("region of {}", describe(element, self.theme));
         if view.width <= 0.0 || view.height <= 0.0 {
             self.report(Rule::ZeroSize, what());
-        } else if !contains(self.window, shrunk(view)) {
+        } else if self.leaves_window(shrunk(view), is_nested) || hidden > TOLERANCE {
             self.report(Rule::OutsideWindow, what());
         } else if surface.is_some_and(|surface| !contains(surface, shrunk(view))) {
             self.report(Rule::OutsideElement, what());
@@ -567,6 +576,23 @@ fn check_finds_a_scrolling_region_below_the_window() {
     );
 
     assert_eq!(rules_broken_by(root), [Rule::OutsideWindow]);
+}
+
+#[test]
+fn check_accepts_a_region_below_the_window_in_another_one_only_if_all_of_it_fits() {
+    for (height, expected) in [(100.0, vec![]), (99.0, vec![Rule::OutsideWindow])] {
+        let block = Element::spacer().height(Length::Fixed(100.0));
+        let region = Element::column(vec![block])
+            .height(Length::Fixed(height))
+            .scrollable();
+        let above = Element::spacer().height(Length::Fixed(350.0));
+        let root = page(
+            Element::column(Vec::new()),
+            Element::column(vec![above, region]),
+        );
+
+        assert_eq!(rules_broken_by(root), expected, "{height}");
+    }
 }
 
 #[test]

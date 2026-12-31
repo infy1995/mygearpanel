@@ -43,12 +43,13 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::arrange::{Arrangement, arrange};
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
 use crate::raw_key::{RawKey, RawKeys};
 use crate::theme::{Space, Theme};
-use crate::widget::{ScrollBar, paint_outer_ring};
+use crate::widget::{ScrollBar, Surface, SurfaceTone, paint_outer_ring};
 
 /// How much space an element takes along one axis.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -728,6 +729,9 @@ struct Scroll {
     is_on_surface: bool,
     /// See [`Element::scroll_name`].
     name: Option<u64>,
+    /// Where the mouse wheel scrolls it as of the last layout: its visible part, and what the
+    /// element around it adds ([`Element::under_head`], [`Element::workbench`]).
+    wheel: Rect,
 }
 
 impl<Msg> Element<Msg> {
@@ -792,7 +796,7 @@ impl<Msg> Element<Msg> {
         let title = Self::row(vec![title]).align(Align::Center);
         let mut titled = Self::column(vec![title, content]);
         if let Content::Stack(stack) = &mut titled.content {
-            stack.is_titled = true;
+            stack.role = Role::Titled;
         }
         titled
     }
@@ -946,6 +950,54 @@ impl<Msg> Element<Msg> {
         Self::column(vec![head, self]).width(Length::Fill)
     }
 
+    /// Creates the page of a device: its `head`, its `drawing`, its `tabs` and the panel with
+    /// its `options`, in this order for the keyboard. The drawing comes with its height for
+    /// each DIP of its width, and stands beside or above the options by the room there is
+    /// ([`arrange()`]). The elements, their order and their keys are the same in both, and
+    /// with a part that is missing, so the keyboard focus, an open popup and the scroll offset
+    /// outlive the change. Without tabs the panel begins where they would be.
+    ///
+    /// `options` is a stack. It becomes the panel, with its padding and down to the end of the
+    /// page, and the only [scrolling region](Self::scrollable) of it; the mouse wheel over any
+    /// part of the page scrolls it. Make it one before to [name](Self::scroll_name) it. The
+    /// page fills the height that it is given.
+    #[must_use]
+    pub fn workbench(
+        head: Self,
+        drawing: Option<(Self, f32)>,
+        tabs: Option<Self>,
+        options: Self,
+    ) -> Self {
+        let nothing = || Self::leaf(Empty);
+        let (drawing, proportion) = drawing.unzip();
+        let has_tabs = tabs.is_some();
+        let mut options = if options.scroll.is_some() {
+            options
+        } else {
+            options.scrollable()
+        };
+        if let Content::Stack(stack) = &mut options.content {
+            stack.role = Role::Panel;
+        }
+        let options = options
+            .background(Surface::new(SurfaceTone::Panel))
+            .scroll_at_edge()
+            .scroll_on_surface();
+        let mut page = Self::column(vec![
+            head,
+            drawing.unwrap_or_else(nothing),
+            tabs.unwrap_or_else(nothing),
+            options,
+        ]);
+        if let Content::Stack(stack) = &mut page.content {
+            stack.role = Role::Workbench(Workbench {
+                proportion,
+                has_tabs,
+            });
+        }
+        page.width(Length::Fill)
+    }
+
     /// Returns the element in two densities: roomy where all of it fits, with the whole
     /// content of the regions in it, and tight where it would be higher than its place.
     /// Stacks in it then take [`Element::when_tight`], and leaves get
@@ -966,7 +1018,7 @@ impl<Msg> Element<Msg> {
 
     /// Returns the element kept in view in the scrolling region around it: the
     /// [`Program`](crate::Program) scrolls to it when the window is first laid out, when
-    /// another element is the one to keep in view, and when the window gets lower. On
+    /// another element is the one to keep in view, and when the region gets lower. On
     /// every other rebuild the user stays where they scrolled to.
     ///
     /// It needs a [key](Self::key), which tells it from the others. A page has at most one.
@@ -1703,15 +1755,18 @@ impl<Msg> Element<Msg> {
         self.scroll.map(|scroll| scroll.view)
     }
 
-    /// Returns where the mouse wheel scrolls this region: its visible part and the head above
-    /// it (see [`Element::under_head`]); `None` if the element is not a region.
-    pub(crate) fn wheel_area(&self, theme: &Theme) -> Option<Rect> {
-        let head = self.head_height(theme);
-        self.scroll_view().map(|view| Rect {
-            y: view.y - head,
-            height: view.height + head,
-            ..view
-        })
+    /// Returns where the mouse wheel scrolls this region as of the last layout: its visible
+    /// part, and the whole page of one [below a head](Self::under_head) or on a
+    /// [workbench](Self::workbench); `None` if the element is not a region.
+    pub(crate) fn wheel_area(&self) -> Option<Rect> {
+        self.scroll.map(|scroll| scroll.wheel)
+    }
+
+    /// Lets the mouse wheel scroll this region all over `area`, until the next layout.
+    fn take_wheel_over(&mut self, area: Rect) {
+        if let Some(scroll) = &mut self.scroll {
+            scroll.wheel = area;
+        }
     }
 
     /// Returns how far this scrolling region can be scrolled, in DIPs, as of
@@ -2414,7 +2469,7 @@ impl<Msg> Element<Msg> {
             shares_drag: false,
             wraps: false,
             grid: None,
-            is_titled: false,
+            role: Role::Plain,
             children,
         }))
     }
@@ -2446,6 +2501,7 @@ impl<Msg> Element<Msg> {
             self.scroll = Some(Scroll {
                 content,
                 view: rect,
+                wheel: rect,
                 ..scroll
             });
             if scroll.is_at_edge {
@@ -2568,8 +2624,43 @@ struct Stack<Msg> {
     /// See [`Element::grid`].
     grid: Option<Grid>,
     children: Vec<Element<Msg>>,
+    role: Role,
+}
+
+/// What a stack is beside a row or a column of children.
+#[derive(Debug, Clone, Copy)]
+enum Role {
+    /// Nothing else.
+    Plain,
     /// See [`Element::titled`].
-    is_titled: bool,
+    Titled,
+    /// The panel with the options of a [workbench](Element::workbench).
+    Panel,
+    /// See [`Element::workbench`].
+    Workbench(Workbench),
+}
+
+/// What a stack knows of its parts when it is the page of a device (see
+/// [`Element::workbench`]).
+#[derive(Debug, Clone, Copy)]
+struct Workbench {
+    /// The height of the drawing for each DIP of its width, if there is one.
+    proportion: Option<f32>,
+    has_tabs: bool,
+}
+
+impl Workbench {
+    /// Returns where the head, the drawing, the tabs and the options stand in `room`, in the
+    /// order of the children.
+    fn places(self, room: Size, theme: &Theme) -> [Rect; 4] {
+        let Arrangement {
+            head,
+            drawing,
+            tabs,
+            options,
+        } = arrange(room, self.proportion, self.has_tabs, theme);
+        [head, drawing, tabs, options]
+    }
 }
 
 /// The gap between a title and the content beside it.
@@ -2656,6 +2747,9 @@ impl<Msg> Stack<Msg> {
             let height = title.height.max(content.height);
             return Size::new(available.width, height + 2.0 * padding.height);
         }
+        if matches!(self.role, Role::Workbench(_)) {
+            return available;
+        }
         let mut main = self.total_spacing(theme);
         let mut cross: f32 = 0.0;
         let (mut sizes, _) = self.child_sizes(inner, text, theme);
@@ -2676,6 +2770,14 @@ impl<Msg> Stack<Msg> {
     fn layout(&mut self, rect: Rect, text: &mut dyn TextMeasure, theme: &Theme, next_id: &mut u32) {
         let padding = self.padding_size(theme);
         let inner = rect.inset(padding.width, padding.height);
+        let inner = Rect {
+            y: inner.y + self.shift_down(theme),
+            ..inner
+        };
+        if let Role::Workbench(workbench) = self.role {
+            self.layout_workbench(workbench, inner, text, theme, next_id);
+            return;
+        }
         if let Some(grid) = self.grid {
             let (columns, width) = grid.columns_in(inner.width, theme);
             let rows = self.row_heights(columns, width, text, theme);
@@ -2792,6 +2894,29 @@ impl<Msg> Stack<Msg> {
         );
         head.layout_with_ids(place, text, theme, next_id);
         region.layout_with_ids(below, text, theme, next_id);
+        region.take_wheel_over(rect);
+    }
+
+    /// Places the parts of the page of a device in `rect`, see [`Element::workbench`].
+    fn layout_workbench(
+        &mut self,
+        workbench: Workbench,
+        rect: Rect,
+        text: &mut dyn TextMeasure,
+        theme: &Theme,
+        next_id: &mut u32,
+    ) {
+        let places = workbench.places(rect.size(), theme);
+        for (child, place) in self.children.iter_mut().zip(places) {
+            let place = Rect {
+                x: rect.x + place.x,
+                y: rect.y + place.y,
+                ..place
+            };
+            child.layout_with_ids(place, text, theme, next_id);
+            // Only the options are a region.
+            child.take_wheel_over(rect);
+        }
     }
 
     /// Returns the lines of a row that wraps in `width`, see
@@ -2833,7 +2958,7 @@ impl<Msg> Stack<Msg> {
         let [title, content] = self.children.as_slice() else {
             return None;
         };
-        if !self.is_titled || content_width < metrics.group_min_width {
+        if !matches!(self.role, Role::Titled) || content_width < metrics.group_min_width {
             return None;
         }
         let mut height = |child: &Element<Msg>, width| {
@@ -2925,7 +3050,14 @@ impl<Msg> Stack<Msg> {
         )
     }
 
+    /// Returns the padding left and right, and at the top and bottom. On a panel these two
+    /// differ, and it is what they are together, halved.
     fn padding_size(&self, theme: &Theme) -> Size {
+        let metrics = &theme.metrics;
+        if matches!(self.role, Role::Panel) {
+            let both = metrics.panel_top + metrics.panel_end;
+            return Size::new(theme.spacing.xl, both / 2.0);
+        }
         if let Some(tight) = self.tight_gaps() {
             return (tight.padding)(theme);
         }
@@ -2933,6 +3065,15 @@ impl<Msg> Stack<Msg> {
             theme.spacing.get(self.padding.0),
             theme.spacing.get(self.padding.1),
         )
+    }
+
+    /// Returns how much lower than in the middle of its padding the content is.
+    fn shift_down(&self, theme: &Theme) -> f32 {
+        if matches!(self.role, Role::Panel) {
+            (theme.metrics.panel_top - theme.metrics.panel_end) / 2.0
+        } else {
+            0.0
+        }
     }
 
     fn total_spacing(&self, theme: &Theme) -> f32 {
@@ -3490,6 +3631,15 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "has a name but does not scroll")]
+    fn element_named_before_it_scrolls_panics() {
+        let _ = Element::column(vec![block(10.0, 10.0)])
+            .scroll_name("Lighting")
+            .scrollable();
+    }
+
+    #[test]
     fn head_stays_and_is_clicked_while_the_region_below_it_is_scrolled() {
         let mut page = headed_page();
         page.set_scrolls(&[100.0]);
@@ -3507,15 +3657,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
-    #[should_panic(expected = "has a name but does not scroll")]
-    fn element_named_before_it_scrolls_panics() {
-        let _ = Element::column(vec![block(10.0, 10.0)])
-            .scroll_name("Lighting")
-            .scrollable();
-    }
-
-    #[test]
     fn page_with_a_head_is_as_high_as_the_head_and_the_content() {
         let measured = headed_page().measure(
             Size::new(400.0, f32::INFINITY),
@@ -3524,6 +3665,144 @@ mod tests {
         );
 
         assert_eq!(measured.height, 356.0);
+    }
+
+    /// Returns the page of a device: a head, a drawing a third as high as wide, two tabs and
+    /// options `height` high, each to click.
+    fn workbench(height: f32) -> Element<u8> {
+        let tabs = Element::row(vec![
+            block(50.0, 38.0).on_click(3),
+            block(50.0, 38.0).on_click(4),
+        ]);
+        let options = Element::column(vec![block(10.0, height).on_click(5)]);
+        Element::workbench(
+            block(10.0, 20.0).on_click(1),
+            Some((block(10.0, 10.0).on_click(2), 1.0 / 3.0)),
+            Some(tabs),
+            options,
+        )
+    }
+
+    /// Returns the messages of what can be clicked with the numbers, in the order of the
+    /// keyboard.
+    fn numbered(page: &Element<u8>) -> Vec<(WidgetId, u8)> {
+        let ids = page.clickable_ids().into_iter();
+        ids.map(|id| (id, *page.message(id).unwrap())).collect()
+    }
+
+    #[test]
+    fn workbench_is_the_same_tree_beside_and_above_and_ordered_for_the_keyboard() {
+        let beside = laid_out(workbench(900.0), Size::new(1192.0, 680.0));
+        let above = laid_out(workbench(900.0), Size::new(1192.0, 760.0));
+
+        let drawings = [&beside, &above].map(|page| page.children()[1].rect());
+        assert_eq!(drawings[0].width, 652.0);
+        assert!(beside.children()[3].rect().x > drawings[0].right());
+        assert!(above.children()[3].rect().x < drawings[1].x);
+        assert_eq!(numbered(&beside), numbered(&above));
+        let messages: Vec<_> = numbered(&above).into_iter().map(|(_, msg)| msg).collect();
+        assert_eq!(messages, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn workbench_puts_its_parts_where_they_are_arranged_and_scrolls_the_options_alone() {
+        let theme = Theme::dark();
+        let room = Size::new(792.0, 520.0);
+        let mut page = workbench(900.0);
+        page.set_scrolls(&[100.0]);
+        // Not at the corner of the window: a bar stands beside it.
+        page.layout(
+            Rect::new(88.0, 0.0, room.width, room.height),
+            &mut RecordingCanvas::new(),
+            &theme,
+        );
+
+        let expected = arrange(room, Some(1.0 / 3.0), true, &theme);
+        let moved = |rect: Rect| Rect {
+            x: rect.x + 88.0,
+            ..rect
+        };
+        let [head, drawing, tabs, options] = page.children() else {
+            panic!("{page:?}");
+        };
+        assert_eq!(head.rect(), moved(expected.head));
+        assert_eq!(drawing.rect(), moved(expected.drawing));
+        assert_eq!(tabs.rect(), moved(expected.tabs));
+        assert_eq!(options.scroll_view(), Some(moved(expected.options)));
+        assert_eq!(page.regions().len(), 1);
+        // 20 above the content, 16 below it and 24 beside it.
+        let content = options.children()[0].rect();
+        assert_eq!(content.y, expected.options.y + 20.0 - 100.0);
+        assert_eq!((content.x, content.width), (88.0 + 24.0, 792.0 - 48.0));
+        let limit = 20.0 + 900.0 + 16.0 - expected.options.height;
+        assert_eq!(options.scroll_limit(), Some(limit));
+        // The part of the options that is scrolled away does not take the clicks on the tabs.
+        let on_tab = tabs.children()[0].rect().center();
+        assert_eq!(page.message(page.hit_test(on_tab).unwrap()), Some(&3));
+    }
+
+    #[test]
+    fn workbench_panel_reaches_the_lower_edge_with_little_content_too() {
+        let theme = Theme::dark();
+        for size in [Size::new(1192.0, 680.0), Size::new(792.0, 520.0)] {
+            let page = laid_out(workbench(30.0), size);
+            let mut canvas = RecordingCanvas::new();
+
+            page.paint(&mut canvas, &theme, &Interaction::default());
+
+            let panel = arrange(size, Some(1.0 / 3.0), true, &theme).options;
+            let expected = DrawCall::FillRect {
+                rect: panel,
+                radius: 0.0,
+                fill: Fill::Solid(theme.colors.surface),
+            };
+            assert!(canvas.calls().contains(&expected), "{panel:?}");
+            assert_eq!(panel.bottom(), size.height);
+            let [bar] = page.scroll_bars(Rect::default())[..] else {
+                panic!("one region");
+            };
+            assert!(bar.is_at_edge && bar.is_on_surface && !bar.is_needed());
+            assert_eq!(bar.view.right(), panel.right());
+        }
+    }
+
+    #[test]
+    fn workbench_without_a_drawing_or_tabs_keeps_the_numbers_of_the_rest() {
+        let size = Size::new(912.0, 860.0);
+        let page = |has_both: bool| {
+            let part = |msg| block(10.0, 10.0).on_click(msg);
+            let options = Element::column(vec![part(4)]);
+            let drawing = has_both.then(|| (part(2), 0.3));
+            let page = Element::workbench(part(1), drawing, has_both.then(|| part(3)), options);
+            laid_out(page, size)
+        };
+
+        let bare = page(false);
+
+        let all = numbered(&page(true));
+        assert_eq!(numbered(&bare), [all[0], all[3]]);
+        assert_eq!(bare.children()[1].rect().size(), Size::ZERO);
+        let panel = bare.children()[3].scroll_view();
+        assert_eq!(panel, Some(Rect::new(52.0, 56.0, 808.0, 804.0)));
+    }
+
+    #[test]
+    fn workbench_fills_its_place() {
+        let room = Size::new(792.0, 520.0);
+
+        let size = workbench(900.0).measure(room, &mut RecordingCanvas::new(), &Theme::dark());
+
+        assert_eq!(size, room);
+    }
+
+    #[test]
+    fn workbench_keeps_the_name_of_its_options() {
+        let options = Element::column(vec![block(10.0, 10.0)])
+            .scrollable()
+            .scroll_name("Lighting");
+        let page = Element::workbench(block(1.0, 1.0), None, None, options);
+
+        assert_eq!(page.scroll_names(), [Some(hash_of(&"Lighting"))]);
     }
 
     #[test]
