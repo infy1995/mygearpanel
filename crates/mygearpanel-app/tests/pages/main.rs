@@ -4,12 +4,15 @@
 //! - `sizes`: the windows every page is checked in,
 //! - `states`: the named states every page is checked in,
 //! - `flows`: whole user flows by mouse and keyboard and the work they ask for,
-//! - `layout`: nothing overlaps, is cut or leaves the window.
+//! - `layout`: nothing overlaps, is cut or leaves the window,
+//! - `notices`: what stands where on the page of a device, and what it says above the cards.
 
 #[cfg(test)]
 mod flows;
 #[cfg(test)]
 mod layout;
+#[cfg(test)]
+mod notices;
 #[cfg(test)]
 mod sizes;
 #[cfg(test)]

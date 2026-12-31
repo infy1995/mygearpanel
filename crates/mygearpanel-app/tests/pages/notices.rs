@@ -1,0 +1,501 @@
+//! What stands where on the page of a device, and what the notice above the cards says:
+//! every sample device, on each of its tabs, in every situation that it can be in.
+//!
+//! Everything is read from what the page paints, so a test does not depend on how the page
+//! is built.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mygearpanel_app::app::{self, Model, Msg, Page};
+use mygearpanel_app::devices::{DeviceView, VendorApp};
+use mygearpanel_app::preferences::Preferences;
+use mygearpanel_app::sample::{SampleState, devices_in, steps_in};
+use mygearpanel_core::{Connection, DeviceKind, SettingKind};
+use mygearpanel_i18n::{Language, Strings};
+use mygearpanel_ui::canvas::{DrawCall, Fill};
+use mygearpanel_ui::element::Interaction;
+use mygearpanel_ui::{Glyph, RecordingCanvas, Rect, Size, TextRole, Theme};
+
+/// A window in which every page is in view whole.
+const WINDOW: Size = Size::new(1280.0, 6000.0);
+
+/// What stands above the cards, then where: the device, its situation and its tabs. Where a
+/// sample differs from the others its name follows.
+///
+/// These are left out because they cannot be ([`Situation::of`]): the application of a
+/// vendor for the Onionite, which has none; iCUE beside a connected device; Bluetooth for
+/// all but the Onionite; a restart of a device that does not store its polling rate.
+const NOTICES: &str = r#"
+note: Connect the cable or the receiver to change settings. What the keyboard has stored keeps working.
+  ALU104 Onionite, Bluetooth: Lighting, Keys, Snap Tap, Device
+note: On Bluetooth the keyboard does not tell whether it charges. The chart shows a charge once the level has risen.
+  ALU104 Onionite, Bluetooth: Battery
+note: The headset does not answer: it is off, out of range or connected to the transmitter of another computer. In that case switch it off, and on again while that computer is off or its transmitter is unplugged.
+  Stealth Pro II, Away: Battery
+note: The keyboard does not answer: it is asleep, off, out of range, unplugged or on another connection. Press any key or check its switch.
+  ALU104 Onionite, Away: Lighting, Keys, Snap Tap, Battery, Device
+  ALU104 Onionite, BluetoothAway: Lighting, Keys, Snap Tap, Battery, Device
+note: The keyboard does not tell its color. Choose one, and the other options work again.
+  ALU104 Onionite, Connected: Lighting in keyboard-light-unknown and keyboard-light-asleep
+note: The keyboard shows the effect "Wave" now. It shows these colors when you turn them on or choose a color. [Turn on]
+  ALU104 Onionite, Connected: Lighting in keyboard-light-keys-note
+nothing
+  ALU104 Onionite, Connected: Lighting, Keys, Snap Tap, Battery, Device
+  Apex Pro, Connected: Lighting, Display, Device
+  Apex Pro, AppRuns: Lighting, Display, Device
+  Arctis Nova 7 Wireless, Connected: Sound, Microphone, Battery, Device
+  Arctis Nova 7 Wireless, Away: Battery
+  Arctis Nova 7 Wireless, AppRuns: Sound, Microphone, Battery, Device
+  Arctis Nova 7 Wireless, AppRunsAway: Sound, Microphone, Battery, Device
+  K100 RGB, Connected: Lighting, Keys, Device
+  K100 RGB, AppRunsAway: Lighting, Keys, Device
+  K100 RGB, AppRunsRestarts: Lighting, Keys, Device
+  PRO X SUPERLIGHT 2, Connected: Sensor, Buttons, Battery, Device
+  PRO X SUPERLIGHT 2, Away: Battery
+  PRO X SUPERLIGHT 2, AppRuns: Sensor, Buttons, Battery, Device
+  PRO X SUPERLIGHT 2, AppRunsAway: Battery
+  PRO X Wireless, Connected: Sensor, Buttons, Battery, Device
+  PRO X Wireless, Away: Battery
+  PRO X Wireless, AppRuns: Sensor, Buttons, Battery, Device
+  PRO X Wireless, AppRunsAway: Battery
+  Stealth Pro II, Connected: Sound, Microphone, Controls, Battery, Device
+  Stealth Pro II, AppRuns: Sound, Microphone, Controls, Battery, Device
+  Stealth Pro II, AppRunsAway: Sound, Microphone, Controls, Battery, Device
+  Virtuoso, Connected: Battery, Device
+  Virtuoso, Away: Battery
+  Virtuoso, AppRunsAway: Battery, Device
+warning: A change of a macro was not finished. Finish it before you change a pair. [Open "Keys"]
+  ALU104 Onionite, Connected: Snap Tap in keyboard-stored-macro-unfinished and keyboard-stored-macro-unfinished-ask and keyboard-stored-macro-finishing and keyboard-stored-macro-unfinished-removal and keyboard-stored-macro-unclear
+warning: The device is asleep, off or out of range. These values are applied when it connects again.
+  Apex Pro, Away: Lighting, Display, Device
+  Apex Pro, AppRunsAway: Lighting, Display, Device
+  K100 RGB, Away: Device in several and failure
+  K100 RGB, AppRunsAway: Device in several and failure
+  PRO X SUPERLIGHT 2, Away: Sensor, Buttons, Device
+  PRO X SUPERLIGHT 2, AppRunsAway: Sensor, Buttons, Device
+  PRO X Wireless, Away: Sensor, Buttons, Device
+  PRO X Wireless, AppRunsAway: Sensor, Buttons, Device
+warning: The headset does not answer: it is off, out of range or connected to the transmitter of another computer. In that case switch it off, and on again while that computer is off or its transmitter is unplugged.
+  Stealth Pro II, Away: Sound, Microphone, Controls, Device
+warning: The keyboard is not connected.
+  K100 RGB, Away: Lighting, Keys, Device
+warning: The keyboard is restarting…
+  K100 RGB, Restarts: Lighting, Keys, Device
+warning: Turn on the headset to change its settings.
+  Arctis Nova 7 Wireless, Away: Sound, Microphone, Device
+  Virtuoso, Away: Device
+"#;
+
+/// What a device goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Situation {
+    /// It is connected and takes settings.
+    Connected,
+    /// It is asleep, off or out of range.
+    Away,
+    /// It is connected while the application of its vendor runs.
+    AppRuns,
+    /// It is away while that runs.
+    AppRunsAway,
+    /// It is connected with Bluetooth.
+    Bluetooth,
+    /// It is away and was connected with Bluetooth.
+    BluetoothAway,
+    /// It restarts after a change of its polling rate.
+    Restarts,
+    /// It restarts while the application of its vendor runs.
+    AppRunsRestarts,
+}
+
+impl Situation {
+    const ALL: [Self; 8] = [
+        Self::Connected,
+        Self::Away,
+        Self::AppRuns,
+        Self::AppRunsAway,
+        Self::Bluetooth,
+        Self::BluetoothAway,
+        Self::Restarts,
+        Self::AppRunsRestarts,
+    ];
+
+    /// Returns whether the application of the vendor runs.
+    const fn has_app(self) -> bool {
+        matches!(
+            self,
+            Self::AppRuns | Self::AppRunsAway | Self::AppRunsRestarts
+        )
+    }
+
+    /// Returns `device` in this situation, unless it cannot be in it.
+    fn of(self, device: &DeviceView) -> Option<DeviceView> {
+        let app = app_of(device);
+        if self.has_app() && app.is_none() {
+            return None;
+        }
+        let bluetooth = matches!(self, Self::Bluetooth | Self::BluetoothAway);
+        // The only driver that finds a device on Bluetooth is that of the Onionite.
+        if bluetooth && device.info.vendor_id != 0x0c45 {
+            return None;
+        }
+        // The worker closes the devices of Corsair while iCUE runs.
+        if self == Self::AppRuns && app == Some(VendorApp::CorsairIcue) {
+            return None;
+        }
+        // Only a device that stores its polling rate itself restarts for another one.
+        let restarts = matches!(self, Self::Restarts | Self::AppRunsRestarts);
+        let stores_rate =
+            device.keeps_settings && device.supported.contains(&SettingKind::PollingRate);
+        if restarts && !stores_rate {
+            return None;
+        }
+        let last_connection = match (bluetooth, device.last_connection) {
+            (true, _) => Connection::Bluetooth,
+            (false, Connection::Bluetooth) => Connection::Wireless,
+            (false, connection) => connection,
+        };
+        let is_connected = matches!(self, Self::Connected | Self::AppRuns | Self::Bluetooth);
+        Some(DeviceView {
+            connection: is_connected.then_some(last_connection),
+            last_connection,
+            takes_settings: !bluetooth,
+            restarts,
+            ..device.clone()
+        })
+    }
+}
+
+/// Returns the application that talks to the devices of the vendor of `device`.
+fn app_of(device: &DeviceView) -> Option<VendorApp> {
+    [
+        VendorApp::LogitechGHub,
+        VendorApp::SteelSeriesGg,
+        VendorApp::TurtleBeachSwarm,
+        VendorApp::CorsairIcue,
+    ]
+    .into_iter()
+    .find(|app| app.vendor_id() == device.info.vendor_id)
+}
+
+/// A part of the page of a device, as it is painted.
+#[derive(Debug, Clone, PartialEq)]
+enum Part {
+    /// A message with its tone, its text and the name of its button.
+    Message(String),
+    /// The name of the device.
+    Head,
+    /// The names of the tabs.
+    Tabs(Vec<String>),
+    /// The background of a card.
+    Card,
+}
+
+/// Returns the parts of the page of `model` in the order in which they are painted.
+fn parts(model: &Model) -> Vec<(Part, Rect)> {
+    let theme = Theme::dark();
+    let mut root = app::view(model);
+    let window = Rect::new(0.0, 0.0, WINDOW.width, WINDOW.height);
+    root.layout(window, &mut RecordingCanvas::new(), &theme);
+    let regions = root.regions();
+    let page = regions.last().expect("the page is a region");
+    let mut canvas = RecordingCanvas::new();
+    page.paint(&mut canvas, &theme, &Interaction::default());
+    let tab_names = tab_names(model.strings());
+    let mut found: Vec<(Part, Rect)> = Vec::new();
+    let mut calls = canvas.calls();
+    while let [call, rest @ ..] = calls {
+        found.extend(message_at(calls, &theme));
+        calls = rest;
+        match call {
+            DrawCall::FillRect {
+                rect,
+                fill: Fill::Solid(color),
+                ..
+            } if *color == theme.colors.surface => found.push((Part::Card, *rect)),
+            DrawCall::Text {
+                text, rect, style, ..
+            } => match found.last_mut() {
+                _ if *style == theme.text_style(TextRole::PageTitle) => {
+                    found.push((Part::Head, *rect));
+                }
+                Some((Part::Head, _)) if tab_names.contains(&text.as_str()) => {
+                    found.push((Part::Tabs(vec![text.clone()]), *rect));
+                }
+                Some((Part::Tabs(tabs), _)) if tab_names.contains(&text.as_str()) => {
+                    tabs.push(text.clone());
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Returns the message that `calls` start with: its background, the
+/// sign of its tone, its text and maybe a button on it.
+fn message_at(calls: &[DrawCall], theme: &Theme) -> Option<(Part, Rect)> {
+    let [
+        DrawCall::FillRect {
+            rect,
+            fill: Fill::Solid(color),
+            ..
+        },
+        DrawCall::Icon { glyph, .. },
+        DrawCall::Text { text, .. },
+        rest @ ..,
+    ] = calls
+    else {
+        return None;
+    };
+    if ![theme.colors.control, theme.colors.failure_surface].contains(color) {
+        return None;
+    }
+    let tone = match *glyph {
+        Glyph::INFO => "note",
+        Glyph::WARNING => "warning",
+        Glyph::ERROR => "danger",
+        _ => return None,
+    };
+    let button = rest
+        .iter()
+        .map_while(|call| match call {
+            DrawCall::FillRect { rect: other, .. } | DrawCall::Text { rect: other, .. } => {
+                rect.contains(other.center()).then_some(call)
+            }
+            _ => None,
+        })
+        .find_map(|call| match call {
+            DrawCall::Text { text, .. } => Some(format!(" [{text}]")),
+            _ => None,
+        });
+    let button = button.unwrap_or_default();
+    Some((Part::Message(format!("{tone}: {text}{button}")), *rect))
+}
+
+fn tab_names(strings: &Strings) -> [&'static str; 11] {
+    [
+        strings.sensor,
+        strings.buttons,
+        strings.lighting,
+        strings.keys,
+        strings.snap_tap,
+        strings.display,
+        strings.sound,
+        strings.microphone,
+        strings.controls,
+        strings.battery,
+        strings.device,
+    ]
+}
+
+/// The page of a sample device.
+struct Case {
+    sample: &'static str,
+    device: String,
+    kind: DeviceKind,
+    situation: Situation,
+    /// The place of the tab among all that there are.
+    place: Option<usize>,
+    tab: String,
+    parts: Vec<(Part, Rect)>,
+}
+
+/// Returns every device of every sample on each of its tabs in every situation.
+fn cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for sample in SampleState::ALL {
+        // It shows the settings of the app.
+        if sample == SampleState::StartBlocked {
+            continue;
+        }
+        let devices = devices_in(sample);
+        for (index, device) in devices.iter().enumerate() {
+            for situation in Situation::ALL {
+                let Some(view) = situation.of(device) else {
+                    continue;
+                };
+                let mut now = devices.clone();
+                now[index] = view;
+                let apps = app_of(device).filter(|_| situation.has_app());
+                let msgs = std::iter::once(Msg::DevicesChanged(devices.clone()))
+                    .chain(steps_in(sample))
+                    .chain([
+                        Msg::DevicesChanged(now),
+                        Msg::VendorAppsRunning(apps.into_iter().collect()),
+                        Msg::SelectDevice(index),
+                    ]);
+                let mut model = Model::new(
+                    Page::Main,
+                    Language::English,
+                    Vec::new(),
+                    Preferences::default(),
+                );
+                for msg in msgs {
+                    app::update(&mut model, msg);
+                }
+                let strings = model.strings();
+                let names = tab_names(strings);
+                let tabs = parts(&model).into_iter().find_map(|(part, _)| match part {
+                    Part::Tabs(tabs) => Some(tabs),
+                    _ => None,
+                });
+                // The only tab of a device has no name on the page.
+                let tabs = tabs.unwrap_or_else(|| vec![strings.device.to_owned()]);
+                for (index, tab) in tabs.into_iter().enumerate() {
+                    app::update(&mut model, Msg::SelectTab(index));
+                    cases.push(Case {
+                        sample: sample.name(),
+                        device: device.info.name.clone(),
+                        kind: device.info.kind,
+                        situation,
+                        place: names.iter().position(|name| *name == tab),
+                        tab,
+                        parts: parts(&model),
+                    });
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// Returns what the page says below the name of the device: usually one thing or nothing.
+fn notice(case: &Case) -> String {
+    let parts = case.parts.iter().map(|(part, _)| part);
+    let below_head = parts.skip_while(|part| **part != Part::Head);
+    let messages: Vec<&str> = below_head
+        .filter_map(|part| match part {
+            Part::Message(message) => Some(message.as_str()),
+            _ => None,
+        })
+        .collect();
+    if messages.is_empty() {
+        "nothing".to_owned()
+    } else {
+        messages.join(" AND ")
+    }
+}
+
+/// Returns the table of [`NOTICES`] for `cases`.
+fn table(cases: &[Case]) -> Vec<String> {
+    // Every tab of a device in a situation, with the samples in which it says each notice.
+    let mut places: BTreeMap<_, BTreeMap<String, Vec<&str>>> = BTreeMap::new();
+    for case in cases {
+        let place = (&case.device, case.situation, case.place, &case.tab);
+        let notices = places.entry(place).or_default();
+        let samples = notices.entry(notice(case)).or_default();
+        if !samples.contains(&case.sample) {
+            samples.push(case.sample);
+        }
+    }
+    let mut rows: BTreeMap<String, BTreeMap<_, Vec<String>>> = BTreeMap::new();
+    for ((device, situation, _, tab), notices) in places {
+        let usual = notices.values().map(Vec::len).max();
+        // Two that come from equally many samples are both named, or a swap of them would
+        // not be seen.
+        let most = notices
+            .values()
+            .filter(|samples| Some(samples.len()) == usual);
+        let is_tie = most.count() > 1;
+        for (notice, samples) in &notices {
+            let tab = if !is_tie && Some(samples.len()) == usual {
+                tab.clone()
+            } else {
+                format!("{tab} in {}", samples.join(" and "))
+            };
+            let row = rows.entry(notice.clone()).or_default();
+            row.entry((device, situation)).or_default().push(tab);
+        }
+    }
+    let mut lines = Vec::new();
+    for (notice, places) in rows {
+        lines.push(notice);
+        lines.extend(places.into_iter().map(|((device, situation), tabs)| {
+            format!("  {device}, {situation:?}: {}", tabs.join(", "))
+        }));
+    }
+    lines
+}
+
+#[test]
+fn notice_says_the_same_in_every_situation_on_every_tab() {
+    let table = table(&cases());
+
+    let expected: Vec<&str> = NOTICES.trim().lines().collect();
+    let differs = table
+        .iter()
+        .zip(&expected)
+        .position(|(now, then)| now != then);
+    let line = differs.unwrap_or(table.len().min(expected.len()));
+    assert!(
+        table == expected,
+        "line {line} is {:?}, not {:?}, in\n{}",
+        table.get(line),
+        expected.get(line),
+        table.join("\n")
+    );
+}
+
+#[test]
+fn battery_of_a_mouse_never_has_a_notice() {
+    let cases = cases();
+    let of_mice = cases
+        .iter()
+        .filter(|case| case.kind == DeviceKind::Mouse && case.tab == "Battery");
+    let notices: BTreeSet<(Situation, String)> =
+        of_mice.map(|case| (case.situation, notice(case))).collect();
+
+    let nothing = |situation| (situation, "nothing".to_owned());
+    let expected = [
+        Situation::Connected,
+        Situation::Away,
+        Situation::AppRuns,
+        Situation::AppRunsAway,
+    ];
+    assert_eq!(notices, expected.map(nothing).into());
+}
+
+/// Returns the places in the order in which they have to stand one below the other.
+const fn order(part: &Part, is_below_head: bool) -> usize {
+    match part {
+        Part::Message(_) if !is_below_head => 0,
+        Part::Head => 1,
+        Part::Tabs(_) => 2,
+        Part::Message(_) => 3,
+        Part::Card => 4,
+    }
+}
+
+#[test]
+fn messages_head_tabs_notice_and_cards_stand_in_this_order_for_every_device() {
+    for case in cases() {
+        let name = format!("{} on {}, {:?}", case.sample, case.tab, case.situation);
+        let mut is_below_head = false;
+        let mut seen = Vec::new();
+        let mut bottom = 0.0;
+        for (part, rect) in &case.parts {
+            let place = order(part, is_below_head);
+            is_below_head |= *part == Part::Head;
+            let is_first = seen.last() != Some(&place);
+            // Cards may lie on another one, every other part is below the one before it.
+            assert!(
+                place == 4 || rect.y >= bottom,
+                "{name}: {part:?} is too high"
+            );
+            assert!(
+                !is_first || rect.y >= bottom,
+                "{name}: {part:?} is too high"
+            );
+            bottom = rect.bottom();
+            seen.push(place);
+        }
+        assert!(seen.is_sorted(), "{name}: {seen:?}");
+        // Before anything was read of a headset, its settings have no cards.
+        let has_cards = case.sample != "headset-simple-off" || case.tab == "Device";
+        let count = |place| seen.iter().filter(|&&other| other == place).count();
+        assert_eq!(count(1), 1, "{name}: {seen:?}");
+        assert!(count(4) > 0 || !has_cards, "{name}: no cards");
+        assert!(count(2) <= 1 && count(3) <= 1, "{name}: {seen:?}");
+    }
+}
