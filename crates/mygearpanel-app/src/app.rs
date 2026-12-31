@@ -27,7 +27,7 @@ use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRol
 use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
 use crate::battery_view::{BatteryView, Bounds, Look};
-use crate::blend_picker::{self, BlendEdit, FillMsg, KeysFill};
+use crate::blend_picker::{self, BlendEdit, FillMsg, UsedBlend};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_from_key;
 use crate::color_picker::{ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
@@ -1973,7 +1973,8 @@ pub(crate) fn color_keys(
     let colors = match keys.change(colors) {
         Some(change) => {
             let colors = change.colors.clone();
-            model.selection.remember_stored(change, steps);
+            let blend = UsedBlend::of(model);
+            model.selection.remember_stored(change, steps, blend);
             colors
         }
         // Turning dark keys on would only end the light that is shown.
@@ -2001,10 +2002,15 @@ fn undo_key_colors(model: &mut Model, device: DeviceKey) -> Effect {
     let Some((keys, _)) = changeable_keys(model, device) else {
         return Effect::None;
     };
-    let colors = model.selection.undo_stored(&keys);
-    colors.map_or(Effect::None, |colors| {
-        change_key_colors(model, device, colors, None)
-    })
+    let Some((colors, blend)) = model.selection.undo_stored(&keys) else {
+        return Effect::None;
+    };
+    let effect = change_key_colors(model, device, colors, None);
+    if blend.restore(model) {
+        with_preferences(effect)
+    } else {
+        effect
+    }
 }
 
 /// Asks the keyboard `device` for `colors` and shows them until it answers. With
@@ -2075,12 +2081,6 @@ pub(crate) fn pick_color(
         model.color_pick = None;
         return Effect::None;
     };
-    if matches!(
-        target.place,
-        ColorPlace::Parts(..) | ColorPlace::StoredKeys(_)
-    ) {
-        model.blend.fill = Some(KeysFill::OneColor);
-    }
     let pick = model.color_pick.take().filter(|pick| pick.is_for(target));
     let mut pick = pick.unwrap_or_else(|| ColorPick::new(target.clone(), current.start));
     let done = pick.follow(current.start, color, how);
@@ -2088,9 +2088,45 @@ pub(crate) fn pick_color(
     let Some(color) = done.filter(|&color| current.selected != Some(color)) else {
         return Effect::None;
     };
-    let device = target.device;
     let steps = (how == Picking::Stepped).then_some(StepsOf::Color);
-    let effect = match &target.place {
+    let effect = give_color(model, target, color, steps);
+    let is_sent = how == Picking::Released && effect != Effect::None;
+    if !(is_sent && remember_color(&mut model.preferences.last_colors, color)) {
+        return effect;
+    }
+    with_preferences(effect)
+}
+
+/// Returns `effect` so that it also writes the preferences.
+pub(crate) fn with_preferences(effect: Effect) -> Effect {
+    match effect {
+        Effect::None => Effect::SavePreferences,
+        Effect::ApplySetting(device, setting) => Effect::SaveAndApply(device, setting),
+        Effect::ChangeKeyColors {
+            device,
+            colors,
+            turns_on,
+            ..
+        } => Effect::ChangeKeyColors {
+            device,
+            colors,
+            turns_on,
+            saves: true,
+        },
+        // A change of what MyGearPanel controls writes the preferences already.
+        other => other,
+    }
+}
+
+/// Gives `target` the `color`. With `steps` it is a step with a key.
+pub(crate) fn give_color(
+    model: &mut Model,
+    target: &ColorTarget,
+    color: RgbColor,
+    steps: Option<StepsOf>,
+) -> Effect {
+    let device = target.device;
+    match &target.place {
         ColorPlace::Parts(_, parts) => {
             let change = if parts.is_empty() {
                 ControlChange::Color(color)
@@ -2134,26 +2170,6 @@ pub(crate) fn pick_color(
                 color_keys(model, device, keys.one_color(picked, color), steps)
             })
         }
-    };
-    let is_sent = how == Picking::Released && effect != Effect::None;
-    if !(is_sent && remember_color(&mut model.preferences.last_colors, color)) {
-        return effect;
-    }
-    match effect {
-        Effect::ApplySetting(device, setting) => Effect::SaveAndApply(device, setting),
-        Effect::ChangeKeyColors {
-            device,
-            colors,
-            turns_on,
-            ..
-        } => Effect::ChangeKeyColors {
-            device,
-            colors,
-            turns_on,
-            saves: true,
-        },
-        // A change of what MyGearPanel controls writes the preferences already.
-        other => other,
     }
 }
 
@@ -2516,7 +2532,8 @@ pub(crate) fn change_control_by(
         // It has the color from before; the worker sends the next one.
         model.lights_picture = None;
     }
-    model.selection.remember(&before, change, steps);
+    let blend = UsedBlend::of(model);
+    model.selection.remember(&before, change, steps, blend);
     model.preferences.set_control_config(device, config.clone());
     Effect::UpdateControl(device, config)
 }
@@ -2620,7 +2637,8 @@ fn change_drawing(model: &mut Model, msg: &DrawingMsg) -> Effect {
         DrawingMsg::UndoColor if controlled.is_none() => return undo_key_colors(model, device),
         DrawingMsg::UndoColor => {
             let config = model.preferences.control_config(device);
-            if let Some(config) = model.selection.undo(&config) {
+            if let Some((config, blend)) = model.selection.undo(&config) {
+                blend.restore(model);
                 model.preferences.set_control_config(device, config.clone());
                 return Effect::UpdateControl(device, config);
             }

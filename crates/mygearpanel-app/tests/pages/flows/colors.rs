@@ -2,6 +2,7 @@
 //! device gets one change at its end.
 
 use mygearpanel_app::color_picker::ColorTarget;
+use mygearpanel_app::effects::Speed;
 use mygearpanel_app::selection::DrawingMsg;
 use mygearpanel_ui::canvas::Fill;
 use mygearpanel_ui::widget::{MapPick, Picking};
@@ -774,8 +775,8 @@ fn rings_have_room_around_the_field_and_the_strip() {
                     "{place:?}, {window:?}: {other:?} at {around:?}"
                 );
             }
-            // Beside the drawing the options have 452 or 512 inside.
-            assert!(field.width >= 216.0, "{place:?}, {window:?}: {field:?}");
+            // In a half; beside the drawing the options have 452 or 512 inside.
+            assert!(field.width >= 159.0, "{place:?}, {window:?}: {field:?}");
         }
     }
 }
@@ -965,8 +966,7 @@ fn swatches(app: &TestApp, color: RgbColor) -> impl Iterator<Item = Rect> {
         matches!(root.message(id), Some(Msg::PickColor { color: Picked::Exact(offered), .. })
             if *offered == color)
     });
-    let places = ids.map(|id| root.find(id).unwrap().rect());
-    places.filter(is_swatch)
+    ids.map(|id| root.find(id).unwrap().rect())
 }
 
 /// Returns where the swatch is that chooses `color`.
@@ -1046,15 +1046,117 @@ fn color_picker_ends_with_the_colors_used_last() {
                 is_in_column && other.y >= last.bottom()
             });
             assert_eq!(below, None, "{place:?}, {window:?}");
-            if let Some(brightness) = brightness(&app) {
-                assert!(brightness.bottom() < ready.y, "{place:?}, {window:?}");
-            }
+            let brightness = brightness(&app).expect("the brightness");
+            let field = root.find(field(&app)).unwrap().rect();
+            assert!(brightness.bottom() < field.y, "{place:?}, {window:?}");
+        }
+    }
+}
+
+/// Returns the keyboards that have colors of single keys, on those, in a window of `size`.
+fn key_colors_in(size: Size) -> [TestApp; 2] {
+    [Place::Keys, Place::StoredKeys].map(|place| {
+        let mut app = place.app();
+        app.program.resize(size, &mut app.canvas);
+        app
+    })
+}
+
+#[test]
+fn field_is_as_wide_as_high_in_a_half() {
+    for app in key_colors_in(WINDOW_MIN_SIZE) {
+        let root = app.program.root();
+        let field = root.find(field(&app)).unwrap().rect();
+        assert!((field.width - 160.0).abs() <= 1.0, "{field:?}");
+        assert!((field.height - 160.0).abs() <= 1.0, "{field:?}");
+
+        let mut numbers = numbers(&app);
+        assert_eq!(numbers.len(), 4, "the code, red, green and blue");
+        let mut ids = root.clickable_ids().into_iter();
+        let from_key = ids.find(|&id| matches!(root.message(id), Some(Msg::TakeColor(_))));
+        numbers.push(root.find(from_key.unwrap()).unwrap().rect());
+        // The gap between the halves.
+        let half = (744.0 - 32.0) / 2.0;
+        for number in numbers {
+            assert!(number.right() <= field.x + half + 0.1, "{number:?}");
+            assert!(number.bottom() <= field.bottom(), "{number:?}");
         }
     }
 }
 
 #[test]
-fn color_of_an_effect_is_in_view_at_2560x1400_and_a_ready_one_after_scrolling() {
+fn field_stands_beside_the_pictures_only_where_both_have_room() {
+    for (window, is_beside) in [
+        (WINDOWS[0], true),
+        (WINDOWS[3], true),
+        (WINDOWS[2], false),
+        (WINDOWS[4], false),
+    ] {
+        for app in key_colors_in(window) {
+            let root = app.program.root();
+            let field = root.find(field(&app)).unwrap().rect();
+            let themes = root.clickable_ids().into_iter();
+            let mut themes = themes.filter(|&id| matches!(root.message(id), Some(Msg::Fill(_))));
+            let last = themes.next_back().expect("the last theme");
+            let last = root.find(last).unwrap().rect();
+            assert_eq!(field.y < last.bottom(), is_beside, "{window:?}: {field:?}");
+            assert_eq!(field.x > last.right(), is_beside, "{window:?}: {field:?}");
+        }
+    }
+}
+
+#[test]
+fn color_of_an_effect_stands_beside_how_it_moves_only_where_both_have_room() {
+    for (window, is_beside) in [(WINDOW_MIN_SIZE, true), (WINDOWS[4], false)] {
+        let mut app = Place::Effect("wave two").app();
+        app.program.resize(window, &mut app.canvas);
+        let field = app.program.root().find(field(&app)).unwrap().rect();
+        let key = app.model().device_views[0].key;
+        let effect = app.model().preferences.control_config(key).effect;
+        let slow = LightEffect {
+            speed: Speed::Slow,
+            ..effect
+        };
+        let speed = sender(&app, &Msg::ChangeControl(key, ControlChange::Effect(slow)));
+        assert_eq!(field.x > speed.right(), is_beside, "{window:?}: {field:?}");
+    }
+}
+
+#[test]
+fn color_of_an_effect_that_does_not_move_has_the_whole_width() {
+    for window in WINDOWS {
+        let mut app = Place::Stored.app();
+        app.program.resize(window, &mut app.canvas);
+        let field = app.program.root().find(field(&app)).unwrap().rect();
+        let sign = Msg::ToggleHelp(HelpTopic::StoredEffect(StoredEffect::Static));
+        let tile = sender(&app, &sign);
+        // The sign is at the right end of the first tile.
+        assert!(field.x < tile.x, "{window:?}: {field:?}");
+        assert!(field.width >= 250.0, "{window:?}: {field:?}");
+    }
+}
+
+#[test]
+fn most_of_the_field_is_in_view_in_the_smallest_window() {
+    for language in Language::ALL {
+        let [mut app, _] = key_colors_in(WINDOW_MIN_SIZE);
+        app.worker(Msg::SetLanguage(language));
+        let root = app.program.root();
+        let field = root.find(field(&app)).unwrap().rect();
+        let options = root.regions().pop().unwrap();
+        let view = options.scroll_view().unwrap();
+        let seen = field.intersection(view).expect("some of it").height;
+        // With the made-up widths of letters here the end of the Polish groups goes to a line of
+        // its own. In the real font it does not; a test of `mygearpanel-win` checks that.
+        let groups = app.program.root().find(app.clickables("WASD")[0].0);
+        let end = sender(&app, &Msg::Drawing(DrawingMsg::UndoColor));
+        let seen = seen + end.y - groups.unwrap().rect().y;
+        assert!(seen >= 100.0, "{language:?}: {seen}");
+    }
+}
+
+#[test]
+fn color_of_an_effect_and_a_ready_one_are_in_view_at_2560x1400() {
     let keyboard = Place::Keys.keyboard();
     let view = |app: &TestApp| {
         let regions = app.program.root().regions();
@@ -1077,14 +1179,8 @@ fn color_of_an_effect_is_in_view_at_2560x1400_and_a_ready_one_after_scrolling() 
             assert!(number.bottom() <= bottom, "{language:?}: {number:?}");
         }
 
-        app.event(InputEvent::PointerMoved(field.center()));
-        app.event(InputEvent::Wheel { notches: -10.0 });
-
         let ready = swatch(&app, RED);
-        assert!(
-            ready.bottom() <= view(&app).bottom(),
-            "{language:?}: {ready:?}"
-        );
+        assert!(ready.bottom() <= bottom, "{language:?}: {ready:?}");
         app.click_at(ready.center());
         assert_eq!(sent(&mut app), Some(RED), "{language:?}");
     }

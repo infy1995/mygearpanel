@@ -298,7 +298,9 @@ fn groups_of_keys_keep_no_empty_line_below_them_in_the_smallest_window() {
         let mut app = app_in(WINDOW_MIN_SIZE, &keyboard, true);
         app.worker(Msg::SetLanguage(language));
         let strings = app.strings();
-        let gap = app.program.theme().spacing.s;
+        // The ring on the field beside the pictures needs a little more than the gap of a group.
+        let spacing = app.program.theme().spacing;
+        let gap = spacing.s + spacing.xs;
         let is_next = |app: &TestApp| {
             let root = app.program.root();
             let mut ids = root.clickable_ids().into_iter();
@@ -537,8 +539,7 @@ fn nothing_moves_with_a_pick() {
                 let undo = sender(app, &Msg::Drawing(DrawingMsg::UndoColor));
                 let root = app.program.root();
                 let mut ids = root.clickable_ids().into_iter();
-                let picture =
-                    ids.find(|&id| matches!(root.message(id), Some(Msg::PickColor { .. })));
+                let picture = ids.find(|&id| matches!(root.message(id), Some(Msg::Fill(_))));
                 let picture = root.find(picture.expect("a picture")).unwrap().rect();
                 (groups, first_row, undo, picture, app.page_height())
             };

@@ -176,14 +176,21 @@ pub(crate) fn named_row(name: &str, control: Element<Msg>) -> Element<Msg> {
 }
 
 /// Returns `rows` that are short: one below the other, or in two columns where a group is as
-/// wide as it can be, so each stays near its name. A row with the field that picks a color
-/// needs the whole width.
+/// wide as it can be, so each stays near its name.
 pub(crate) fn short_rows(rows: Vec<Element<Msg>>) -> Element<Msg> {
     Element::grid(1, COLUMN_GAP, rows)
         .spacing(Space::S)
         .widens_to(COLUMNS, |theme| {
             (theme.metrics.content_max_width - theme.spacing.get(COLUMN_GAP)) / 2.0
         })
+}
+
+/// Returns `left` and `right` side by side where each half has room for the field that picks a
+/// color, else one below the other.
+pub(crate) fn halves(left: Element<Msg>, right: Element<Msg>) -> Element<Msg> {
+    Element::grid(1, COLUMN_GAP, vec![left, right])
+        .spacing(Space::M)
+        .widens_to(COLUMNS, |theme| theme.metrics.half_min_width)
 }
 
 /// Returns the first line of a group or of a part of it: a title with what

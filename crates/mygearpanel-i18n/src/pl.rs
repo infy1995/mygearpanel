@@ -835,7 +835,7 @@ pub(crate) const PL: Strings = Strings {
     lighting_onboard: "Wbudowane",
     lighting_static: "Stały kolor",
     lighting_presets: "Gotowe kolory",
-    lighting_last_colors: "Ostatnio używane",
+    lighting_last_colors: "Ostatnie",
     lighting_brightness: "Jasność",
     color_off: "Zgaszone",
     lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \

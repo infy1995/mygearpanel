@@ -105,7 +105,7 @@ fn refuse(app: &mut TestApp, colors: KeyColors) {
 /// Tells whether the page shows the colors of the keys, not the effects.
 fn shows_colors(app: &TestApp) -> bool {
     let strings = app.strings();
-    let is_colors = app.shows(strings.lighting_presets) && !app.shows(strings.effect_wave);
+    let is_colors = shows_code(app) && !app.shows(strings.effect_wave);
     assert_ne!(is_colors, app.shows(strings.effect_wave));
     is_colors
 }

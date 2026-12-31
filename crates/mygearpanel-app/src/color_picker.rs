@@ -17,7 +17,8 @@ use mygearpanel_ui::{Align, Color, Element, Hsv, Length, Space, TextRole};
 
 use crate::app::Msg;
 use crate::keyboard_page::ui_color;
-use crate::setting_rows::{HeldKey, centered, named_row};
+use crate::preferences::MAX_LAST_COLORS;
+use crate::setting_rows::{HeldKey, centered};
 use crate::settings_store::DeviceKey;
 
 /// Ready colors, before the one for no light.
@@ -247,7 +248,7 @@ impl ColorPicker<'_> {
     }
 
     /// Returns the field, the strip beside it and the color as numbers.
-    pub fn picker(&self, strings: &Strings) -> Element<Msg> {
+    fn picker(&self, strings: &Strings) -> Element<Msg> {
         let start = self.current.start;
         let pick = self.pick.filter(|pick| pick.is_for(&self.target));
         let hsv = pick.map_or_else(
@@ -268,8 +269,7 @@ impl ColorPicker<'_> {
             HeldKey::Repeats => (field, strip),
             HeldKey::MovesOnce => (field.once_per_press(), strip.once_per_press()),
         };
-        // The rings reach over the edges, so the gap is wider than that, also to the rows above
-        // and below.
+        // The rings reach over the edges, so the gap is wider than that.
         Element::row(vec![
             field.on_pick(on_pick()).into(),
             strip.on_pick(on_pick()).into(),
@@ -277,21 +277,17 @@ impl ColorPicker<'_> {
         ])
         .key(&self.target)
         .spacing(Space::M)
-        .padding(Space::None, Space::Xs)
         .align(Align::Stretch)
     }
 
-    /// Returns a big sample of `color`, its code, and its red, green and blue part, as
-    /// tall as the field.
+    /// Returns a sample of `color` with its code, its red, green and blue part, and for keys
+    /// the button that takes the color of one.
     fn numbers(&self, color: RgbColor, strings: &Strings) -> Element<Msg> {
         let sample = if self.enabled {
             ColorSwatch::sample(ui_color(color))
         } else {
             ColorSwatch::new(ui_color(color))
         };
-        let sample = Element::from(sample)
-            .width(Length::Fill)
-            .height(Length::Fill);
         let target = self.target.clone();
         let code = HexField::new(ui_color(color))
             .enabled(self.enabled)
@@ -309,14 +305,17 @@ impl ColorPicker<'_> {
             column.spacing(Space::Xs).key(at).width(Length::Fill)
         });
         let channels = Element::row(channels.collect()).spacing(Space::S);
-        let mut column = vec![sample, code.into()];
+        let code = Element::from(code).width(Length::Fill);
+        let first = Element::row(vec![sample.into(), code]).spacing(Space::S);
+        let mut column = vec![first, channels];
         // Over the whole column, so it keeps its width whichever of its two texts it says.
         column.extend(
             self.from_key
                 .map(|is_asked| self.key_button(is_asked, strings)),
         );
-        column.push(channels);
-        Element::column(column).spacing(Space::S)
+        Element::column(column)
+            .spacing(Space::M)
+            .width_from_theme(|theme| theme.metrics.color_numbers_width)
     }
 
     /// Returns the button that takes the color of a key on the drawing, or ends that.
@@ -369,8 +368,9 @@ impl ColorPicker<'_> {
         self.held.field(field)
     }
 
-    /// Returns the rows of ready colors.
-    pub fn swatches(&self, strings: &Strings) -> Vec<Element<Msg>> {
+    /// Returns the ready colors in one line, and the row of the colors used last, which has
+    /// its place also while there are none.
+    fn swatches(&self, strings: &Strings) -> [Element<Msg>; 2] {
         let swatch = |color: RgbColor| {
             let swatch = ColorSwatch::new(ui_color(color));
             let swatch = if color == BLACK {
@@ -387,25 +387,28 @@ impl ColorPicker<'_> {
             self.held.element(swatch.into())
         };
         let presets = PRESETS.into_iter().chain([BLACK]).map(swatch);
-        // Close together, so nine of them fit beside their name wherever that can be.
-        let row = |name, swatches| named_row(name, Element::row(swatches).spacing(Space::Xs));
-        let mut rows = vec![row(strings.lighting_presets, presets.collect())];
-        if !self.last_colors.is_empty() {
-            let last = self.last_colors.iter().copied().map(swatch).collect();
-            rows.push(row(strings.lighting_last_colors, last));
-        }
-        rows
+        // Close together, so nine of them fit in a half.
+        let row = |swatches| Element::row(swatches).spacing(Space::Xs);
+        let ready = row(presets.collect()).key(strings.lighting_presets);
+        // As wide as with all colors, so the row never moves to another line than its name.
+        let last = self.last_colors.iter().copied().map(swatch);
+        let free = (self.last_colors.len()..MAX_LAST_COLORS).map(|_| swatch(BLACK).only_place());
+        let name = strings.lighting_last_colors;
+        let label = Element::from(Label::new(name));
+        let label = label.width_from_theme(|theme| theme.metrics.row_label_width_narrow);
+        let last = Element::named(label, row(last.chain(free).collect())).key(name);
+        let last = if self.last_colors.is_empty() {
+            last.only_place()
+        } else {
+            last
+        };
+        [ready, last]
     }
 
-    /// Returns all rows of the picker.
-    pub fn rows(&self, strings: &Strings) -> Vec<Element<Msg>> {
-        let mut rows = vec![self.picker(strings)];
-        rows.extend(self.swatches(strings));
-        rows
-    }
-
-    /// Returns all rows of the picker as one column.
-    pub fn groups(&self, strings: &Strings) -> Element<Msg> {
-        Element::column(self.rows(strings)).spacing(Space::S)
+    /// Returns the whole picker: the field with its strip and the numbers, the ready colors
+    /// and the colors used last.
+    pub fn view(&self, strings: &Strings) -> Element<Msg> {
+        let [ready, last] = self.swatches(strings);
+        Element::column(vec![self.picker(strings), ready, last]).spacing(Space::M)
     }
 }

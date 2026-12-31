@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 
 use mygearpanel_app::blend_picker::{BlendChange, FillMsg, KeysFill};
+use mygearpanel_app::color_picker::ColorTarget;
 use mygearpanel_app::gradient::{Gradient, GradientDirection, GradientTheme};
 use mygearpanel_app::selection::DrawingMsg;
 use mygearpanel_ui::canvas::FontWeight;
-use mygearpanel_ui::widget::MapPick;
+use mygearpanel_ui::widget::{BarChange, MapPick, Picking};
 
 use super::colors::{field, point_on, press, release};
 use super::*;
@@ -195,21 +196,19 @@ fn blend_goes_over_the_picked_keys_only() {
 }
 
 #[test]
-fn undo_brings_the_colors_back_and_leaves_the_bar() {
+fn undo_brings_the_colors_and_the_blend_back() {
     for is_controlled in KEYBOARDS {
         let mut app = app(is_controlled);
+        let blend = gradient(&app).clone();
         let start = drawn(&app);
         let strings = app.strings();
         app.click(strings.theme_neon);
         click_change(&mut app, BlendChange::Direction(GradientDirection::Down));
         app.click_undo();
         app.click_undo();
-        app.click(strings.stored_one_color);
-        app.effects();
 
         assert_eq!(drawn(&app), start, "{is_controlled}");
-        let neon = GradientTheme::Neon.gradient(GradientDirection::Down);
-        assert_eq!(gradient(&app), &neon);
+        assert_eq!(gradient(&app), &blend, "{is_controlled}");
     }
 }
 
@@ -245,6 +244,38 @@ fn color_that_is_dragged_on_the_bar_is_drawn_and_sent_once() {
         let expected = colors_of(&app, gradient(&app), &[]);
         assert_eq!(asked(&mut app), Some(expected), "{is_controlled}");
         assert_eq!(drawn(&app), dragged, "nothing jumps");
+    }
+}
+
+#[test]
+fn drag_on_the_bar_moves_nothing() {
+    for is_controlled in KEYBOARDS {
+        for window in WINDOWS {
+            let mut app = app_with_blend(is_controlled);
+            app.program.resize(window, &mut app.canvas);
+            let options = app.program.root().regions().pop().unwrap();
+            let view = options.scroll_view().unwrap();
+            app.event(InputEvent::PointerMoved(view.center()));
+            let places = |app: &TestApp| {
+                [bar(app), field(app)].map(|id| app.program.root().find(id).unwrap().rect())
+            };
+            while places(&app)[0].bottom() > view.bottom() {
+                app.event(InputEvent::Wheel { notches: -1.0 });
+            }
+            let before = places(&app);
+            let blend = gradient(&app).clone();
+            let first = f32::from(blend.stops()[0].0) / 100.0;
+
+            let (from, to) = (first, first + 0.2);
+            let [from, to] = [from, to].map(|at| point_on(&app, bar(&app), at, 0.5));
+            press(&mut app, from);
+            app.event(InputEvent::PointerMoved(to));
+            assert_eq!(places(&app), before, "{window:?}: during");
+            release(&mut app, to);
+
+            assert_eq!(places(&app), before, "{window:?}: after");
+            assert_ne!(gradient(&app), &blend, "{window:?}: it was a drag");
+        }
     }
 }
 
@@ -345,7 +376,10 @@ fn color_that_the_blend_has_gives_it_to_keys_that_show_something_else() {
         let mut app = app_with_blend(is_controlled);
         let red = RgbColor::new(0xFF, 0, 0);
         click_color(&mut app, red);
-        app.click_undo();
+        // One key gets another color, the blend stays.
+        click_key(&mut app, 3);
+        click_color(&mut app, RgbColor::new(0xFF, 0xFF, 0xFF));
+        app.deselect();
         app.effects();
         assert_eq!(gradient(&app).stops()[0].1, red);
 
@@ -413,6 +447,186 @@ fn blend_that_comes_back_with_undo_has_its_bar() {
         app.worker(Msg::Drawing(DrawingMsg::Pick(MapPick::Part(3))));
         app.click(strings.stored_one_color);
         assert_eq!(button(&app, BlendChange::Add), None, "{is_controlled}");
+    }
+}
+
+/// Tells whether the last effects write the preferences.
+fn saves(app: &mut TestApp) -> bool {
+    matches!(
+        app.effects().last(),
+        Some(Effect::UpdateControl(..) | Effect::ChangeKeyColors { saves: true, .. })
+    )
+}
+
+#[test]
+fn undo_goes_back_to_a_theme_that_is_not_the_last_one() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let strings = app.strings();
+        click_change(&mut app, BlendChange::Direction(GradientDirection::Down));
+        let stop = BlendChange::Bar(BarChange::Choose(2));
+        let target = target_of_blend(&app);
+        app.worker(fill(&target, stop));
+        let before = app.model().blend.clone();
+        app.click(strings.theme_forest);
+        app.effects();
+
+        app.click_undo();
+
+        assert!(saves(&mut app), "{is_controlled}");
+        assert_eq!(marked(&app), [strings.theme_sunset], "{is_controlled}");
+        let sunset = GradientTheme::Sunset.gradient(GradientDirection::Down);
+        assert_eq!(gradient(&app), &sunset, "{is_controlled}");
+        assert_eq!(app.model().blend, before, "{is_controlled}");
+        assert!(button(&app, BlendChange::Add).is_some(), "{is_controlled}");
+    }
+}
+
+#[test]
+fn undo_takes_a_moved_color_of_the_blend_back() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let strings = app.strings();
+        let sunset = gradient(&app).clone();
+        let target = target_of_blend(&app);
+        app.worker(fill(&target, BlendChange::Bar(BarChange::Move(1, 30))));
+        let moved = gradient(&app).clone();
+        assert_ne!(moved, sunset);
+        app.click(strings.theme_forest);
+        app.effects();
+
+        app.click_undo();
+        assert!(saves(&mut app), "{is_controlled}");
+        assert_eq!(gradient(&app), &moved, "{is_controlled}");
+        assert_eq!(marked(&app), [""; 0], "{is_controlled}: it is no theme");
+        assert!(button(&app, BlendChange::Add).is_some(), "{is_controlled}");
+
+        app.click_undo();
+        assert!(saves(&mut app), "{is_controlled}");
+        assert_eq!(gradient(&app), &sunset, "{is_controlled}");
+        assert_eq!(marked(&app), [strings.theme_sunset], "{is_controlled}");
+    }
+}
+
+/// Returns the keys that the picker of the blend is for.
+fn target_of_blend(app: &TestApp) -> ColorTarget {
+    let root = app.program.root();
+    let mut ids = root.clickable_ids().into_iter();
+    ids.find_map(|id| match root.message(id) {
+        Some(Msg::Fill(fill)) => Some(fill.target.clone()),
+        _ => None,
+    })
+    .expect("a picture")
+}
+
+/// Returns the message for `change`, done.
+fn fill(target: &ColorTarget, change: BlendChange) -> Msg {
+    Msg::Fill(FillMsg {
+        target: target.clone(),
+        change,
+        how: Picking::Released,
+    })
+}
+
+#[test]
+fn picture_chosen_last_decides_for_the_next_keys_too() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let strings = app.strings();
+        let blend = gradient(&app).clone();
+        app.click("WASD");
+        app.click(strings.stored_one_color);
+        click_color(&mut app, RED);
+        app.effects();
+        let next = if is_controlled {
+            strings.group_edge
+        } else {
+            strings.group_digits
+        };
+        app.click(next);
+        assert_eq!(marked(&app), [""; 0], "{is_controlled}: several colors");
+
+        click_color(&mut app, RED);
+
+        let asked = asked(&mut app).expect("the keys had other colors");
+        let picked = app.model().selection.parts();
+        assert_eq!(picked.len(), if is_controlled { 44 } else { 10 });
+        assert!(picked.iter().all(|part| asked[part] == RED));
+        assert_eq!(gradient(&app), &blend, "{is_controlled}");
+        assert_eq!(marked(&app), [strings.stored_one_color]);
+    }
+}
+
+#[test]
+fn one_key_always_gets_one_color() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+        let strings = app.strings();
+        let blend = gradient(&app).clone();
+        let mut expected = colors_of(&app, &blend, &[]);
+        let part = app.model().device_views[0].layout.unwrap().parts().nth(3);
+        let part = part.unwrap().id;
+        click_key(&mut app, 3);
+        assert_eq!(marked(&app), [strings.stored_one_color], "{is_controlled}");
+        assert_eq!(button(&app, BlendChange::Add), None, "{is_controlled}");
+        app.deselect();
+        assert_eq!(marked(&app), [strings.theme_sunset], "{is_controlled}");
+        assert!(button(&app, BlendChange::Add).is_some(), "{is_controlled}");
+
+        click_key(&mut app, 3);
+        click_color(&mut app, RED);
+
+        expected.insert(part, RED);
+        let asked = asked(&mut app).expect("the key had another color");
+        for (part, color) in asked {
+            assert_eq!(color, expected[&part], "{is_controlled}: {part:?}");
+        }
+        assert_eq!(gradient(&app), &blend, "{is_controlled}");
+        app.deselect();
+        assert!(button(&app, BlendChange::Add).is_some(), "{is_controlled}");
+        app.click_undo();
+        assert_eq!(marked(&app), [strings.theme_sunset], "{is_controlled}");
+    }
+}
+
+/// What the user does, with its name.
+type Step = (&'static str, fn(&mut TestApp));
+
+#[test]
+fn picture_and_picker_agree_after_every_step() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app(is_controlled);
+        let strings = app.strings();
+        let steps: [Step; 8] = [
+            ("theme", |app| app.click(app.strings().theme_ocean)),
+            ("undo", TestApp::click_undo),
+            ("theme again", |app| app.click(app.strings().theme_ocean)),
+            ("group", |app| app.click("WASD")),
+            ("theme on it", |app| app.click(app.strings().theme_lava)),
+            ("one color", |app| app.click(app.strings().stored_one_color)),
+            ("undo there", TestApp::click_undo),
+            ("nothing", TestApp::deselect),
+        ];
+        for (name, step) in steps {
+            step(&mut app);
+            let has_bar = button(&app, BlendChange::Add).is_some();
+            for picture in marked(&app) {
+                let is_blend = picture != strings.stored_one_color;
+                assert_eq!(is_blend, has_bar, "{is_controlled}, {name}: {picture}");
+            }
+        }
+    }
+}
+
+#[test]
+fn color_on_the_picture_is_no_color_used_last() {
+    for is_controlled in KEYBOARDS {
+        let mut app = app_with_blend(is_controlled);
+
+        app.click(app.strings().stored_one_color);
+
+        assert!(asked(&mut app).is_some(), "it paints");
+        assert_eq!(app.model().preferences.last_colors, [], "{is_controlled}");
     }
 }
 
@@ -586,7 +800,9 @@ fn color_of_a_clicked_key_goes_to_what_is_colored_and_picks_nothing() {
         let taken = asked(&mut app).unwrap();
         assert!(picked.iter().all(|part| taken[part] == red));
 
-        // The chosen color of a blend.
+        // The chosen color of a blend, which needs several keys.
+        click_key(&mut app, 4);
+        let picked = app.model().selection.parts().clone();
         app.click(strings.theme_sunset);
         app.click(strings.take_color);
         click_key(&mut app, 7);

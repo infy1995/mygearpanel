@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mygearpanel_core::{KeyColors, KeyboardLayout, PartId, PartKind, RgbColor};
 use mygearpanel_ui::widget::MapPick;
 
+use crate::blend_picker::UsedBlend;
 use crate::control::{ControlChange, ControlConfig};
 use crate::stored_keys::{KeyChange, ShownKeys, is_answered};
 
@@ -98,6 +99,7 @@ enum Undo {
     Controlled {
         base: RgbColor,
         own: BTreeMap<PartId, RgbColor>,
+        blend: UsedBlend,
     },
     /// A change of the colors that a keyboard stores.
     Stored(StoredChange),
@@ -110,6 +112,8 @@ struct StoredChange {
     before: BTreeMap<PartId, RgbColor>,
     /// What was asked for, while the keyboard has taken nothing of it.
     asked: Vec<KeyColors>,
+    /// The blend before it.
+    blend: UsedBlend,
 }
 
 impl StoredChange {
@@ -212,15 +216,16 @@ impl Selection {
         self.parts = group.parts(layout);
     }
 
-    /// Remembers the colors of `config` before `change`.
+    /// Remembers the colors of `config` and the `blend` before `change`.
     ///
     /// With `steps` it is one step of a key; those of the same parts are taken back
     /// together.
-    pub fn remember(
+    pub(crate) fn remember(
         &mut self,
         config: &ControlConfig,
         change: &ControlChange,
         steps: Option<StepsOf>,
+        blend: UsedBlend,
     ) {
         let parts = match change {
             ControlChange::Color(_) => BTreeSet::new(),
@@ -242,13 +247,19 @@ impl Selection {
             self.push(Undo::Controlled {
                 base: config.color,
                 own: config.colors.clone(),
+                blend,
             });
         }
     }
 
-    /// Remembers `change` of the colors that a keyboard stores. The `steps` of a key are
+    /// Remembers `change` of the colors that a keyboard stores, and the `blend` before it. The `steps` of a key are
     /// taken back together, like in [`Self::remember`].
-    pub(crate) fn remember_stored(&mut self, change: KeyChange, steps: Option<StepsOf>) {
+    pub(crate) fn remember_stored(
+        &mut self,
+        change: KeyChange,
+        steps: Option<StepsOf>,
+        blend: UsedBlend,
+    ) {
         let KeyChange { colors, before } = change;
         let parts = colors.iter().map(|(part, _)| part).collect();
         if self.goes_on(parts, steps)
@@ -265,6 +276,7 @@ impl Selection {
         self.push(Undo::Stored(StoredChange {
             before,
             asked: vec![colors],
+            blend,
         }));
     }
 
@@ -368,35 +380,38 @@ impl Selection {
     }
 
     /// Returns `config` with the colors before the last change, if there was
-    /// one.
-    pub fn undo(&mut self, config: &ControlConfig) -> Option<ControlConfig> {
+    /// one, and the blend from then.
+    pub(crate) fn undo(&mut self, config: &ControlConfig) -> Option<(ControlConfig, UsedBlend)> {
         self.stepped = None;
-        let Undo::Controlled { base, own } = self.undo.pop()? else {
+        let Undo::Controlled { base, own, blend } = self.undo.pop()? else {
             return None;
         };
-        Some(ControlConfig {
+        let config = ControlConfig {
             color: base,
             colors: own,
             ..config.clone()
-        })
+        };
+        Some((config, blend))
     }
 
     /// Takes back the last change of the colors that a keyboard stores, if one still
-    /// makes a difference to the shown `keys`. Returns the colors to send.
-    pub(crate) fn undo_stored(&mut self, keys: &ShownKeys) -> Option<KeyColors> {
+    /// makes a difference to the shown `keys`. Returns the colors to send and
+    /// the blend from before it.
+    pub(crate) fn undo_stored(&mut self, keys: &ShownKeys) -> Option<(KeyColors, UsedBlend)> {
         self.stepped = None;
         while let Some(undo) = self.undo.pop() {
             let Undo::Stored(change) = undo else {
                 continue;
             };
             if let Some(back) = keys.back_to(&change.before) {
+                let blend = change.blend.clone();
                 self.undoing.push(Undoing {
                     change,
                     place: self.undo.len(),
                     asked: back.colors.clone(),
                     replaced: back.before,
                 });
-                return Some(back.colors);
+                return Some((back.colors, blend));
             }
         }
         None
@@ -411,6 +426,11 @@ mod tests {
     use mygearpanel_ui::{Pick, Rect, Size};
 
     use super::*;
+    use crate::app::Model;
+
+    fn blend() -> UsedBlend {
+        UsedBlend::of(&Model::default())
+    }
 
     fn index_of(id: u8) -> usize {
         LAYOUT.parts().position(|part| part.id.0 == id).unwrap()
@@ -504,11 +524,11 @@ mod tests {
         // However far apart the colors are.
         for level in [0, 250, 7, 130] {
             let change = ControlChange::Color(RgbColor::new(level, 255 - level, level));
-            selection.remember(&config, &change, Some(StepsOf::Color));
+            selection.remember(&config, &change, Some(StepsOf::Color), blend());
             config = config.with(change);
         }
 
-        let back = selection.undo(&config).unwrap();
+        let (back, _) = selection.undo(&config).unwrap();
 
         assert_eq!(back, start);
         assert!(!selection.can_undo());
@@ -539,7 +559,7 @@ mod tests {
             (&each, second, 7),
             (&each, Some(StepsOf::BlendPlace(1)), 8),
         ] {
-            selection.remember(&config, change, steps);
+            selection.remember(&config, change, steps, blend());
 
             assert_eq!(selection.undo.len(), count, "{change:?}, {steps:?}");
         }
@@ -552,7 +572,7 @@ mod tests {
         for turn in 0..=UNDO_LIMIT {
             let level = if turn % 2 == 0 { 0 } else { 255 };
             let color = RgbColor::new(level, level, level);
-            selection.remember(&config, &ControlChange::Color(color), None);
+            selection.remember(&config, &ControlChange::Color(color), None, blend());
         }
 
         let steps = std::iter::from_fn(|| selection.undo(&config)).count();
@@ -638,9 +658,9 @@ mod tests {
             color: red,
             ..first.clone()
         };
-        selection.remember(&first, &ControlChange::Color(red), None);
+        selection.remember(&first, &ControlChange::Color(red), None, blend());
 
-        let back = selection.undo(&second).unwrap();
+        let (back, _) = selection.undo(&second).unwrap();
 
         assert_eq!(back.color, first.color);
         assert!(back.enabled, "only the colors go back");
