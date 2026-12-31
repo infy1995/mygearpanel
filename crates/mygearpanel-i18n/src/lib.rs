@@ -587,6 +587,20 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_have_texts_of_the_bar() {
+        assert_translated(|strings| {
+            vec![
+                strings.devices,
+                strings.searching,
+                strings.mouse,
+                strings.keyboard,
+                strings.headset,
+                strings.settings,
+            ]
+        });
+    }
+
+    #[test]
     fn strings_pl_and_en_have_mouse_texts() {
         let texts = |strings: &Strings| {
             [

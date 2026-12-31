@@ -119,7 +119,7 @@ pub(crate) struct TaskbarWidgets {
     host: HWND,
     /// The taskbar the windows are in; `None` before the first window.
     bar: Option<HWND>,
-    /// Requested widgets in sidebar order.
+    /// Requested widgets in the order of the bar.
     requested: Vec<Wanted>,
     /// Theme the widgets are drawn with.
     theme: Theme,
@@ -147,7 +147,7 @@ impl TaskbarWidgets {
         }
     }
 
-    /// Shows `widgets` (in sidebar order), as many as fit; returns the ids
+    /// Shows `widgets` (in the order of the bar), as many as fit; returns the ids
     /// of the ones that fit (see [`TaskbarWidgets::fitted`]).
     pub(crate) fn update<Msg>(
         &mut self,

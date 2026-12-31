@@ -100,6 +100,56 @@ impl Color {
     }
 }
 
+/// The sizes of the theme.
+const METRICS: Metrics = Metrics {
+    border_width: 1.0,
+    focus_width: 2.0,
+    trough_room: 2.0,
+    control_height: 32.0,
+    control_padding: 14.0,
+    content_max_width: 760.0,
+    drawing_page_max_width: 1240.0,
+    drawing_page_ratio: 1.2,
+    content_slack: 48.0,
+    tile_min_width: 160.0,
+    group_min_width: 500.0,
+    title_width: 280.0,
+    popup_max_width: 360.0,
+    row_label_width: 160.0,
+    key_sample_width: 52.0,
+    sidebar_width: 88.0,
+    nav_margin_tight: 6.0,
+    nav_gap_tight: 2.0,
+    nav_padding_tight: 3.0,
+    nav_picture_height: 26.0,
+    nav_picture_width: 26.0,
+    nav_keyboard_width: 34.0,
+    picture_line: 1.6,
+    progress_height: 6.0,
+    color_field_height: 160.0,
+    color_strip_width: 24.0,
+    slider_track: 4.0,
+    slider_thumb: 18.0,
+    slider_dot: 10.0,
+    slider_gap: 4.0,
+    slider_ring: 1.5,
+    equalizer_height: 136.0,
+    bar_name_width: 96.0,
+    bar_value_width: 128.0,
+    chart_height: 184.0,
+    ring_width: 6.0,
+    icon_size_small: 14.0,
+    icon_size: 16.0,
+    icon_size_large: 20.0,
+    ring_diameter: 64.0,
+    switch_width: 40.0,
+    switch_height: 20.0,
+    scroll_bar_width: 6.0,
+    scroll_bar_width_active: 8.0,
+    scroll_bar_area: 12.0,
+    scroll_thumb_min: 40.0,
+};
+
 /// The contrast every text needs (WCAG AA).
 const MIN_CONTRAST: f32 = 4.5;
 
@@ -261,7 +311,7 @@ pub enum TextRole {
     Warning,
     /// Small muted text, e.g. above a value.
     Caption,
-    /// The name of the app in the sidebar.
+    /// What the picked key does, at the top of its card.
     CardTitle,
     /// The title of a card with settings: as large as normal text, semibold.
     SectionTitle,
@@ -280,9 +330,7 @@ pub enum TextRole {
 /// All colors of the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Colors {
-    /// Sidebar navigation background; a [`Colors::line`] tells it from the page.
-    pub sidebar: Color,
-    /// Window background.
+    /// Background of the window, also behind the bar with the devices.
     pub background: Color,
     /// Cards and other raised surfaces.
     pub surface: Color,
@@ -389,7 +437,7 @@ pub struct Radii {
     pub small: f32,
     /// Controls, tiles, banners and focus rings.
     pub medium: f32,
-    /// Cards, items of the sidebar, popups and the badge on the taskbar.
+    /// Cards, items of the bar with the devices, popups and the badge on the taskbar.
     pub large: f32,
     /// Fully round ends (pills, capsules, progress bars); larger than any element.
     pub full: f32,
@@ -449,10 +497,22 @@ pub struct Metrics {
     /// Width of the sample of one key of a keyboard; it is as large as on the
     /// drawing of the keyboard.
     pub key_sample_width: f32,
-    /// Width of the sidebar navigation rail.
+    /// Width of the bar with the devices.
     pub sidebar_width: f32,
-    /// Height of navigation items in the sidebar.
-    pub nav_item_height: f32,
+    /// Margin above and below the items of a tight bar.
+    pub nav_margin_tight: f32,
+    /// Gap between the items of a tight bar.
+    pub nav_gap_tight: f32,
+    /// Room above and below what is in an item of a tight bar.
+    pub nav_padding_tight: f32,
+    /// Height of the picture of a device in the bar.
+    pub nav_picture_height: f32,
+    /// Width of the picture of a mouse or a headset there.
+    pub nav_picture_width: f32,
+    /// Width of the picture of a keyboard there.
+    pub nav_keyboard_width: f32,
+    /// Thickness of the lines of these pictures.
+    pub picture_line: f32,
     /// Thickness of progress bars.
     pub progress_height: f32,
     /// Height of a field to choose a color on, and of the strip beside it.
@@ -481,6 +541,8 @@ pub struct Metrics {
     pub chart_height: f32,
     /// Thickness of ring gauges.
     pub ring_width: f32,
+    /// Size of signs next to the smallest text.
+    pub icon_size_small: f32,
     /// Size of icons next to text.
     pub icon_size: f32,
     /// Size of icons that stand alone, e.g. in a stat tile.
@@ -540,7 +602,6 @@ impl Theme {
             colors: Colors {
                 // Greys with a little blue: strong color belongs to the lights of the
                 // devices and to states with a meaning.
-                sidebar: Color::from_hex(0x18_1b_1f),
                 background: Color::from_hex(0x18_1b_1f),
                 surface: Color::from_hex(0x25_29_2e),
                 surface_hover: Color::from_hex(0x2d_32_38),
@@ -592,47 +653,7 @@ impl Theme {
                 page_title: 20.0,
                 display: 28.0,
             },
-            metrics: Metrics {
-                border_width: 1.0,
-                focus_width: 2.0,
-                trough_room: 2.0,
-                control_height: 32.0,
-                control_padding: 14.0,
-                content_max_width: 760.0,
-                drawing_page_max_width: 1240.0,
-                drawing_page_ratio: 1.2,
-                content_slack: 48.0,
-                tile_min_width: 160.0,
-                group_min_width: 500.0,
-                title_width: 280.0,
-                popup_max_width: 360.0,
-                row_label_width: 160.0,
-                key_sample_width: 52.0,
-                sidebar_width: 232.0,
-                nav_item_height: 40.0,
-                progress_height: 6.0,
-                color_field_height: 160.0,
-                color_strip_width: 24.0,
-                slider_track: 4.0,
-                slider_thumb: 18.0,
-                slider_dot: 10.0,
-                slider_gap: 4.0,
-                slider_ring: 1.5,
-                equalizer_height: 136.0,
-                bar_name_width: 96.0,
-                bar_value_width: 128.0,
-                chart_height: 184.0,
-                ring_width: 6.0,
-                icon_size: 16.0,
-                icon_size_large: 20.0,
-                ring_diameter: 64.0,
-                switch_width: 40.0,
-                switch_height: 20.0,
-                scroll_bar_width: 6.0,
-                scroll_bar_width_active: 8.0,
-                scroll_bar_area: 12.0,
-                scroll_thumb_min: 40.0,
-            },
+            metrics: METRICS,
             fonts: Fonts {
                 text: &["Segoe UI Variable Text", "Segoe UI"],
                 display: &["Segoe UI Variable Display", "Segoe UI"],
@@ -793,7 +814,6 @@ mod tests {
             colors.key_assigned_hover,
         ];
 
-        assert_eq!(colors.sidebar, colors.background);
         for pair in steps.windows(2) {
             assert!(pair[0].luminance() < pair[1].luminance(), "{pair:?}");
         }
@@ -808,7 +828,6 @@ mod tests {
         };
 
         for neutral in [
-            colors.sidebar,
             colors.background,
             colors.surface,
             colors.surface_hover,
@@ -883,8 +902,14 @@ mod tests {
             colors.text_muted,
         ];
         let messages = [colors.failure_surface, badge];
-        // A sign beside its text, never on a control under the mouse.
-        let still = [colors.background, colors.surface, colors.control];
+        // A sign or a state beside its text, also on an item of the bar in each of its states,
+        // but never on a control under the mouse.
+        let still = [
+            colors.background,
+            colors.surface,
+            colors.control,
+            colors.control_pressed,
+        ];
 
         for (name, color, surfaces) in [
             ("text", colors.text, &page[..]),
@@ -950,11 +975,7 @@ mod tests {
                 colors.mark_quiet,
                 &[colors.surface, colors.control, colors.control_pressed][..],
             ),
-            (
-                "scroll_bar",
-                colors.scroll_bar,
-                &[colors.background, colors.sidebar][..],
-            ),
+            ("scroll_bar", colors.scroll_bar, &[colors.background][..]),
             (
                 "text_muted",
                 colors.text_muted,
@@ -966,7 +987,6 @@ mod tests {
                     colors.selected_disabled,
                 ][..],
             ),
-            ("warning", colors.warning, &[colors.control_pressed][..]),
         ] {
             for surface in surfaces {
                 let ratio = color.contrast(*surface);
@@ -1029,9 +1049,9 @@ mod tests {
                 ],
             ),
             (
-                "sidebar item",
+                "item of the bar",
                 &[
-                    colors.sidebar,
+                    colors.background,
                     colors.surface,
                     colors.control_pressed,
                     colors.control,

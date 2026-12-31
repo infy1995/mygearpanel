@@ -1,4 +1,4 @@
-//! The filled background of cards, controls, banners and the sidebar.
+//! The filled background of cards, controls and banners.
 
 use crate::canvas::{Canvas, Fill, Stroke};
 use crate::element::{Draw, State};
@@ -10,9 +10,6 @@ use crate::theme::Theme;
 pub enum SurfaceTone {
     /// A card on the window background.
     Card,
-    /// The sidebar navigation rail along the left edge of the window, with a line
-    /// between it and the page.
-    Sidebar,
     /// A popup above the page, outlined because it can lie on a card.
     Popup,
     /// A message across the page; only its icon is colored.
@@ -45,18 +42,11 @@ impl Draw for Surface {
             (SurfaceTone::Card, false) => (colors.surface, theme.radii.large),
             (SurfaceTone::Card, true) => (colors.surface_hover, theme.radii.large),
             (SurfaceTone::Popup, _) => (colors.control, theme.radii.large),
-            (SurfaceTone::Sidebar, _) => (colors.sidebar, 0.0),
             (SurfaceTone::Message, _) => (colors.control, theme.radii.medium),
             (SurfaceTone::Warning, _) => (colors.warning_subtle, theme.radii.medium),
             (SurfaceTone::Danger, _) => (colors.failure_surface, theme.radii.medium),
         };
         canvas.fill_rect(rect, radius, Fill::Solid(color));
-        if self.tone == SurfaceTone::Sidebar {
-            // The page beside it has the same color.
-            let width = theme.metrics.border_width;
-            let edge = Rect::new(rect.right() - width, rect.y, width, rect.height);
-            canvas.fill_rect(edge, 0.0, Fill::Solid(colors.line));
-        }
         if self.tone == SurfaceTone::Popup {
             let width = theme.metrics.border_width;
             canvas.stroke_rect(

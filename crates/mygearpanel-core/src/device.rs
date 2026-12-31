@@ -91,7 +91,7 @@ pub enum DeviceEvent {
 pub struct AskSchedule {
     /// While the window is hidden.
     pub hidden: Duration,
-    /// While the window is shown: its sidebar tells whether the device is there.
+    /// While the window is shown: its bar tells whether the device is there.
     pub window: Duration,
     /// While the page of the device is shown.
     pub page: Duration,

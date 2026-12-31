@@ -35,7 +35,7 @@ use mygearpanel_ui::Zoom;
 use mygearpanel_ui::element::Adjust;
 use mygearpanel_ui::widget::MapPick;
 
-/// How many mice the state `many-devices` has: more than the sidebar has
+/// How many mice the state `many-devices` has: more than the bar has
 /// room for.
 const MANY: u16 = 12;
 
@@ -1605,7 +1605,7 @@ fn mouse_with_long_name() -> DeviceView {
     view
 }
 
-/// Returns more mice than the sidebar has room for, "Mouse 1" at the top.
+/// Returns more mice than the bar has room for, "Mouse 1" at the top.
 pub fn many_mice() -> Vec<DeviceView> {
     (1..=MANY)
         .map(|number| {

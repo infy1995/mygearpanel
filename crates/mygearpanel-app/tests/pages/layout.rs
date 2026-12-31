@@ -640,7 +640,7 @@ fn mouse_page_fits_the_width_of_the_smallest_window_with_every_rate() {
             .find(|state| state.name == "mouse-device")
             .expect("the state mouse-device");
         let mut program = shown(&state.model, WINDOW_MIN_SIZE);
-        let sidebar_width = program.theme().metrics.sidebar_width;
+        let bar_width = program.theme().metrics.sidebar_width;
         for rate in PollingRate::ALL {
             let mut view = mouse();
             for setting in &mut view.settings {
@@ -654,7 +654,7 @@ fn mouse_page_fits_the_width_of_the_smallest_window_with_every_rate() {
             let content = &root.children()[1];
             for id in root.clickable_ids() {
                 let rect = root.find(id).expect("a clickable of this tree").rect();
-                let left = content.find(id).map_or(0.0, |_| sidebar_width);
+                let left = content.find(id).map_or(0.0, |_| bar_width);
                 assert!(
                     rect.x >= left && rect.right() <= WINDOW_MIN_SIZE.width,
                     "{language:?}, {rate:?}: clickable {id:?} at {rect:?}"

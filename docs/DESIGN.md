@@ -15,7 +15,7 @@ looks) are in
 MyGearPanel is dark, flat and calm, and feels at home on Windows 11. Its own
 look comes from the layout and the palette, not from decoration:
 
-- a sidebar with the devices on the left, Settings pinned at its bottom;
+- a narrow bar with the devices on the left, Settings pinned at its bottom;
 - one column of borderless cards on a slightly lighter surface, each with its
   semibold title inside;
 - the values of a choice joined into one control, capsules for tabs;
@@ -38,13 +38,13 @@ control has in which state is in [States](#states).
 
 | Purpose | Token | Use for |
 | ------- | ----- | ------- |
-| Surfaces | `background`, `sidebar` | the window and the sidebar, in one tone, with a `line` between them |
+| Surfaces | `background` | the window, also behind the bar with the devices: the two are one, without a line between them |
 | | `surface`, `surface_hover` | a card, and a clickable card under the mouse. Content sits on a card; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | Controls | `control`, `control_hover`, `control_pressed` | what the user operates on a card. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
 | | `control_outline` | the outline of a control without a fill; cards never have one |
 | | `track` | the unfilled part of sliders, gauges and equalizer bands |
 | | `scroll_bar` | the scroll bar at rest |
-| Lines | `line` | thin lines that are no control: the grid of a chart, the edge of the sidebar, of a swatch, of a small screen, of a key cap and of the window; the outline of a disabled control |
+| Lines | `line` | thin lines that are no control: the grid of a chart, the edge of a swatch, of a small screen, of a key cap and of the window; the outline of a disabled control |
 | Text | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
 | Chosen | `accent`, `accent_hover`, `accent_pressed` | the chosen value, a switch that is on, a filled primary button, the filled part of a slider, a picked key without a light |
 | | `selected_disabled` | a chosen value, or a switch that is on, that cannot be changed now |
@@ -74,7 +74,7 @@ A state changes the look like this; "-" means that there is no such state.
 | Separate choice (`ChoiceButton`, `Toggles`, `Choices` with icons or in columns) | `control`, `text` | `control_hover` | `control_pressed` | as in joined | `control`, `text_muted` | as in joined |
 | Tile, choice with a picture of colors | `control_pressed`, `text` | `control_hover` | `control` | `control`, `accent` ring inside, semibold; hover `control_hover`, pressed `control_pressed` | `control_pressed`, `text_muted` | `control`, `text_muted` ring inside, `text_muted`, semibold |
 | Tab | no fill, `text_muted` | `surface_hover`, `text` | `surface`, `text` | `control`, `text`, semibold | - | - |
-| Item of the sidebar | no fill, `text_muted` | `surface` | `control_pressed` | `control`, `text`, semibold, no stripe | - | - |
+| Item of the bar with the devices | no fill, `text_muted` | `surface` | `control_pressed` | `control`, `text`, also under the mouse and pressed; regular weight, no stripe | - | - |
 | Switch off | no fill, `control_outline`, thumb `text_muted` | `control_hover`, thumb `text` | `control_pressed`, thumb `text` | - | outline `line`, thumb `text_muted` | - |
 | Switch on | `accent`, thumb `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `selected_disabled`, thumb `text_muted` |
 | Primary button | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | `control`, `text_muted` | - |
@@ -113,7 +113,7 @@ the mouse.
 ## Shapes and sizes
 
 - `radii.medium`: controls, tiles, banners and focus rings. `radii.large`:
-  cards, items of the sidebar, popups and the badge on the taskbar.
+  cards, items of the bar with the devices, popups and the badge on the taskbar.
   `radii.small`: values inside a trough, keys and other small parts.
   `radii.full`: round ends (tabs, progress bars, switches, tracks).
 - Buttons, choices, tabs, fields and swatches are `control_height` high, with
@@ -134,24 +134,24 @@ it keeps the family, and is measured and painted in it.
 | ---- | ----- |
 | `PageTitle` | the page title: the device name, "Settings" |
 | `SectionTitle` | the semibold title at the top of a card (body size) |
-| `CardTitle` | the app name at the top of the sidebar; not inside cards |
+| `CardTitle` | what the picked key does, at the top of its card |
 | `Body` | normal text and values |
 | `Muted` | explanations and notes |
 | `Warning` | a short warning about the chosen value, next to a warning icon |
-| `Caption` | the muted line under the device name, the second line of a sidebar item, group captions such as "Devices" |
+| `Caption` | the muted line under the device name, the name and the state of a device in the bar (centred), group captions |
 | `Display` | one large number, e.g. a DPI value in a tile |
 | `Control`, `ControlSelected` | text inside buttons, choices and tabs (the selected one is semibold) |
 | `Link` | clickable text: as neutral as other text, always underlined, with a face under the mouse like a button without a fill, `spacing.xs` wider than the text on each side |
 
-A text that must stay on one line (a device name in the sidebar) is drawn
+A text that must stay on one line (a device name in the bar) is drawn
 trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 
 ## Layout and spacing
 
-- **Window**: the sidebar (fixed width, a thin line between it and the content) and
-  the content panel. The content panel and the device list in the sidebar
+- **Window**: the bar with the devices (`Sidebar`, `sidebar_width`) and
+  the content panel. The content panel and the list in the bar
   scroll, each on its own (`Element::scrollable`): the mouse wheel moves the
-  one under the pointer. The gallery page has no sidebar.
+  one under the pointer. The gallery page has no bar.
 - **Two densities**: a part of the window whose height counts
   (`Element::tightens`) is roomy where all of it fits, and tight where it would be
   higher than its place; only below that it scrolls. Both have the same elements in
@@ -167,17 +167,23 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Scroll bar**: while something does not fit, a slim bar at its right edge
   shows that and where one is, and what goes on below ends in a soft fade.
   Every region gets both by itself. The bar is always seen then, not only under
-  the mouse, and lies in the margin (`Element::scroll_beside` for a region
-  without one of its own, `Element::scroll_at_edge` where the content comes close
-  to the edge), so nothing moves when it comes or goes. It can be
+  the mouse, and lies in the margin (`Element::scroll_at_edge` where the content comes
+  close to the edge), so nothing moves when it comes or goes. It can be
   dragged, and a click beside the thumb scrolls by a page. It is no stop for
   the Tab key: the focus scrolls by itself.
-- **Sidebar**: app name, the "Devices" caption, one `NavItem` per device
-  (glyph, name, and a muted line with battery or state), Settings at the
-  bottom. With more devices than fit, the list scrolls between the caption
-  and Settings, which stay in place.
-  Without devices a clickable line in the device list (search or devices
-  icon) leads back to the main page.
+- **Bar with the devices**: one `NavItem` per device, everything in it centred: its
+  picture, its short name and its state, one short line each. Settings is at the bottom,
+  with a glyph instead of a picture and without a state. The name is the short one of the
+  model (`Device::short_name`), or the kind ("Mouse") where the driver tells none. What the
+  bar has no room for is in the hint beside it: the whole name and the whole state, also
+  where nothing is cut. The names have regular weight, chosen or not, because they just
+  fit. The pictures of the devices are outlines (`DevicePicture`), one for each kind, in
+  the color of the name.
+  The bar is roomy, or tight in a low window (`nav_margin_tight`, `nav_gap_tight`,
+  `nav_padding_tight`, no gap below the picture). Only where it does not fit tight
+  either the list scrolls, while Settings stays in place; the chosen device is kept in view.
+  Without devices the list has the item "Devices" ("Searching" at the start), which
+  leads back to the main page.
 - **Device page**: the device name (`PageTitle`), a muted line with the
   connection, the battery and, for a device that stores its settings itself,
   where they are; then the tabs, then the sections. The tab row
@@ -202,7 +208,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   drawing alone would push them down. From there the width follows the window, its
   height too
   (`Theme::drawing_page_width`). The first free space stays on the right
-  (`content_slack`): a new window looks like a narrow one.
+  (`content_slack`), so the content does not move at once where a window gets a little wider.
 - **Cards**: one column, all as wide as the content. A page of a device is
   built with the helpers in `crates/mygearpanel-app/src/setting_rows.rs`, so
   all devices look the same.
@@ -296,7 +302,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   first card. Every number was measured on this computer; until then the card says how
   much of it is done. The card with the last charges is there once one of them is over.
 - **Spacing** comes from the `Space` scale, never from numbers:
-  `Xs` between lines of one text block and between sidebar items; `S`
+  `Xs` between lines of one text block and between the items of the bar; `S`
   between a title and its controls and between separate buttons of a choice; `M`
   between controls inside a card and between cards; `L` inside a card
   (padding) and between the header, the tabs and the cards; `Xxl` and `Xl`
@@ -335,13 +341,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | an action | `Button` (one filled primary per card at most; others secondary) |
 | a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color. `Banner::button` gives it the one thing to do about it as a filled button, e.g. "Turn on" |
 | pages of one device | `Tabs`, hidden below two |
-| moving between devices and Settings | `NavItem` in the sidebar |
+| moving between devices and Settings | `NavItem` in the `Sidebar`, the bar at the left |
+| a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text |
 | a group of related controls | `Card` with a title |
 | a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin, grey and without an area below it, and below the low level it is red; nothing is drawn where nobody knows. What is expected after "Now" is a dashed grey line. The mouse shows the time and the level; dragging moves the chart in time, Ctrl and the wheel (or plus and minus) zoom it. Once it shows another time than the usual one, the period and a "Now" button stand beside the ranges |
 | what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which turns white and gets a ring (only above and below while another bar of the row is so near that the ring would hide it); what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it. Both show what was recorded, also of a macro that keeps its keys down until it is pressed again |
 | which of two keys works, now and in an example | `PairScene`: two big keys and a ball on a line below them, which rolls to the one that works; one line says the same in words. It shows what arrives from the keyboard, so it needs no message of the app. The key that works is filled with the accent color, held or in the example; one that is held in vain is only a little lighter |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge`. A bar that shows how much room is taken has the warning color (`ProgressBar::warning`) while something does not fit, and a line beside it says what helps |
-| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also `NavItem::note` in the sidebar |
+| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign` after it for something else (the microphone is muted) |
 | a state that only the device can change (Snap Tap is on or off) | `Icon` and `Label` at the end of the row of the title, without a background, so that nobody takes it for a switch; the line below says which key changes it |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
 | a glyph next to text | `Icon` |
@@ -365,7 +372,7 @@ its page, with the controls disabled and a note why.
   is close to `control` and whose sign carries the meaning. Never put `danger`
   text on `control_hover`, or `text_muted` text on `track`.
 - Everything that can be clicked can be reached with the keyboard: Tab and
-  Shift+Tab move between sidebar items, choices, tabs and buttons, Enter or
+  Shift+Tab move between the items of the bar, choices, tabs and buttons, Enter or
   Space activates. Arrow keys adjust sliders and move on a color field and
   strip (the strip also takes the Page keys), Up and Down step a number
   field; a held key goes on, except for a value whose every change costs the
@@ -384,7 +391,7 @@ its page, with the controls disabled and a note why.
 
 - Short and factual: "Could not change the polling rate. The device did not
   answer in time." No exclamation marks, no jokes, no "please".
-- One term per concept, everywhere: the same words in the sidebar, the page
+- One term per concept, everywhere: the same words in the page
   title, the card title and the messages. Example: "Lift-off distance (LOD)"
   / "Odległość od powierzchni (LOD)"; do not mix it with "lift-off height".
 - Every text is a field of `Strings` with an English and a Polish value, and
@@ -417,7 +424,6 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 
 | Token | Value |
 | ----- | ----- |
-| `sidebar` | `181B1F` |
 | `background` | `181B1F` |
 | `surface` | `25292E` |
 | `surface_hover` | `2D3238` |
@@ -465,7 +471,14 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.trough_room` | `2` |
 | `metrics.control_height` | `32` |
 | `metrics.control_padding` | `14` |
-| `metrics.nav_item_height` | `40` |
+| `metrics.sidebar_width` | `88` |
+| `metrics.nav_margin_tight` | `6` |
+| `metrics.nav_gap_tight` | `2` |
+| `metrics.nav_padding_tight` | `3` |
+| `metrics.nav_picture_height` | `26` |
+| `metrics.nav_picture_width` | `26` |
+| `metrics.nav_keyboard_width` | `34` |
+| `metrics.picture_line` | `1.6` |
 | `metrics.progress_height` | `6` |
 | `metrics.slider_track` | `4` |
 | `metrics.slider_thumb` | `18` |
@@ -473,6 +486,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.slider_gap` | `4` |
 | `metrics.slider_ring` | `1.5` |
 | `metrics.ring_width` | `6` |
+| `metrics.icon_size_small` | `14` |
 | `metrics.icon_size` | `16` |
 | `metrics.icon_size_large` | `20` |
 | `metrics.ring_diameter` | `64` |

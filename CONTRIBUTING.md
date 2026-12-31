@@ -282,7 +282,7 @@ ad hoc in the app.
   it does not look into widgets, and an exception is listed there with its
   reason. Another (`mygearpanel-ui/tests/design_values.rs`) compares the values
   in [docs/DESIGN.md](docs/DESIGN.md#values) with the theme. A text that must
-  stay on one line (a device name in the sidebar) is drawn with
+  stay on one line (a device name in the bar) is drawn with
   `Canvas::text_trimmed`.
 - **A new element is a new widget file** with tests (at least one paint test
   with `RecordingCanvas` and one hit test, see the existing widgets) **and an

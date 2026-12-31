@@ -47,7 +47,7 @@ use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
 use crate::raw_key::{RawKey, RawKeys};
-use crate::theme::{Color, Space, Theme};
+use crate::theme::{Space, Theme};
 use crate::widget::{ScrollBar, paint_outer_ring};
 
 /// How much space an element takes along one axis.
@@ -681,17 +681,8 @@ struct Scroll {
     view: Rect,
     /// See [`Element::content_width`].
     content_width: Option<fn(&Theme, Size) -> f32>,
-    /// See [`Element::scroll_beside`].
-    beside: Option<Beside>,
     /// See [`Element::scroll_at_edge`].
     is_at_edge: bool,
-}
-
-/// What a region says about the scroll bar beside it.
-#[derive(Debug, Clone, Copy)]
-struct Beside {
-    margin: Space,
-    backdrop: fn(&Theme) -> Color,
 }
 
 impl<Msg> Element<Msg> {
@@ -829,7 +820,7 @@ impl<Msg> Element<Msg> {
     /// does not scroll on its own.
     ///
     /// While the content does not fit, the program shows a scroll bar over the
-    /// right edge, so leave a margin there or use [`Element::scroll_beside`].
+    /// right edge, so leave a margin there or use [`Element::scroll_at_edge`].
     #[must_use]
     pub fn scrollable(mut self) -> Self {
         self.scroll = Some(Scroll::default());
@@ -851,20 +842,9 @@ impl<Msg> Element<Msg> {
         self
     }
 
-    /// Returns the [scrolling region](Self::scrollable) with its scroll bar beside
-    /// it, in the `margin` right of it that belongs to the element around, and on
-    /// `backdrop` instead of the background of the window.
-    #[must_use]
-    pub fn scroll_beside(mut self, margin: Space, backdrop: fn(&Theme) -> Color) -> Self {
-        if let Some(scroll) = &mut self.scroll {
-            scroll.beside = Some(Beside { margin, backdrop });
-        }
-        self
-    }
-
     /// Returns the [scrolling region](Self::scrollable) with its scroll bar right at its
-    /// edge instead of in the middle of the place that takes the mouse, for a region whose
-    /// content comes close to the edge.
+    /// edge, where it also takes the mouse only as wide as it is painted, for a region
+    /// whose content comes close to the edge.
     #[must_use]
     pub fn scroll_at_edge(mut self) -> Self {
         if let Some(scroll) = &mut self.scroll {
@@ -1587,34 +1567,22 @@ impl<Msg> Element<Msg> {
     /// Returns the scroll bar of every region as of the last layout, in the order
     /// of [`Element::regions`]. A page without regions scrolls as a whole in
     /// `viewport` and has one.
-    pub(crate) fn scroll_bars(&self, viewport: Rect, theme: &Theme) -> Vec<ScrollBar> {
+    pub(crate) fn scroll_bars(&self, viewport: Rect) -> Vec<ScrollBar> {
         let regions = self.regions();
         if regions.is_empty() {
             return vec![ScrollBar {
                 view: viewport,
                 content: self.rect.height,
                 offset: viewport.y - self.rect.y,
-                backdrop: theme.colors.background,
                 is_at_edge: false,
             }];
         }
         let scrolls = regions.into_iter().filter_map(|region| region.scroll);
-        let bar = |scroll: Scroll| {
-            let (margin, backdrop) = scroll
-                .beside
-                .map_or((0.0, theme.colors.background), |beside| {
-                    (theme.spacing.get(beside.margin), (beside.backdrop)(theme))
-                });
-            ScrollBar {
-                view: Rect {
-                    width: scroll.view.width + margin,
-                    ..scroll.view
-                },
-                content: scroll.content,
-                offset: scroll.offset,
-                backdrop,
-                is_at_edge: scroll.is_at_edge,
-            }
+        let bar = |scroll: Scroll| ScrollBar {
+            view: scroll.view,
+            content: scroll.content,
+            offset: scroll.offset,
+            is_at_edge: scroll.is_at_edge,
         };
         scrolls.map(bar).collect()
     }
