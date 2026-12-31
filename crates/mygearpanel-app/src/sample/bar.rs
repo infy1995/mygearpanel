@@ -52,15 +52,19 @@ pub(super) fn steps(sample: BarSample) -> Vec<Msg> {
     if sample != BarSample::AllStates {
         return Vec::new();
     }
-    let failure = DeviceFailure {
-        device: sample_mouse().key,
-        action: FailedAction::Apply,
-        setting: Some(SettingKind::PollingRate),
-        reason: FailureReason::TimedOut,
+    let failed = |device, setting| {
+        Msg::ApplyFailed(DeviceFailure {
+            device,
+            action: FailedAction::Apply,
+            setting,
+            reason: FailureReason::TimedOut,
+        })
     };
     vec![
         Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
-        Msg::ApplyFailed(failure),
+        failed(sample_mouse().key, Some(SettingKind::PollingRate)),
+        // With its low battery and muted microphone.
+        failed(headset_with_settings().key, None),
     ]
 }
 
@@ -87,8 +91,8 @@ fn ten_devices() -> Vec<DeviceView> {
     ]
 }
 
-/// Returns `devices`, the [ten](ten_devices), each in another state. The change of the first
-/// one fails in [`steps`], and the program of the vendor of the second one starts there.
+/// Returns `devices`, the [ten](ten_devices), each in another state. In [`steps`] changes of
+/// the first and the third one fail, and the program of the vendor of the second one starts.
 fn in_every_state(mut devices: Vec<DeviceView>) -> Vec<DeviceView> {
     for (index, device) in devices.iter_mut().enumerate() {
         match index {
@@ -102,6 +106,7 @@ fn in_every_state(mut devices: Vec<DeviceView>) -> Vec<DeviceView> {
                 device.restarts = true;
             }
             5 => device.battery = Battery::new(60, true).ok(),
+            6 => device.battery = Battery::new(10, false).ok(),
             8 => {
                 device.battery = None;
                 mute(device);

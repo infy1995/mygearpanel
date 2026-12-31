@@ -189,15 +189,19 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   | the program of its vendor has it | "In use" | - |
   | it restarts | "Restarting" | - |
   | it is not connected | "Offline" | - |
-  | its last change failed | "Error" | `BarTone::Danger`; while its battery is low, `BATTERY_LOW` before it, in `warning` |
+  | it has a failure (see below) | "Error" | `BarTone::Danger`; while its battery is low, `BATTERY_LOW` before it, in `warning` |
   | its battery is low | "15%" | `BATTERY_LOW` before it, `BarTone::Warning` |
   | it charges | "85%" | `CHARGING` before it |
   | its battery is known | "85%" | - |
   | nothing of these | "Cable", "Wireless", "Bluetooth" | - |
 
+  A device has a failure when a change the user asked for failed (also saving it into the
+  device), or reading, restoring or taking control of it did; those three count as none
+  while the device is only asleep or silent. It is kept while the device is away: "Error"
+  returns with the device, and the message about it stays on the page all along.
+
   A muted microphone adds `MIC_OFF` after the text while the headset is connected. Each sign
-  keeps its own color, whatever the color of the text. "Error" is kept while the device is
-  away and returns with it. Texts and
+  keeps its own color, whatever the color of the text. Texts and
   short names are at most 76 wide with their signs; a test in `mygearpanel-win` measures them.
 
   The bar is roomy, or tight in a low window (`nav_margin_tight`, `nav_gap_tight`,
@@ -360,7 +364,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
 | on or off | `Switch` |
 | an action | `Button` (one filled primary per card at most; others secondary) |
-| a problem that concerns the whole app (another program is running, a device failed) | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color. `Banner::button` gives it the one thing to do about it as a filled button, e.g. "Turn on" |
+| a problem that concerns the whole app (another program is running, a file was not saved), or a device | `Banner`, at the top of the page, with a way to dismiss it. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color. `Banner::button` gives it the one thing to do about it as a filled button, e.g. "Turn on". A failure of a device (see [Layout and spacing](#layout-and-spacing)) shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices and on the page without devices |
 | pages of one device | `Tabs`, hidden below two |
 | moving between devices and Settings | `NavItem` in the `Sidebar`, the bar at the left |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text |

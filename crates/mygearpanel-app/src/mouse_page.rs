@@ -17,7 +17,7 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch};
 
-use crate::app::{DeviceProblem, DpiAxis, HelpTopic, Msg};
+use crate::app::{AppProblem, DpiAxis, HelpTopic, Msg};
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::headset_page;
 use crate::setting_rows::{NumberSteps, device_page, slider_row, steps_row, with_help};
@@ -136,22 +136,21 @@ pub(crate) fn header_line(view: &DeviceView, strings: &Strings) -> String {
     format!("{state} · {kept}")
 }
 
-/// Returns the text of a problem of the device worker, with the device `view` if it is
-/// about one.
-pub(crate) fn problem_text(
-    problem: DeviceProblem,
-    view: Option<&DeviceView>,
-    strings: &Strings,
-) -> String {
+/// Returns the text of a problem of the app.
+pub(crate) fn problem_text(problem: AppProblem, strings: &Strings) -> String {
     match problem {
-        DeviceProblem::Failed(failure) => failure_text(failure, view, strings),
-        DeviceProblem::NotSaved(SaveFailure::NoLocation) => strings.save_no_location.to_owned(),
-        DeviceProblem::NotSaved(SaveFailure::Io(_)) => strings.save_failed.to_owned(),
-        DeviceProblem::WorkerNotStarted(_) => strings.worker_failed.to_owned(),
+        AppProblem::NotSaved(SaveFailure::NoLocation) => strings.save_no_location.to_owned(),
+        AppProblem::NotSaved(SaveFailure::Io(_)) => strings.save_failed.to_owned(),
+        AppProblem::WorkerNotStarted(_) => strings.worker_failed.to_owned(),
     }
 }
 
-fn failure_text(failure: DeviceFailure, view: Option<&DeviceView>, strings: &Strings) -> String {
+/// Returns what the device `view` did not do, and why.
+pub(crate) fn failure_text(
+    failure: DeviceFailure,
+    view: Option<&DeviceView>,
+    strings: &Strings,
+) -> String {
     let setting = match failure.setting {
         Some(SettingKind::Dpi) => strings.setting_dpi,
         Some(SettingKind::DpiXy) => strings.setting_dpi_xy,
@@ -475,11 +474,7 @@ mod tests {
             reason: FailureReason::TimedOut,
         };
 
-        let text = problem_text(
-            DeviceProblem::Failed(failure),
-            None,
-            Language::English.strings(),
-        );
+        let text = failure_text(failure, None, Language::English.strings());
 
         assert_eq!(
             text,
@@ -523,9 +518,7 @@ mod tests {
                 reason: FailureReason::TimedOut,
             };
 
-            let text = |language: Language| {
-                problem_text(DeviceProblem::Failed(failure), None, language.strings())
-            };
+            let text = |language: Language| failure_text(failure, None, language.strings());
 
             let english = format!("Could not change the {english}.");
             assert!(text(Language::English).starts_with(&english));
@@ -549,7 +542,7 @@ mod tests {
                 "Nie udało się zmienić działania klawisza.",
             ),
         ] {
-            let text = problem_text(DeviceProblem::Failed(failure), None, language.strings());
+            let text = failure_text(failure, None, language.strings());
             assert!(text.starts_with(sentence), "{text}");
         }
     }
@@ -563,11 +556,7 @@ mod tests {
             reason: FailureReason::NoBackup,
         };
 
-        let text = problem_text(
-            DeviceProblem::Failed(failure),
-            None,
-            Language::English.strings(),
-        );
+        let text = failure_text(failure, None, Language::English.strings());
 
         assert!(text.ends_with(
             "The settings of the device could not be saved first, so nothing was changed."
@@ -583,9 +572,7 @@ mod tests {
             reason: FailureReason::ChangedMeanwhile,
         };
 
-        let text = |language: Language| {
-            problem_text(DeviceProblem::Failed(failure), None, language.strings())
-        };
+        let text = |language: Language| failure_text(failure, None, language.strings());
 
         assert_eq!(
             text(Language::English),
@@ -604,8 +591,7 @@ mod tests {
         let strings = Language::Polish.strings();
 
         let text = problem_text(
-            DeviceProblem::NotSaved(SaveFailure::Io(std::io::ErrorKind::PermissionDenied)),
-            None,
+            AppProblem::NotSaved(SaveFailure::Io(std::io::ErrorKind::PermissionDenied)),
             strings,
         );
 

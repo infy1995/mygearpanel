@@ -533,6 +533,7 @@ fn hint_of_a_device_in_the_bar_has_its_whole_name_and_its_state_in_full_words() 
             &[
                 "Stealth Pro II",
                 "Wireless receiver · 15%",
+                "Could not change the settings. The device did not answer in time.",
                 "Low battery",
                 "Microphone muted",
             ],
@@ -600,7 +601,8 @@ fn failure_shows_in_the_bar_from_every_page_until_it_is_dismissed() {
     assert_eq!(bar_texts(&app, 0)[1], error);
     go_to_settings(&mut app);
     assert_eq!(bar_texts(&app, 0)[1], error);
-    app.click_device(2);
+    assert!(!app.shows(app.strings().dismiss), "another device");
+    app.click_device(0);
     app.click(app.strings().dismiss);
 
     assert_eq!(bar_texts(&app, 0)[1], "85%");
@@ -1041,7 +1043,7 @@ fn dismissing_a_problem_removes_the_banner() {
 
     assert!(!app.shows(&text));
     assert!(!app.shows(strings.dismiss));
-    assert_eq!(app.model().device_problem, None);
+    assert_eq!(app.model().failures, []);
     assert_eq!(app.effects(), Vec::new());
 }
 
@@ -1052,11 +1054,11 @@ fn dismissing_a_problem_by_keyboard() {
     app.worker(Msg::ApplyFailed(timed_out()));
     assert!(app.shows(strings.dismiss));
 
-    app.focus(|msg| *msg == Msg::DismissProblem);
+    app.focus(|msg| *msg == Msg::DismissFailure(mouse().key));
     app.key(Key::Activate);
 
     assert!(!app.shows(strings.dismiss));
-    assert_eq!(app.model().device_problem, None);
+    assert_eq!(app.model().failures, []);
     assert_eq!(app.effects(), Vec::new());
 }
 
@@ -1090,8 +1092,43 @@ fn focus_stays_on_its_control_when_a_banner_comes_and_goes() {
     app.worker(Msg::ApplyFailed(timed_out()));
     assert!(has_focus(&app));
 
-    app.worker(Msg::DismissProblem);
+    app.worker(Msg::DismissFailure(mouse().key));
     assert!(has_focus(&app));
+}
+
+#[test]
+fn focus_stays_on_its_dismiss_when_another_banner_comes_or_goes() {
+    let devices = devices_in(SampleState::Several);
+    let failed = |index: usize| {
+        Msg::ApplyFailed(DeviceFailure {
+            device: devices[index].key,
+            ..timed_out()
+        })
+    };
+    let mut app = TestApp::new(devices.clone());
+    app.worker(failed(1));
+    app.worker(failed(2));
+    // Both left, so their messages stand one above the other.
+    app.worker(Msg::DevicesChanged(vec![devices[0].clone()]));
+    let dismiss = Msg::DismissFailure(devices[2].key);
+
+    let events = [
+        Msg::DismissFailure(devices[1].key),
+        Msg::SaveFailed(SaveFailure::NoLocation),
+        failed(0),
+        Msg::DismissProblem,
+    ];
+    for event in events {
+        assert!(keeps_focus(&mut app, &dismiss, event.clone()), "{event:?}");
+    }
+
+    // The same for the message about the app, when one about a file comes above it.
+    app.worker(Msg::SaveFailed(SaveFailure::NoLocation));
+    let file = Msg::FileProblem(FileProblem::Damaged);
+    for event in [file, Msg::DismissFileProblem] {
+        let dismiss = Msg::DismissProblem;
+        assert!(keeps_focus(&mut app, &dismiss, event.clone()), "{event:?}");
+    }
 }
 
 #[test]
@@ -1162,7 +1199,7 @@ fn message_about_a_damaged_file_goes_only_when_dismissed() {
     assert!(keeps_focus(
         &mut app,
         &Msg::DismissFileProblem,
-        Msg::DismissProblem
+        Msg::DismissFailure(mouse().key)
     ));
     app.key(Key::Activate);
 

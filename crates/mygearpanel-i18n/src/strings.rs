@@ -21,8 +21,9 @@ pub struct Strings {
     pub mouse: &'static str,
     /// The same for a keyboard: "Keyboard".
     pub keyboard: &'static str,
-    /// State of a device whose last change failed, in the bar at the left, at most 76 DIP
-    /// at 12: "Error".
+    /// State of a connected device that the app tells a failure of (something asked of it
+    /// failed, not only because it was asleep), in the bar at the left, at most 76 DIP at
+    /// 12 with a sign on each side: "Error".
     pub bar_error: &'static str,
     /// State of a device that is left alone while the application of its vendor runs, in
     /// the bar at the left, at most 76 DIP at 12: "In use".
