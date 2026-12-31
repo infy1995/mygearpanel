@@ -1677,7 +1677,8 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
     // So wide that all effects and their options are in view.
-    app.program.resize(WINDOWS[2], &mut app.canvas);
+    app.program
+        .resize(room_in(Size::new(1536.0, 784.0)), &mut app.canvas);
     let strings = app.strings();
     let config = |app: &TestApp| app.model().preferences.control_config(key);
     let names = effect_names(strings);
@@ -3642,7 +3643,8 @@ fn controls_of_a_mouse_and_a_headset_never_end_lower_because_the_page_is_wider()
 #[test]
 fn keyboard_effects_have_more_columns_and_fit_in_a_client_area_of_2560x1400() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
-    for (size, columns) in WINDOWS.into_iter().zip([4, 4, 6, 6, 6, 6, 6, 6]) {
+    let columns: [usize; WINDOWS.len()] = [4, 4, 6, 4, 6, 6, 6, 6, 4, 6];
+    for (size, columns) in WINDOWS.into_iter().zip(columns) {
         let mut app = app_in(size, &keyboard, true);
         app.scroll_and_click(app.strings().effect);
         app.worker(effects_box::show_all(true));

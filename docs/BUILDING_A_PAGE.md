@@ -253,5 +253,5 @@ cargo build --release --locked -p mygearpanel-app
 
 `--tab` counts from 0. All states of `--sample-devices` are in `sample.rs`. The
 tests of `crates/mygearpanel-app/tests/pages/layout.rs` check every state of
-`crates/mygearpanel-app/tests/pages/states.rs` in the windows of `WINDOWS` in
-`crates/mygearpanel-app/tests/pages/sizes.rs`.
+`crates/mygearpanel-app/tests/pages/states.rs` in every window of the design: `WINDOWS` in
+`crates/mygearpanel-app/tests/pages/sizes.rs`, from the smallest to 3840x2100.

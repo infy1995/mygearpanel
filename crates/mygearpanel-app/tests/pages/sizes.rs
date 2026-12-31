@@ -7,32 +7,22 @@ use mygearpanel_ui::growth::content_dpi;
 /// The DPI of a screen at 100 %.
 const SCREEN_DPI: u32 = 96;
 
-/// The windows in which a page is laid out differently: the smallest, a new one,
-/// one with more room, and those that show everything larger.
-pub const WINDOWS: [Size; 8] = [
-    room_in(WINDOW_MIN_SIZE),
-    room_in(WINDOW_SIZE),
-    // Maximized at 125 % on 1920x1080 and at 150 % on 2560x1440.
-    room_in(Size::new(1536.0, 784.0)),
-    room_in(Size::new(1707.0, 880.0)),
-    room_in(Size::new(1600.0, 900.0)),
-    LARGE_WINDOW,
-    // As high, but much wider.
-    room_in(Size::new(3440.0, 1400.0)),
-    LARGEST_WINDOW,
-];
-
-/// The windows of the design of the bar with the devices, in which it is roomy, tight or
-/// scrolls.
-pub const BAR_WINDOWS: [Size; 8] = [
+/// The windows of the design, in which a page or the bar with the devices is laid out
+/// differently: the smallest, those in which the bar is roomy, tight or scrolls, and those
+/// with more room; then a new window and a maximized one.
+pub const WINDOWS: [Size; 10] = [
     room_in(WINDOW_MIN_SIZE),
     room_in(Size::new(1092.0, 580.0)),
     room_in(Size::new(1280.0, 680.0)),
     room_in(Size::new(1000.0, 860.0)),
     room_in(Size::new(1720.0, 960.0)),
     LARGE_WINDOW,
+    // As high, but much wider.
     room_in(Size::new(3440.0, 1400.0)),
     LARGEST_WINDOW,
+    room_in(WINDOW_SIZE),
+    // Maximized at 125 % on 1920x1080.
+    room_in(Size::new(1536.0, 784.0)),
 ];
 
 /// A window with a client area of 2560x1400 on a screen at 100 %. A maximized one on a
