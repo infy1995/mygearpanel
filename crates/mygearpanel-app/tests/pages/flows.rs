@@ -1097,6 +1097,36 @@ fn focus_stays_on_its_control_when_a_banner_comes_and_goes() {
 }
 
 #[test]
+fn scroll_and_focus_stay_when_the_notice_comes_and_goes() {
+    let keyboard = devices_in(SampleState::KeyboardLight);
+    let asleep = DeviceView {
+        connection: None,
+        ..keyboard[0].clone()
+    };
+    let hint = TestApp::new(Vec::new()).strings().keyboard_asleep;
+    let mut app = TestApp::new(keyboard.clone());
+    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+    let keys = Msg::SelectTab(1);
+    app.focus(|msg| *msg == keys);
+    let page = app.program.root().regions()[1];
+    let middle = page.scroll_view().expect("it is a region").center();
+    app.event(InputEvent::PointerMoved(middle));
+    app.event(InputEvent::Wheel { notches: -1.0 });
+    let scrolls = app.program.scrolls().to_vec();
+    assert!(scrolls[1] > 0.0);
+
+    for (devices, is_away) in [(vec![asleep], true), (keyboard, false)] {
+        app.worker(Msg::DevicesChanged(devices));
+
+        assert_eq!(app.shows(hint), is_away);
+        assert_eq!(app.program.scrolls(), scrolls);
+        let root = app.program.root();
+        let mut controls = root.clickable_ids().into_iter();
+        assert!(controls.any(|id| root.message(id) == Some(&keys) && app.has_focus(id)));
+    }
+}
+
+#[test]
 fn focus_stays_on_its_dismiss_when_another_banner_comes_or_goes() {
     let devices = devices_in(SampleState::Several);
     let failed = |index: usize| {
