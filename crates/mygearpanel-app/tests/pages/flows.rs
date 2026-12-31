@@ -1367,6 +1367,31 @@ fn device_lost_while_dragging_sends_nothing_and_disables_the_controls() {
 }
 
 #[test]
+fn headset_that_is_the_only_device_keeps_its_page_while_it_is_off() {
+    let off = devices_in(SampleState::HeadsetOff);
+    let mut on = off.clone();
+    on[0].connection = Some(on[0].last_connection);
+    let mut app = TestApp::new(off.clone());
+    app.worker(Msg::SelectTab(1));
+    click_help(&mut app, HelpTopic::Microphone);
+
+    for devices in [off, on] {
+        app.worker(Msg::DevicesChanged(devices));
+
+        assert_eq!(app.model().selected_tab, 1);
+        assert_eq!(app.model().open_help, Some(HelpTopic::Microphone));
+    }
+
+    // Another device takes the page of one that is off.
+    let mut both = devices_in(SampleState::HeadsetOff);
+    app.worker(Msg::DevicesChanged(both.clone()));
+    both.push(mouse());
+    app.worker(Msg::DevicesChanged(both));
+    assert_eq!(app.model().selected_device, 1);
+    assert_eq!(app.model().selected_tab, 0);
+}
+
+#[test]
 fn selected_device_gone_shows_the_first_one() {
     let mut app = TestApp::new(devices_in(SampleState::Several));
     let strings = app.strings();
