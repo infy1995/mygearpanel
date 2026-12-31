@@ -31,6 +31,7 @@ pub struct BluetoothKeyboard<T: Transport, C: Fn() -> Instant = fn() -> Instant>
     transport: T,
     clock: C,
     info: DeviceInfo,
+    short_name: &'static str,
     is_waiting: bool,
     /// When it reported a level for the first time and last.
     heard: Option<(Instant, Instant)>,
@@ -58,6 +59,7 @@ impl<T: Transport, C: Fn() -> Instant> BluetoothKeyboard<T, C> {
             transport,
             clock,
             info: info_of(model),
+            short_name: model.short_name,
             is_waiting: true,
             heard: None,
             level: None,
@@ -125,6 +127,10 @@ impl<T: Transport, C: Fn() -> Instant> Device for BluetoothKeyboard<T, C> {
 
     fn apply(&mut self, setting: Setting) -> Result<()> {
         Err(no_settings(setting.kind()))
+    }
+
+    fn short_name(&self) -> Option<&'static str> {
+        Some(self.short_name)
     }
 
     fn connection(&self) -> Connection {

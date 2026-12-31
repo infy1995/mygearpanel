@@ -88,6 +88,7 @@ fn devices_md_lists_exactly_the_tested_models() {
 #[test]
 fn render_lists_only_tested_models() {
     let untested = Model {
+        short_name: None,
         tested: false,
         ..MODELS[0]
     };

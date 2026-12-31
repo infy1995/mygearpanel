@@ -28,6 +28,7 @@ pub(crate) const HUB_PRODUCT_ID: u16 = 0x2287;
 /// Every known Turtle Beach model.
 pub const MODELS: &[Model] = &[Model {
     name: "Stealth Pro II",
+    short_name: "Stealth Pro II",
     product_id: HUB_PRODUCT_ID,
     transmitters: &[HUB_PRODUCT_ID, 0x2288],
     kind: DeviceKind::Headset,
@@ -39,6 +40,9 @@ pub const MODELS: &[Model] = &[Model {
 pub struct Model {
     /// Name shown to the user.
     pub name: &'static str,
+    /// The name where the full one does not fit
+    /// ([`Device::short_name`](mygearpanel_core::Device::short_name)).
+    pub short_name: &'static str,
     /// The product ID that stands for the headset in the app, whatever its transmitter.
     pub product_id: u16,
     /// USB product IDs of its transmitters.

@@ -29,6 +29,7 @@ pub const LIGHTSPEED_RECEIVER: u16 = 0xC54D;
 /// Every known model.
 pub const MODELS: &[Model] = &[Model {
     name: "PRO X SUPERLIGHT 2",
+    short_name: Some("Superlight 2"),
     wireless_pid: Some(0x40A9),
     wired_pid: Some(0xC09B),
     kind: DeviceKind::Mouse,
@@ -41,6 +42,7 @@ pub const MODELS: &[Model] = &[Model {
 /// with the required features works; it is only shown as untested.
 pub const UNTESTED_MOUSE: Model = Model {
     name: "Logitech HID++ mouse",
+    short_name: None,
     wireless_pid: None,
     wired_pid: None,
     kind: DeviceKind::Mouse,
@@ -52,6 +54,10 @@ pub const UNTESTED_MOUSE: Model = Model {
 pub struct Model {
     /// Name shown to the user.
     pub name: &'static str,
+    /// The name where the full one does not fit
+    /// ([`Device::short_name`](mygearpanel_core::Device::short_name)); `None` if the
+    /// model is not known.
+    pub short_name: Option<&'static str>,
     /// Product ID the receiver reports for it (not a USB product ID).
     pub wireless_pid: Option<u16>,
     /// USB product ID when it is plugged in with a cable.

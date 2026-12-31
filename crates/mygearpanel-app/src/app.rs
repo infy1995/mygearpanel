@@ -4034,6 +4034,7 @@ mod tests {
     #[test]
     fn update_devices_changed_lists_the_workers_devices() {
         let view = DeviceView {
+            short_name: None,
             key: DeviceKey::new(0x046d, 0xc547),
             info: DeviceInfo {
                 vendor_id: 0x046d,
@@ -4167,6 +4168,7 @@ mod tests {
 
         let dpi = Dpi::new(1600).unwrap();
         DeviceView {
+            short_name: None,
             key: DeviceKey::new(0x046d, 0xc547),
             info: DeviceInfo {
                 vendor_id: 0x046d,
@@ -4298,6 +4300,7 @@ mod tests {
     #[test]
     fn keyboard_page_renders_oled_controls_and_disables_when_disconnected() {
         let make = |connection| DeviceView {
+            short_name: None,
             key: DeviceKey::new(0x1038, 0x1610),
             info: DeviceInfo {
                 vendor_id: 0x1038,
@@ -4396,6 +4399,7 @@ mod tests {
     fn vendor_app_banner_shows_only_on_matching_vendor_device() {
         let logitech = mouse(Some(mygearpanel_core::Connection::Wired));
         let steelseries = DeviceView {
+            short_name: None,
             key: DeviceKey::new(0x1038, 0x1610),
             info: DeviceInfo {
                 vendor_id: 0x1038,
@@ -6090,6 +6094,7 @@ mod tests {
     #[test]
     fn device_tabs_for_keyboard_follow_supported_domains() {
         let mut keyboard = DeviceView {
+            short_name: None,
             key: DeviceKey::new(0x1038, 0x1610),
             info: DeviceInfo {
                 vendor_id: 0x1038,
@@ -6157,6 +6162,7 @@ mod tests {
     #[test]
     fn view_keyboard_shows_title_and_status_without_settings_or_empty_state() {
         let keyboard = DeviceView {
+            short_name: None,
             key: DeviceKey::new(0x046d, 0xc339),
             info: DeviceInfo {
                 vendor_id: 0x046d,

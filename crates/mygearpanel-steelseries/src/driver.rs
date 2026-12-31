@@ -79,6 +79,7 @@ fn headset_supported_settings() -> Vec<SettingKind> {
 pub struct SteelSeriesKeyboard<T: Transport> {
     transport: T,
     info: DeviceInfo,
+    short_name: &'static str,
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
     lighting_key_ranges: &'static [KeyIdRange],
@@ -107,6 +108,7 @@ impl<T: Transport> SteelSeriesKeyboard<T> {
         }
         Self {
             transport,
+            short_name: model.short_name,
             info: DeviceInfo {
                 vendor_id: crate::VENDOR_ID,
                 product_id: model.product_id,
@@ -226,6 +228,10 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
             | Setting::StoredLight(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(kind)),
         }
+    }
+
+    fn short_name(&self) -> Option<&'static str> {
+        Some(self.short_name)
     }
 
     fn connection(&self) -> Connection {
@@ -362,6 +368,7 @@ enum HeadsetLink {
 pub struct SteelSeriesHeadset<T: Transport> {
     transport: T,
     info: DeviceInfo,
+    short_name: &'static str,
     connection: Connection,
     has_battery: bool,
     supported: Vec<SettingKind>,
@@ -411,6 +418,7 @@ impl<T: Transport> SteelSeriesHeadset<T> {
     pub fn waiting(transport: T, model: &Model) -> Self {
         Self {
             transport,
+            short_name: model.short_name,
             info: DeviceInfo {
                 vendor_id: crate::VENDOR_ID,
                 product_id: model.product_id,
@@ -787,6 +795,10 @@ impl<T: Transport> Device for SteelSeriesHeadset<T> {
         self.transport.write(&report)?;
         self.unsaved_changes = true;
         Ok(())
+    }
+
+    fn short_name(&self) -> Option<&'static str> {
+        Some(self.short_name)
     }
 
     fn connection(&self) -> Connection {

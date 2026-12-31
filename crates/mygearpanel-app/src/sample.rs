@@ -477,6 +477,7 @@ pub fn sample_mouse() -> DeviceView {
             name: MOUSE_NAME.to_owned(),
             kind: DeviceKind::Mouse,
         },
+        short_name: Some("Superlight 2"),
         connection: Some(Connection::Wireless),
         last_connection: Connection::Wireless,
         keeps_settings: false,
@@ -1134,6 +1135,7 @@ fn keyboard() -> DeviceView {
         Connection::Wired,
         false,
     );
+    view.short_name = Some("K100");
     tell_firmware(&mut view, "0.32.262");
     view
 }
@@ -1169,6 +1171,7 @@ fn keyboard_of_one_color() -> DeviceView {
     view.info.vendor_id = 0x1038;
     view.info.product_id = 0x1610;
     "Apex Pro".clone_into(&mut view.info.name);
+    view.short_name = Some("Apex Pro");
     tell_firmware(&mut view, "4.16.8");
     view.layout = Some(&mygearpanel_devices::APEX_PRO_LAYOUT);
     view.capabilities.lighting = Some(LightingCapabilities {
@@ -1199,6 +1202,7 @@ fn keyboard_with_light(light: &str) -> DeviceView {
         Connection::Wireless,
         true,
     );
+    view.short_name = Some("Onionite");
     view.key = DeviceKey::new(0x0c45, 0x80cc);
     view.info.vendor_id = 0x0c45;
     view.keeps_settings = true;
@@ -1356,6 +1360,7 @@ fn headset_with_settings() -> DeviceView {
     view.info.vendor_id = 0x10f5;
     view.info.product_id = 0x2287;
     "Stealth Pro II".clone_into(&mut view.info.name);
+    view.short_name = Some("Stealth Pro II");
     view.battery = Battery::new(99, false).ok();
     let level = |percent| Level::new(percent).unwrap_or(Level::ZERO);
     let settings = [
@@ -1502,6 +1507,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
             name: "Arctis Nova 7 Wireless".to_owned(),
             kind: DeviceKind::Headset,
         },
+        short_name: Some("Nova 7"),
         connection,
         last_connection: Connection::Wireless,
         keeps_settings: true,
@@ -1591,6 +1597,7 @@ fn other_device(
             name: name.to_owned(),
             kind,
         },
+        short_name: None,
         connection: Some(connection),
         last_connection: connection,
         keeps_settings: false,

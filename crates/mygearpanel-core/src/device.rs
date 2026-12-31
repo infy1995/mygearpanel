@@ -131,6 +131,13 @@ pub trait Device {
     /// Returns the identification of the device this driver controls.
     fn info(&self) -> &DeviceInfo;
 
+    /// Returns the name of the model in a word or two, for where the full one does not
+    /// fit, or `None` if the driver does not know it; the kind of the device then stands
+    /// for it. The default is `None`.
+    fn short_name(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Returns the kinds of settings this device can change.
     fn supported_settings(&self) -> &[SettingKind];
 

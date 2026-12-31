@@ -32,6 +32,7 @@ const STATUS_USAGE: u16 = 0x0001;
 /// Every known Sonix model.
 pub const MODELS: &[Model] = &[Model {
     name: "ALU104 Onionite",
+    short_name: "Onionite",
     product_id: 0x80CC,
     kind: DeviceKind::Keyboard,
     receiver_name: "ALU104 Onionite",
@@ -43,6 +44,9 @@ pub const MODELS: &[Model] = &[Model {
 pub struct Model {
     /// Name shown to the user.
     pub name: &'static str,
+    /// The name where the full one does not fit
+    /// ([`Device::short_name`](mygearpanel_core::Device::short_name)).
+    pub short_name: &'static str,
     /// USB product ID of the keyboard itself, on the cable.
     pub product_id: u16,
     /// What sort of peripheral this is.

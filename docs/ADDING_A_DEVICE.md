@@ -172,6 +172,12 @@ table in [DEVICES.md](DEVICES.md) (the way is written there); a test fails
 while it is out of date. Add the name to the table in the main
 [README.md](../README.md#supported-devices) by hand.
 
+The row also has a short name, for the bar with the devices, where the full one does not fit:
+as few words of the name as still tell the model, such as "K100" for "K100 RGB". In the small
+text of the bar (12 DIP) it is at most as wide as an item there (76 DIP). The driver returns it
+from `Device::short_name`; for a model that it does not know by name it returns `None`, and the
+kind of the device stands for it.
+
 A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
 must show the latter with a measurement (CONTRIBUTING.md, "Stay light").

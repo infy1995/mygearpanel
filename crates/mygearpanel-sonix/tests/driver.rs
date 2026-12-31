@@ -15,7 +15,9 @@ use mygearpanel_core::{
     Result, RgbColor, Setting, SettingKind, SleepTime, StoredWork, TableOutcome, Transport,
     WaitHandle, is_whole_backup,
 };
-use mygearpanel_sonix::{ALU104_LAYOUT, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for};
+use mygearpanel_sonix::{
+    ALU104_LAYOUT, BluetoothKeyboard, Link, MODELS, ONIONITE_LIGHT, SonixKeyboard, model_for,
+};
 
 const LINKS: [Link; 2] = [Link::Receiver, Link::Cable];
 
@@ -2497,4 +2499,18 @@ fn other_report_of_the_same_kind_reports_nothing() {
     let events = events(&mut keyboard, &transport).unwrap();
 
     assert_eq!(events, []);
+}
+
+#[test]
+fn every_known_model_has_a_short_name() {
+    let on_bluetooth: Vec<_> = MODELS
+        .iter()
+        .map(|model| BluetoothKeyboard::new(MockTransport::new(), *model).short_name())
+        .collect();
+
+    assert_eq!(on_bluetooth, [Some("Onionite")]);
+    for link in LINKS {
+        assert_eq!(connected(link).unwrap().0.short_name(), Some("Onionite"));
+        assert_eq!(waiting().unwrap().0.short_name(), Some("Onionite"));
+    }
 }

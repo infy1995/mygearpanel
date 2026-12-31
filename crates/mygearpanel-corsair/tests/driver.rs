@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Brightness, BrightnessControl, ComputerControl, Connection, ControlCapabilities, Device,
-    DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, InputEvent, LightFrame, PartId,
-    PollingRate, Result, RgbColor, Setting, SettingKind, Shortcut, Transport,
+    DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, InputEvent, LightFrame, MockTransport,
+    PartId, PollingRate, Result, RgbColor, Setting, SettingKind, Shortcut, Transport,
 };
 use mygearpanel_corsair::{
     CorsairKeyboard, EVENT_LEN, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
@@ -1229,4 +1229,14 @@ fn watch_releases_ends_with_the_control() {
     keyboard.report_event(&[0x00, 0x00, 0x02]);
 
     assert_eq!(inputs_of(&mut driver), []);
+}
+
+#[test]
+fn every_known_model_has_a_short_name() {
+    let names: Vec<_> = MODELS
+        .iter()
+        .map(|model| CorsairKeyboard::new(MockTransport::new(), model).short_name())
+        .collect();
+
+    assert_eq!(names, [Some("K100")]);
 }
