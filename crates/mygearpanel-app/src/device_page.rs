@@ -85,15 +85,21 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
         title.push(keyboard_page::profile_row(view, profiles, asks, strings));
     }
     let mut header = vec![Element::row(title).spacing(Space::M)];
-    let line = view.map_or_else(
-        || device.ids.clone(),
-        |view| device_line(model, view, mouse_page::header_line),
-    );
-    let mut state = vec![Label::new(line).role(TextRole::Caption).into()];
-    if view.is_some_and(|view| has_low_battery(model, view)) {
-        state.push(Badge::new(Glyph::BATTERY_LOW, strings.low_battery_title).into());
+    let low = view.filter(|view| has_low_battery(model, view));
+    let state: Element<Msg> = if let Some(battery) = low.and_then(|view| view.battery) {
+        Badge::warning((strings.low_battery_badge)(battery.percent)).into()
+    } else {
+        let line = view.map_or_else(
+            || device.ids.clone(),
+            |view| device_line(model, view, mouse_page::head_state),
+        );
+        Label::new(line).role(TextRole::Caption).into()
+    };
+    let mut states = vec![state];
+    if view.is_some_and(headset_page::is_mic_muted) {
+        states.push(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted).into());
     }
-    header.push(Element::row(state).spacing(Space::M).align(Align::Center));
+    header.push(Element::row(states).spacing(Space::M).align(Align::Center));
     let mut sections = vec![Element::column(header).spacing(Space::Xs)];
     if let Some(view) = view {
         let tabs = tabs_of(view);

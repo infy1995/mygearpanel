@@ -14,8 +14,6 @@ pub enum SurfaceTone {
     Popup,
     /// A message across the page; only its icon is colored.
     Message,
-    /// A badge on something that needs attention, tinted with the warning color.
-    Warning,
     /// A message about a failure, on a color of its own.
     Danger,
 }
@@ -43,7 +41,6 @@ impl Draw for Surface {
             (SurfaceTone::Card, true) => (colors.surface_hover, theme.radii.large),
             (SurfaceTone::Popup, _) => (colors.control, theme.radii.large),
             (SurfaceTone::Message, _) => (colors.control, theme.radii.medium),
-            (SurfaceTone::Warning, _) => (colors.warning_subtle, theme.radii.medium),
             (SurfaceTone::Danger, _) => (colors.failure_surface, theme.radii.medium),
         };
         canvas.fill_rect(rect, radius, Fill::Solid(color));
@@ -118,11 +115,7 @@ mod tests {
         for tone in [SurfaceTone::Card, SurfaceTone::Popup] {
             assert_eq!(radius(tone), Some(radii.large), "{tone:?}");
         }
-        for tone in [
-            SurfaceTone::Message,
-            SurfaceTone::Warning,
-            SurfaceTone::Danger,
-        ] {
+        for tone in [SurfaceTone::Message, SurfaceTone::Danger] {
             assert_eq!(radius(tone), Some(radii.medium), "{tone:?}");
         }
     }

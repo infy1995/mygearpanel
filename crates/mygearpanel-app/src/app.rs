@@ -4400,13 +4400,6 @@ mod tests {
         assert!(!lighting.contains(&strings.lighting_static.to_owned()));
         assert!(device.contains(&"8000".to_owned()), "{device:?}");
         assert!(device.contains(&strings.high_rate_hint.to_owned()));
-        for shown in [lighting, device] {
-            assert!(
-                shown
-                    .iter()
-                    .any(|text| text.contains(strings.values_kept_by_keyboard))
-            );
-        }
     }
 
     #[test]
@@ -4877,7 +4870,7 @@ mod tests {
     }
 
     #[test]
-    fn view_marks_a_low_battery_in_the_list_and_under_the_name() {
+    fn view_marks_a_low_battery_in_the_bar_and_under_the_name() {
         let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::BATTERY_LOW);
         for (percent, charging, connected, is_marked) in [
             (31, false, true, false),
@@ -4895,9 +4888,11 @@ mod tests {
             update(&mut model, Msg::SetLowBattery(device.key, 30));
 
             let marks = painted(&model).calls().iter().filter(is_mark).count();
-            let is_named = texts(&model).contains(&model.strings().low_battery_title.to_owned());
+            let badge = (model.strings().low_battery_badge)(percent);
+            let is_named = texts(&model).contains(&badge);
 
-            assert_eq!(marks, if is_marked { 2 } else { 0 }, "{percent} {charging}");
+            // The sign stands in the bar alone: the badge under the name has none.
+            assert_eq!(marks, usize::from(is_marked), "{percent} {charging}");
             assert_eq!(is_named, is_marked, "{percent} {charging}");
         }
     }
@@ -4906,7 +4901,7 @@ mod tests {
     fn view_headset_says_that_the_microphone_is_muted() {
         let (mut model, mut headset) = model_with_headset(DeviceTab::Microphone);
         let text = model.strings().mic_muted.to_owned();
-        // On the page, and beside the headset in the list of devices.
+        // Beside the headset in the bar, under its name and on the card of the microphone.
         let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::MIC_OFF);
         let marks = |model: &Model| painted(model).calls().iter().filter(is_mark).count();
         assert_eq!(marks(&model), 0);
@@ -4919,9 +4914,9 @@ mod tests {
 
         update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
         assert!(content_texts(&model).contains(&text));
-        assert_eq!(marks(&model), 2);
+        assert_eq!(marks(&model), 3);
         update(&mut model, Msg::SelectTab(0));
-        assert_eq!(marks(&model), 1);
+        assert_eq!(marks(&model), 2);
 
         update(&mut model, Msg::SelectTab(1));
         headset.connection = None;
@@ -5643,28 +5638,101 @@ mod tests {
     }
 
     #[test]
-    fn view_header_shows_connection_and_battery_in_english_and_polish() {
-        for (language, wireless, cable) in [
-            (Language::English, "Wireless receiver · 85%", "Cable · 85%"),
-            (
-                Language::Polish,
-                "Odbiornik bezprzewodowy · 85%",
-                "Kabel · 85%",
-            ),
-        ] {
-            for (connection, expected) in [
-                (mygearpanel_core::Connection::Wireless, wireless),
-                (mygearpanel_core::Connection::Wired, cable),
+    fn view_header_says_the_battery_or_without_one_how_the_device_is_connected() {
+        use mygearpanel_core::Connection::{Wired, Wireless};
+
+        for language in Language::ALL {
+            // The connection, the battery with whether it charges, and what the line under
+            // the name then says. "low" stands for the badge in place of it.
+            for (connection, battery, expected) in [
+                (Some(Wireless), Some((85, false)), "85%"),
+                (Some(Wired), Some((64, true)), "charging"),
+                (Some(Wired), None, "cable"),
+                (Some(Wireless), Some((15, false)), "low"),
+                (None, Some((85, false)), "away"),
+                // While it is away a low level needs no attention.
+                (None, Some((15, false)), "away"),
+                (None, None, "not connected"),
             ] {
-                let mut model = model_with(mouse(Some(connection)));
+                let mut view = mouse(connection);
+                view.battery =
+                    battery.map(|(percent, charging)| Battery::new(percent, charging).unwrap());
+                view.capabilities.battery = battery.is_some();
+                let mut model = model_with(view);
                 model.language = language;
+                let strings = model.strings();
+                let percent = battery.map_or(0, |(percent, _)| percent);
+                let expected = match expected {
+                    "charging" => (strings.battery_level)(percent, true),
+                    "cable" => strings.connection_cable.to_owned(),
+                    "low" => (strings.low_battery_badge)(percent),
+                    "away" => format!(
+                        "{} · {}",
+                        strings.not_connected,
+                        (strings.battery_last)(percent)
+                    ),
+                    "not connected" => strings.not_connected.to_owned(),
+                    level => level.to_owned(),
+                };
 
                 let texts = content_texts(&model);
 
-                assert!(
-                    texts.contains(&expected.to_owned()),
-                    "{expected}: {texts:?}"
-                );
+                // The name, then the line under it.
+                assert_eq!(texts[1], expected, "{connection:?} {battery:?}: {texts:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn view_says_in_the_tab_device_where_the_settings_are_kept() {
+        use crate::sample::{SampleState, devices_in};
+
+        for language in Language::ALL {
+            // The sample, whether it is connected, and who keeps its settings.
+            for (sample, connected, keeper) in [
+                (SampleState::Keyboard, true, Some("keyboard")),
+                // The card has nothing to change, so it is the same while it is away.
+                (SampleState::Keyboard, false, Some("keyboard")),
+                (SampleState::Headset, true, Some("headset")),
+                // One that tells no version of its firmware.
+                (SampleState::HeadsetSimple, true, Some("headset")),
+                (SampleState::Connected, true, None),
+            ] {
+                let mut view = devices_in(sample).remove(0);
+                if !connected {
+                    view.connection = None;
+                }
+                let tabs = tabs_of(&view);
+                let mut model = model_with(view);
+                model.language = language;
+                let strings = model.strings();
+                let kept = keeper.map(|keeper| match keeper {
+                    "headset" => strings.values_kept_by_headset,
+                    _ => strings.values_kept_by_keyboard,
+                });
+                let both = [
+                    strings.values_kept_by_headset,
+                    strings.values_kept_by_keyboard,
+                ];
+
+                for (index, tab) in tabs.into_iter().enumerate() {
+                    model.selected_tab = index;
+                    let texts = content_texts(&model);
+
+                    let said: Vec<&str> = both
+                        .into_iter()
+                        .filter(|kept| texts.iter().any(|text| text.contains(kept)))
+                        .collect();
+                    let expected = kept.filter(|_| tab == DeviceTab::Device);
+                    assert_eq!(said, Vec::from_iter(expected), "{sample:?} {tab:?}");
+                    if expected.is_some() {
+                        // The name of the row, then its value.
+                        let row = texts.windows(2).any(|pair| {
+                            pair[0] == strings.settings && Some(pair[1].as_str()) == expected
+                        });
+                        assert!(row, "{sample:?}: {texts:?}");
+                    }
+                }
             }
         }
     }

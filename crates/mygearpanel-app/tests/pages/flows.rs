@@ -3442,7 +3442,7 @@ fn app_with_wireless_keyboard(state: SampleState, language: Language) -> TestApp
 }
 
 #[test]
-fn wireless_keyboard_has_five_tabs_and_says_how_it_is_connected() {
+fn wireless_keyboard_has_five_tabs_and_says_how_full_its_battery_is() {
     for language in Language::ALL {
         for (state, percent, is_wired) in [
             (SampleState::KeyboardWireless, 36, false),
@@ -3458,8 +3458,8 @@ fn wireless_keyboard_has_five_tabs_and_says_how_it_is_connected() {
                 strings.connection_wireless
             };
             let battery = (strings.battery_level)(percent, is_wired);
-            let kept = strings.values_kept_by_keyboard;
-            assert!(app.shows(&format!("{connection} · {battery} · {kept}")));
+            // The level alone: the connection is in the tab "Device".
+            assert!(app.shows(&battery) && !app.shows(connection));
             // The Lighting tab opens first.
             assert!(app.shows(strings.effect) && !app.shows(strings.keyboard_asleep));
 
@@ -4772,8 +4772,8 @@ fn keyboard_on_bluetooth_shows_its_settings_but_none_can_be_changed() {
 
         let connection = strings.connection_bluetooth;
         let battery = (strings.battery_level)(36, false);
-        let kept = strings.values_kept_by_keyboard;
-        assert!(app.shows(&format!("{connection} · {battery} · {kept}")));
+        // The level alone, as under every name of a device with a battery.
+        assert!(app.shows(&battery) && !app.shows(connection));
         assert!(is_noted(&app) && app.shows("100"));
         assert_eq!(offered_lights(&app), []);
         app.program.advance(Duration::from_secs(1));
@@ -4976,4 +4976,44 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     app.click(strings.lighting);
     assert!(app.shows(strings.take_control));
     assert!(app.shows(strings.lighting_onboard));
+}
+
+#[test]
+fn head_of_a_headset_with_a_low_battery_and_a_muted_microphone_shows_both_badges() {
+    for language in Language::ALL {
+        let state = SampleState::HeadsetAttention;
+        let percent = devices_in(state)[0].battery.expect("a battery").percent;
+        let mut app = app_with_wireless_keyboard(state, language);
+        app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+        let strings = app.strings();
+        let low = (strings.low_battery_badge)(percent);
+        // The one beside the name; the card of the microphone has one of its own.
+        let place = |app: &TestApp, text: &str| {
+            app.painted().calls().iter().find_map(|call| match call {
+                DrawCall::Text {
+                    text: shown, rect, ..
+                } if shown == text => Some(*rect),
+                _ => None,
+            })
+        };
+
+        let badges = [low.as_str(), strings.mic_muted].map(|badge| {
+            place(&app, badge).unwrap_or_else(|| panic!("{badge}: {:?}", app.texts()))
+        });
+
+        assert_eq!(badges[0].y, badges[1].y, "{badges:?}");
+        assert!(badges[0].right() < badges[1].x, "{badges:?}");
+        assert!(badges[1].right() <= WINDOW_MIN_SIZE.width, "{badges:?}");
+        // The level stands in the bar alone.
+        let level = (strings.battery_level)(percent, false);
+        let bar = Theme::dark().metrics.sidebar_width;
+        let painted = app.painted();
+        let levels = painted.calls().iter().filter_map(|call| match call {
+            DrawCall::Text { text, rect, .. } if *text == level => Some(rect.right()),
+            _ => None,
+        });
+        let levels: Vec<f32> = levels.collect();
+        assert!(!levels.is_empty(), "the level in the bar");
+        assert!(levels.iter().all(|&right| right <= bar), "{levels:?}");
+    }
 }

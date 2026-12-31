@@ -93,14 +93,17 @@ pub struct Strings {
     pub battery_not_connected: fn(&str, u8) -> String,
     /// Level of a device that is not connected, after its state: "last 85%".
     pub battery_last: fn(u8) -> String,
+    /// Badge under the name of a device whose battery is low, in place of the level:
+    /// "Low battery, 15%".
+    pub low_battery_badge: fn(u8) -> String,
     /// Note above the settings of a headset that is switched off:
     /// "Turn on the headset to change its settings."
     pub turn_on_headset: &'static str,
     /// Why a headset with several transmitters does not answer, and what helps. It cannot be
     /// told whether it is off or answers another computer.
     pub headset_silent: &'static str,
-    /// Part of the line under the name of a headset: "settings stored in the
-    /// headset".
+    /// Value of the row "Settings" in the tab "Device" of a headset that keeps its settings
+    /// itself: "Stored in the headset".
     pub values_kept_by_headset: &'static str,
     /// Shown on the page of a keyboard that is not connected:
     /// "The keyboard is not connected."
@@ -121,8 +124,7 @@ pub struct Strings {
     /// Shown on the page of a keyboard that restarts after a change of its
     /// polling rate: "The keyboard is restarting…"
     pub keyboard_restarts: &'static str,
-    /// Part of the line under the name of a keyboard that keeps its settings
-    /// itself: "settings stored in the keyboard".
+    /// Value of that row of a keyboard: "Stored in the keyboard".
     pub values_kept_by_keyboard: &'static str,
     /// Second sentence of the explanation of the polling rates of a keyboard:
     /// "After a change the keyboard disconnects for about a second."
@@ -350,8 +352,8 @@ pub struct Strings {
     pub hearing_boost_legacy: &'static str,
     /// Slider for how much the game sounds are amplified: "Strength".
     pub hearing_boost_level: &'static str,
-    /// Beside the title of the microphone card while the microphone is muted:
-    /// "Muted".
+    /// Beside the title of the microphone card, and beside the name of the headset, while
+    /// the microphone is muted: "Muted".
     pub mic_muted: &'static str,
     /// Slider for the sensitivity of the microphone: "Sensitivity".
     pub mic_sensitivity: &'static str,
@@ -746,16 +748,22 @@ pub struct Strings {
     /// Title of the same card of a device that tells versions of its firmware: "Firmware and
     /// connection".
     pub firmware_and_connection: &'static str,
+    /// Title of that card for a device that keeps its settings and tells no version:
+    /// "Connection and settings".
+    pub connection_and_settings: &'static str,
     /// Name of the row with the firmware version of the receiver: "Receiver".
     pub receiver: &'static str,
-    /// Connection of a device through the wireless receiver, under its name:
+    /// Connection of a device through the wireless receiver, on the tab "Device", in the
+    /// hint of the bar and, for a device without a battery level, beside its name:
     /// "Wireless receiver".
     pub connection_wireless: &'static str,
-    /// Connection of a device over Bluetooth, in the bar at the left (at most 76 DIP at 12)
-    /// and under its name: "Bluetooth".
+    /// Connection of a device over Bluetooth, in the bar at the left (at most 76 DIP at 12),
+    /// on the tab "Device" and, for a device without a battery level, beside its name:
+    /// "Bluetooth".
     pub connection_bluetooth: &'static str,
-    /// Connection of a device with a cable, in the bar at the left (at most 76 DIP at 12)
-    /// and under its name: "Cable".
+    /// Connection of a device with a cable, in the bar at the left (at most 76 DIP at 12),
+    /// on the tab "Device" and, for a device without a battery level, beside its name:
+    /// "Cable".
     pub connection_cable: &'static str,
     /// Mouse sensitivity, as a tile caption and a card title: "Sensitivity".
     pub sensitivity: &'static str,

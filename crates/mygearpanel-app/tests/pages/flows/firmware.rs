@@ -25,6 +25,14 @@ fn sample(state: SampleState) -> DeviceView {
     devices_in(state).remove(0)
 }
 
+/// Returns a headset that tells no version and keeps no settings.
+fn keeps_nothing() -> DeviceView {
+    DeviceView {
+        keeps_settings: false,
+        ..sample(SampleState::HeadsetSimple)
+    }
+}
+
 /// Returns every text on the page with its place and color, in the order of
 /// the page.
 fn painted_texts(app: &TestApp) -> Vec<(String, Rect, Color)> {
@@ -43,7 +51,11 @@ fn painted_texts(app: &TestApp) -> Vec<(String, Rect, Color)> {
 /// page.
 fn last_card(app: &TestApp) -> (String, Vec<String>) {
     let strings = app.strings();
-    let titles = [strings.firmware_and_connection, strings.connection];
+    let titles = [
+        strings.firmware_and_connection,
+        strings.connection_and_settings,
+        strings.connection,
+    ];
     let texts: Vec<_> = painted_texts(app).into_iter().map(|it| it.0).collect();
     let title = texts
         .iter()
@@ -99,6 +111,16 @@ fn last_card_has_the_connection_and_the_versions_the_device_tells() {
         ] {
             let app = app_with(&sample(state), language);
             let mut rows = row(strings.connection, connection).to_vec();
+            // Which samples keep their settings is up to them.
+            let kept = match state {
+                SampleState::Connected | SampleState::KeyboardOneColor => None,
+                SampleState::Headset => Some(strings.values_kept_by_headset),
+                _ => Some(strings.values_kept_by_keyboard),
+            };
+            rows.extend(
+                kept.into_iter()
+                    .flat_map(|kept| row(strings.settings, kept)),
+            );
             for (name, value) in std::iter::once(own).chain(receiver) {
                 rows.extend(row(name, value));
             }
@@ -110,10 +132,19 @@ fn last_card_has_the_connection_and_the_versions_the_device_tells() {
 }
 
 #[test]
-fn device_that_tells_no_version_has_the_connection_beside_the_title_alone() {
+fn device_that_tells_no_version_has_rows_only_if_it_keeps_its_settings() {
     for language in Language::ALL {
         let strings = language.strings();
-        let app = app_with(&sample(SampleState::HeadsetSimple), language);
+        let keeps = sample(SampleState::HeadsetSimple);
+        let app = app_with(&keeps, language);
+        let rows = [
+            row(strings.connection, strings.connection_wireless),
+            row(strings.settings, strings.values_kept_by_headset),
+        ];
+        let expected = (strings.connection_and_settings.to_owned(), rows.concat());
+        assert_eq!(last_card(&app), expected);
+
+        let app = app_with(&keeps_nothing(), language);
         let value = vec![strings.connection_wireless.to_owned()];
         let expected = (strings.connection.to_owned(), value);
         assert_eq!(last_card(&app), expected);
@@ -185,7 +216,51 @@ fn connection_row_says_the_same_as_the_header_also_while_the_device_is_away() {
             assert!(header.starts_with(words), "{header}");
             assert_eq!(title, strings.firmware_and_connection);
             assert_eq!(rows[..2], row(strings.connection, words));
-            assert_eq!(rows[3], view.firmware[0].version);
+            assert!(rows.contains(&view.firmware[0].version), "{rows:?}");
+        }
+    }
+}
+
+#[test]
+fn row_of_the_settings_is_there_only_while_the_keyboard_controls_itself() {
+    let silent = DeviceView {
+        tells_firmware: false,
+        firmware: Vec::new(),
+        ..sample(SampleState::Keyboard)
+    };
+    for language in Language::ALL {
+        let strings = language.strings();
+        for (view, title, alone) in [
+            (
+                sample(SampleState::Keyboard),
+                strings.firmware_and_connection,
+                strings.firmware_and_connection,
+            ),
+            // Nothing but the connection is left for the title.
+            (
+                silent.clone(),
+                strings.connection_and_settings,
+                strings.connection,
+            ),
+        ] {
+            let mut app = app_with(&view, language);
+            for (is_controlled, title) in [(false, title), (true, alone), (false, title)] {
+                let change = ControlChange::Enabled(is_controlled);
+                app.worker(Msg::ChangeControl(view.key, change));
+                // Control changes which tabs there are; this one is always the last.
+                let tabs = (0..).take_while(|&tab| app.can_send(&Msg::SelectTab(tab)));
+                if let Some(tab) = tabs.last() {
+                    app.worker(Msg::SelectTab(tab));
+                }
+
+                let (shown, rows) = last_card(&app);
+
+                let has_row = rows
+                    .iter()
+                    .any(|text| text == strings.values_kept_by_keyboard);
+                assert_eq!(has_row, !is_controlled, "{rows:?}");
+                assert_eq!(shown, title, "controlled: {is_controlled}");
+            }
         }
     }
 }
@@ -207,14 +282,20 @@ fn versions_are_as_easy_to_read_while_the_device_is_away() {
 #[test]
 fn values_of_the_card_start_in_one_line() {
     for language in Language::ALL {
-        let app = app_with(&mouse(), language);
+        // A mouse that would keep its settings, for the row of them.
+        let view = DeviceView {
+            keeps_settings: true,
+            ..mouse()
+        };
+        let app = app_with(&view, language);
         let strings = app.strings();
         let texts = painted_texts(&app);
-        let values = [strings.connection_wireless, "32.5.29", "7.2.11"];
+        let kept = strings.values_kept_by_keyboard;
+        let values = [strings.connection_wireless, kept, "32.5.29", "7.2.11"];
         let starts = texts.iter().filter(|it| values.contains(&it.0.as_str()));
         let starts: Vec<f32> = starts.map(|it| it.1.x).collect();
 
-        assert_eq!(starts.len(), 3);
+        assert_eq!(starts.len(), 4);
         assert!(
             starts.iter().all(|&x| (x - starts[0]).abs() < 0.5),
             "{starts:?}"
@@ -244,7 +325,7 @@ fn page_with_the_tab_device_alone_shows_the_card_without_a_row_of_tabs() {
 #[test]
 fn connection_alone_stands_under_the_title_and_in_a_wide_window_beside_it() {
     for language in Language::ALL {
-        let view = sample(SampleState::HeadsetSimple);
+        let view = keeps_nothing();
         let strings = language.strings();
         for (size, is_beside) in [(Size::new(880.0, 1400.0), false), (LARGE_WINDOW, true)] {
             let mut app = app_in(size, &view, false);

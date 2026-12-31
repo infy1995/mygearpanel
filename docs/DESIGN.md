@@ -50,8 +50,7 @@ control has in which state is in [States](#states).
 | | `selected_disabled` | a chosen value, or a switch that is on, that cannot be changed now |
 | In use | `key_assigned`, `key_assigned_hover` | a key of a drawing that has a function (`PartTone::Tinted`), a held key of a `PairScene` that does not arrive. Close to `control`: a sign, bright `text` or a shape carries the meaning |
 | | `mark_quiet` | a mark that stays behind the others: a `LevelChart` while the battery was not used, what is held in a `SpanRow`, the thumb and filled part of a disabled slider or equalizer |
-| Meaning | `success`, `warning`, `danger` | charging or applied; needs attention soon; failed or critical |
-| | `warning_subtle` | the background of a `Badge`, nothing else |
+| Meaning | `success`, `warning`, `danger` | charging or applied; needs attention soon; failed or critical. `warning` also: the fill of a `Badge::warning` |
 | | `failure_surface` | the background of a banner about a failure, the only colored one |
 | | `taskbar_level` | the level in the badge on the taskbar while the battery is neither low nor charging; a neutral level would hide the percent |
 | Focus | `focus` | the ring of the keyboard focus, and the ring or outline of what is picked and shows a color of a device |
@@ -222,19 +221,23 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   either the list scrolls, while Settings stays in place; the chosen device is kept in view.
   Without devices the list has the item "Devices" ("Searching" at the start), which
   leads back to the main page.
-- **Device page**: the device name (`PageTitle`), a muted line with the
-  connection, the battery and, for a device that stores its settings itself,
-  where they are; then the tabs, then the sections. The tab row
+- **Device page**: the device name (`PageTitle`), a muted line with the level
+  of the battery, or with the connection where there is no battery ("not
+  connected · last 85%" while the device is away); then the tabs, then the
+  sections. A low battery stands there as a badge in place of the level, and a
+  muted microphone as a badge beside it. The tab row
   appears only when the device has two or more tabs; a page with one tab has
   no row. A tab stands for the part of the device whose behaviour is changed there.
   "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
   controls it, then what belongs to no part of it, such as the polling rate and the
   sleep time, then the backup. Every device has it, because its last card is always there:
-  "Firmware and connection", with a row for the connection in the words of the header, then
-  one for the version of the device and one for that of its receiver, as muted text. A
+  "Firmware and connection", with a row for the connection, one for where the settings are
+  kept ("Settings", only for a device that stores them itself, and not while MyGearPanel
+  controls it), then one for the version of the device and one for that of its receiver, as muted text. A
   version that is not known has no row and no explanation. One that was read stays while the
   device is away, and also on a connection that tells none (Bluetooth), with the same title.
-  A device whose driver tells no version, and of which none is known, has the card
+  A device whose driver tells no version, and of which none is known, has the same card as
+  "Connection and settings" if it has the row "Settings", else the card
   "Connection": the title and the value alone, without the name of a row. The order of the
   tabs and the tab of every setting are in `device_tabs.rs` alone.
 - **Wide windows**: the content stops growing and stands in the middle of the
@@ -387,7 +390,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which turns white and gets a ring (only above and below while another bar of the row is so near that the ring would hide it); what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it. Both show what was recorded, also of a macro that keeps its keys down until it is pressed again |
 | which of two keys works, now and in an example | `PairScene`: two big keys and a ball on a line below them, which rolls to the one that works; one line says the same in words. It shows what arrives from the keyboard, so it needs no message of the app. The key that works is filled with the accent color, held or in the example; one that is held in vain is only a little lighter |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge`. A bar that shows how much room is taken has the warning color (`ProgressBar::warning`) while something does not fit, and a line beside it says what helps |
-| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) |
+| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device: `Badge::warning`, filled with `warning`, without a sign, for a low battery; `Badge::quiet`, a sign in `warning` on `control`, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) |
 | a state that only the device can change (Snap Tap is on or off) | `Icon` and `Label` at the end of the row of the title, without a background, so that nobody takes it for a switch; the line below says which key changes it |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
 | a glyph next to text | `Icon` |
@@ -489,7 +492,6 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `success` | `7CCB5C` |
 | `warning` | `F0B840` |
 | `danger` | `FF8078` |
-| `warning_subtle` | `F0B84024` |
 | `failure_surface` | `483639` |
 | `track` | `4A525B` |
 | `scroll_bar` | `7F8994` |
