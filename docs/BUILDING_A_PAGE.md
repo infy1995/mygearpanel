@@ -80,8 +80,8 @@ setting of a part that has a tab goes on that tab: then follow
      `scripts/screenshots.ps1`, `scripts/readme-screenshots.ps1`.
 5. Add a page for it to `scripts/screenshots.ps1`.
 
-The notice of a device that is away needs nothing: `notice` covers every tab.
-Check that its text is true for the new one.
+What the page of a device that is away says needs nothing: `silence` and `notice` cover
+every tab. Check that the text is true for the new one.
 
 ### New setting on a tab
 
@@ -202,7 +202,7 @@ inside is in its doc comment.
 | moving between devices and Settings | `NavItem` in the `Sidebar` | `app.rs` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text | `app.rs` |
 | a problem that concerns the whole app or a device | `Banner`, with a way to dismiss it. It stands where [Frame of a page](#frame-of-a-page) says. A failure of a device shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices and on the page without devices | `device_page.rs` |
-| why the settings cannot be changed now | `Banner::warning`, or the calm `Banner::note` for what is usual (a wireless keyboard that sleeps, or one that does not tell its color) | `device_page.rs`, `stored_light_page.rs` |
+| why the settings cannot be changed now | `Banner::warning`, or the calm `Banner::note` for what is usual (a keyboard on Bluetooth, or one that does not tell its color); one short line. What happens many times a day (a wireless keyboard sleeps, a headset is off) stands in the head in place of a notice: `PageHead::state` with its `shorter` forms, and the whole reason behind `PageHead::help` | `device_page.rs`, `stored_light_page.rs` |
 | something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on | `stored_light_page.rs` |
 | a state that needs attention but is no failure | `Badge`: beside the title with `Group::badge`, or beside the name of the device with `PageHead::badge`: `Badge::warning`, filled, without a sign, for a low battery; `Badge::quiet`, a sign in the warning color, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) | `device_page.rs`, `headset_page.rs`, `app.rs` |
 
@@ -213,12 +213,12 @@ A page shows every state that its device can be in. None of them hides the page.
 | State | What the page does | Where it comes from | Sample |
 | ----- | ------------------ | ------------------- | ------ |
 | connected | everything works | - | `connected` |
-| not connected | keeps the last values, controls disabled, a notice says why | `notice` in `device_page.rs` | `not-connected`, `headset-off` |
-| restarting | as not connected | `notice` in `device_page.rs` | - |
+| not connected | keeps the last values, controls disabled, a notice says why in one line; a wireless keyboard or a headset says it in the head, with the whole reason behind its help button; a tab without groups, because nothing was read yet, shows the reason too | `notice` and `silence` in `device_page.rs` | `not-connected`, `keyboard-away`; `keyboard-asleep`, `headset-off` |
+| restarting | as not connected, but only the head and the bar say it | `connection_text` in `mouse_page.rs` | `keyboard-restarting` |
 | no settings on this connection | values stay, controls disabled, a note says why | `DeviceView::can_change`, `notice` | `keyboard-light-bluetooth` |
-| the program of its vendor runs | a banner; "In use" for a device that stores its settings itself and is away | `vendor_app_texts`, `is_in_use` in `app.rs` | - |
+| the program of its vendor runs | a banner; "In use" for a device that stores its settings itself and is away | `vendor_app_texts`, `is_in_use` in `app.rs` | `keyboard-in-use` |
 | a change failed | a banner with "Dismiss" on its page, "Error" in the bar | `device_page::banners` | `failure` |
-| a file is damaged or was not saved | a banner with "Dismiss" | `device_page::banners` | - |
+| a file is damaged or was not saved | a banner with "Dismiss" | `device_page::banners` | `keyboard-messages` (with a failure) |
 | a value is not known | nothing is chosen, or the row or group is left out; never a made-up value | the group | `keyboard-light-unknown` |
 | not supported | the group or tab is left out | `has_tab` in `device_tabs.rs`, the group | `headset-simple` |
 | no device, or the search runs | the head "Devices" and one card | `empty_devices_card` in `app.rs` | - |

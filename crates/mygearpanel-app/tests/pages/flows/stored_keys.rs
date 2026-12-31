@@ -655,7 +655,7 @@ fn key_colors_that_cannot_be_changed_are_only_shown() {
     };
     let strings = Language::English.strings();
     for (view, notice, has_groups) in [
-        (asleep, Some(strings.keyboard_asleep), true),
+        (asleep, None, true),
         (on_bluetooth, Some(strings.keyboard_on_bluetooth), false),
         (not_read, None, true),
     ] {

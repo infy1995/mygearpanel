@@ -250,7 +250,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Device page**: the head and the tabs, then the panel with the options
   ([parts](BUILDING_A_PAGE.md#frame-of-a-page)). The state beside the name is the
   level of the battery, or the connection where there is no battery ("not
-  connected · last 85%" while the device is away). A low battery stands there as a
+  connected · last 85%" while the device is away). A wireless keyboard or a headset that does
+  not answer, which happens many times a day, says so there with what helps ("Not answering ·
+  last 36% · press any key") and has the whole reason behind a help button right after it
+  (`PageHead::help`), so nothing below the head moves when it falls asleep or wakes. Where
+  the room ends the level goes first, then what helps (`PageHead::shorter`). A low battery stands there as a
   badge in place of the level, and a muted microphone as a badge beside it. The tab row
   appears only when the device has two or more tabs; a page with one tab has
   no row. A tab stands for the part of the device whose behaviour is changed there. How
@@ -304,6 +308,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   `radii.medium`, 10 inside above and below and `spacing.m` at the sides, 20 below it, and
   is at most `content_max_width` wide. Its action stands beside the text; where the text
   would get narrower than 180, below it, `spacing.s` apart.
+- **A notice about the device** is for what is rare and needs the user: the cable or the
+  receiver is missing, or the settings cannot be changed on Bluetooth. It takes one line in the
+  smallest window, so the first control stays in view: what is wrong and what helps.
 - **Wide windows**: the content stops growing and stands in the middle of the room beside the
   bar; what is beside it stays empty. A page without a device stops at `content_max_width`
   (`Element::content_width`), a device by the rules of its workbench.
@@ -449,9 +456,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   same while the device is not connected. It stands last, only before the "Device"
   tab. Its first group always has the same lines (a large text, a note, the chart, two
   facts), so nothing moves when the battery starts to charge or the device goes away.
-  There are two exceptions, both for a keyboard that is not connected: a notice above
-  the groups says why and moves them down, and one whose battery was never read has no
-  first group. Every number was measured on this computer; until then the group says how
+  The one exception is a keyboard on Bluetooth: a note above the groups, which moves them
+  down, says that charging is not told there. Every number was measured on this computer; until then the group says how
   much of it is done. The group with the last charges is there once one of them is over.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between the items of the bar; `S`

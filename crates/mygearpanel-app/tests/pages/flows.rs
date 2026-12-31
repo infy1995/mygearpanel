@@ -69,6 +69,7 @@ mod macro_correction;
 mod macro_playback;
 mod macro_replay;
 mod mouse_buttons;
+mod notices;
 mod picked_key;
 mod profiles;
 mod programmed_keys;
@@ -587,7 +588,7 @@ fn devices_with_the_same_short_name_have_a_number_in_the_bar_the_hint_and_the_ti
         assert!(app.shows(title), "{title} is the title of the page");
     }
 
-    // The message about the second one keeps the number when it leaves, the first one needs
+    // The message about the second one has the number when it leaves, the first one needs
     // none any more.
     app.worker(Msg::ApplyFailed(DeviceFailure {
         device: second.key,
@@ -599,7 +600,7 @@ fn devices_with_the_same_short_name_have_a_number_in_the_bar_the_hint_and_the_ti
             .iter()
             .any(|text| text.starts_with("PRO X SUPERLIGHT 2 DEX (2): "))
     };
-    assert!(tells(&app));
+    assert!(!tells(&app), "its own page needs no name");
     app.worker(Msg::DevicesChanged(vec![mouse()]));
     assert!(tells(&app));
     assert_eq!(bar_texts(&app, 0), ["Superlight 2", "85%"]);
@@ -1043,8 +1044,7 @@ fn dismissing_a_problem_removes_the_banner() {
     let mut app = app_with_mouse();
     let strings = app.strings();
     let text = format!(
-        "{}: {} {}",
-        mouse().info.name,
+        "{} {}",
         (strings.failure_apply)(strings.setting_polling_rate),
         strings.reason_timed_out
     );
@@ -1156,13 +1156,13 @@ fn focus_stays_on_its_control_when_a_banner_comes_and_goes() {
 }
 
 #[test]
-fn scroll_and_focus_stay_when_the_notice_comes_and_goes() {
+fn scroll_and_focus_stay_when_a_keyboard_falls_asleep_and_wakes() {
     let keyboard = devices_in(SampleState::KeyboardLight);
     let asleep = DeviceView {
         connection: None,
         ..keyboard[0].clone()
     };
-    let hint = TestApp::new(Vec::new()).strings().keyboard_asleep;
+    let helps = Language::English.strings().press_any_key;
     let mut app = TestApp::new(keyboard.clone());
     app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
     let keys = Msg::SelectTab(1);
@@ -1178,7 +1178,7 @@ fn scroll_and_focus_stay_when_the_notice_comes_and_goes() {
     for (devices, is_away) in [(vec![asleep], true), (keyboard, false)] {
         app.worker(Msg::DevicesChanged(devices));
 
-        assert_eq!(app.shows(hint), is_away);
+        assert_eq!(says_silent(&app, helps), is_away);
         assert_eq!(app.program.scrolls(), scrolls);
         let root = app.program.root();
         let mut controls = root.clickable_ids().into_iter();
@@ -3178,10 +3178,18 @@ fn keyboard_sleep_cannot_be_changed_while_the_keyboard_is_away() {
         let strings = app.strings();
         app.click(strings.device);
 
-        assert!(app.shows(strings.sleep) && app.shows(strings.keyboard_asleep));
+        assert!(app.shows(strings.sleep) && says_silent(&app, strings.press_any_key));
         assert_eq!(app.clickables(strings.sleep), []);
         assert_eq!(app.sliders(), Vec::new());
     }
+}
+
+/// Returns whether the head says that the device does not answer, and then `what_helps`.
+fn says_silent(app: &TestApp, what_helps: &str) -> bool {
+    let start = app.strings().not_answering;
+    let texts = app.texts();
+    let mut state = texts.iter().filter(|text| text.starts_with(start));
+    state.any(|text| text.ends_with(what_helps))
 }
 
 /// Returns the app with the wireless keyboard in `state`, on its first tab.
@@ -3215,13 +3223,13 @@ fn wireless_keyboard_has_five_tabs_and_says_how_full_its_battery_is() {
             // The level alone: the connection is in the tab "Device".
             assert!(app.shows(&battery) && !app.shows(connection));
             // The Lighting tab opens first.
-            assert!(app.shows(strings.effect) && !app.shows(strings.keyboard_asleep));
+            assert!(app.shows(strings.effect) && !says_silent(&app, strings.press_any_key));
 
             app.click(strings.battery);
-            assert!(app.shows(strings.time_left) && !app.shows(strings.keyboard_asleep));
+            assert!(app.shows(strings.time_left) && !says_silent(&app, strings.press_any_key));
 
             app.click(strings.device);
-            assert!(app.shows(strings.sleep) && !app.shows(strings.keyboard_asleep));
+            assert!(app.shows(strings.sleep) && !says_silent(&app, strings.press_any_key));
             // The sleep time.
             assert_eq!(app.sliders().len(), 1);
         }
@@ -3252,15 +3260,16 @@ fn sleeping_keyboard_says_so_on_every_tab_and_keeps_what_it_said_last() {
         let strings = app.strings();
 
         let last = (strings.battery_last)(36);
-        assert!(app.shows(&format!("{} · {last}", strings.not_connected)));
-        assert!(app.shows(strings.keyboard_asleep) && app.shows(strings.effect));
+        let (state, helps) = (strings.not_answering, strings.press_any_key);
+        assert!(app.shows(&format!("{state} · {last} · {helps}")));
+        assert!(says_silent(&app, strings.press_any_key) && app.shows(strings.effect));
 
         app.click(strings.battery);
-        assert!(app.shows(strings.keyboard_asleep));
+        assert!(says_silent(&app, strings.press_any_key));
         assert!(app.shows(strings.time_left) && app.shows(&last));
 
         app.click(strings.device);
-        assert!(app.shows(strings.keyboard_asleep) && !app.shows(strings.connect_keyboard));
+        assert!(says_silent(&app, strings.press_any_key) && !app.shows(strings.connect_keyboard));
         assert!(app.shows(strings.sleep) && app.shows("3"));
         assert_eq!(app.sliders(), Vec::new());
         assert_eq!(app.clickables(strings.sleep), []);
@@ -3287,33 +3296,33 @@ fn sleeping_keyboard_is_no_warning() {
 }
 
 #[test]
-fn keyboard_that_was_never_read_shows_the_notice_and_no_empty_card() {
+fn keyboard_that_was_never_read_says_that_it_is_silent_on_every_tab() {
     let mut app = TestApp::new(vec![keyboard_never_read()]);
     let strings = app.strings();
     let key = keyboard_never_read().key;
 
     // Of its light one sees what there is to choose, but nothing can be sent.
-    assert!(app.shows(strings.keyboard_asleep) && app.shows(strings.effect));
+    assert!(says_silent(&app, strings.press_any_key) && app.shows(strings.effect));
     assert_eq!(offered_lights(&app), []);
 
     app.click(strings.battery);
-    assert!(app.shows(strings.keyboard_asleep) && !app.shows(strings.time_left));
+    assert!(says_silent(&app, strings.press_any_key) && app.shows(strings.time_left));
     // What the app does with the battery can be chosen before.
     assert!(app.can_send(&Msg::SetLowBattery(key, 15)));
 
     app.click(strings.device);
-    assert!(app.shows(strings.keyboard_asleep) && !app.shows(strings.sleep));
+    assert!(says_silent(&app, strings.press_any_key) && !app.shows(strings.sleep));
 
     // The days before are known from the last run of the app.
     app.click(strings.battery);
     for msg in steps_in(SampleState::KeyboardAsleep) {
         app.worker(msg);
     }
-    assert!(app.shows(strings.keyboard_asleep) && app.shows(strings.time_left));
+    assert!(says_silent(&app, strings.press_any_key) && app.shows(strings.time_left));
 }
 
 #[test]
-fn notice_of_a_sleeping_keyboard_is_only_for_one_with_a_battery() {
+fn only_a_keyboard_with_a_battery_says_that_a_key_wakes_it() {
     let away = |mut view: DeviceView| {
         view.connection = None;
         view
@@ -3324,14 +3333,14 @@ fn notice_of_a_sleeping_keyboard_is_only_for_one_with_a_battery() {
     for tab in 0..3 {
         app.worker(Msg::SelectTab(tab));
         assert!(app.shows(strings.connect_keyboard), "{tab}");
-        assert!(!app.shows(strings.keyboard_asleep), "{tab}");
+        assert!(!says_silent(&app, strings.press_any_key), "{tab}");
     }
 
     let mut app = TestApp::new(vec![away(mouse())]);
     assert!(app.shows(strings.not_connected_hint));
     app.click(strings.battery);
     assert!(app.shows(strings.time_left) && !app.shows(strings.not_connected_hint));
-    assert!(!app.shows(strings.keyboard_asleep));
+    assert!(!says_silent(&app, strings.press_any_key));
 }
 
 #[test]
@@ -4390,7 +4399,7 @@ fn stored_light_of_a_sleeping_keyboard_is_shown_and_cannot_be_changed() {
         let mut app = TestApp::new(vec![keyboard]);
         let strings = app.strings();
 
-        assert!(app.shows(strings.keyboard_asleep) && app.shows("75"));
+        assert!(says_silent(&app, strings.press_any_key) && app.shows("75"));
         assert!(!app.shows(strings.stored_color_unknown));
         assert_eq!(offered_lights(&app), []);
         app.program.advance(Duration::from_secs(1));
@@ -4436,7 +4445,7 @@ fn keyboard_asleep_on_bluetooth_says_only_that_it_sleeps() {
 
     for tab in [strings.lighting, strings.battery, strings.device] {
         app.click(tab);
-        assert!(app.shows(strings.keyboard_asleep));
+        assert!(says_silent(&app, strings.press_any_key));
         assert!(!app.shows(strings.charging_not_told));
         assert!(!app.shows(strings.keyboard_on_bluetooth));
     }

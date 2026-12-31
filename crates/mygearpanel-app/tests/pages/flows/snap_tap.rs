@@ -694,15 +694,12 @@ fn pair_that_cannot_be_changed_is_only_shown() {
         let strings = app.strings();
         let mut view = keyboard();
         change(&mut view);
-        let notice = if view.connection.is_some() {
-            strings.keyboard_on_bluetooth
-        } else {
-            strings.keyboard_asleep
-        };
+        let is_away = view.connection.is_none();
 
         app.worker(Msg::DevicesChanged(vec![view]));
 
-        assert!(app.shows(notice));
+        assert_eq!(says_silent(&app, strings.press_any_key), is_away);
+        assert_eq!(app.shows(strings.keyboard_on_bluetooth), !is_away);
         assert!(app.shows(&(strings.key_pair)("A", "D")) && !has_button(&app, "A", "D"));
         for text in [
             strings.pair_neither,

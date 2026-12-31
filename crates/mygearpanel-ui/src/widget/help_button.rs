@@ -86,9 +86,16 @@ pub(super) struct HelpFace {
     pub sign: Glyph,
 }
 
+impl HelpFace {
+    /// Returns how wide and how high the button is.
+    pub(super) fn side(theme: &Theme) -> f32 {
+        theme.metrics.icon_size + 2.0 * theme.spacing.xs
+    }
+}
+
 impl Draw for HelpFace {
     fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let side = theme.metrics.icon_size + 2.0 * theme.spacing.xs;
+        let side = Self::side(theme);
         Size::new(side, side)
     }
 
