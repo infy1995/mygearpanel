@@ -1188,8 +1188,13 @@ fn forget_color(model: &mut Model) {
     model.blend = BlendEdit::default();
 }
 
-/// Shows `page` without what was open on the last one.
+/// Shows `page` without what was open on the last one. Another page gives up a key that is
+/// being chosen and a begun pair of keys, as another tab does.
 fn show_page(model: &mut Model, page: Page) -> Effect {
+    if model.page != page {
+        model.key_editor.choose(false);
+        model.pair_pick.give_up();
+    }
     model.page = page;
     close_what_is_open(model);
     read_start_block(model)
