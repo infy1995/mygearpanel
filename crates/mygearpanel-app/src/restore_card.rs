@@ -291,10 +291,14 @@ fn notes(restore: &RestoreView, strings: &Strings) -> Vec<String> {
 
 fn note_row(note: &str) -> Element<Msg> {
     Element::row(vec![
-        Icon::new(Glyph::INFO).tone(IconTone::Muted).into(),
+        Icon::new(Glyph::INFO)
+            .tone(IconTone::Muted)
+            .on_first_line()
+            .into(),
         muted(note).width(Length::Fill),
     ])
     .spacing(Space::S)
+    .align(Align::Start)
 }
 
 /// Returns the line that says how far the restore is. It `has_exceptions` if the notes tell

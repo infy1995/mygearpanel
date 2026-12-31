@@ -3,7 +3,7 @@
 use crate::canvas::{Canvas, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
-use crate::theme::{Color, Glyph, Theme};
+use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// Which color an [`Icon`] has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -41,6 +41,7 @@ pub struct Icon {
     glyph: Glyph,
     tone: IconTone,
     large: bool,
+    is_on_first_line: bool,
 }
 
 impl Icon {
@@ -51,7 +52,16 @@ impl Icon {
             glyph,
             tone: IconTone::Normal,
             large: false,
+            is_on_first_line: false,
         }
+    }
+
+    /// Returns the icon as high as a line of body text, to stand on the first line of a text
+    /// beside it.
+    #[must_use]
+    pub const fn on_first_line(mut self) -> Self {
+        self.is_on_first_line = true;
+        self
     }
 
     /// Returns the icon in the larger size used for stand-alone icons.
@@ -78,9 +88,14 @@ impl Icon {
 }
 
 impl Draw for Icon {
-    fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+    fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let size = self.size(theme);
-        Size::new(size, size)
+        if !self.is_on_first_line {
+            return Size::new(size, size);
+        }
+        let body = theme.text_style(TextRole::Body);
+        let line = text.measure_text("A", &body, f32::INFINITY).height;
+        Size::new(size, line.max(size))
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {

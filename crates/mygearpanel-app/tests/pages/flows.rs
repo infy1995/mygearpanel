@@ -2993,6 +2993,27 @@ fn set_sleep(time: SleepTime) -> Vec<Effect> {
 }
 
 #[test]
+fn keyboard_that_never_sleeps_says_so_where_its_slider_would_stand() {
+    let middle_of = |time, text: fn(&Strings) -> &'static str| {
+        let app = app_with_sleep_time(time);
+        let text = text(app.strings());
+        let painted = app.painted();
+        let found = painted.calls().iter().find_map(|call| match call {
+            DrawCall::Text {
+                text: shown, rect, ..
+            } if shown == text => Some(rect.center().y),
+            _ => None,
+        });
+        found.expect("the text is painted")
+    };
+
+    let slider = middle_of(sleep_after(30), |strings| strings.sleep_after);
+    let hint = middle_of(SleepTime::NEVER, |strings| strings.sleep_never_hint);
+
+    assert!((hint - slider).abs() < 0.01, "{hint} {slider}");
+}
+
+#[test]
 fn keyboard_sleep_takes_every_minute_from_1_to_30_in_the_field() {
     let mut app = app_with_sleep_time(sleep_after(30));
 

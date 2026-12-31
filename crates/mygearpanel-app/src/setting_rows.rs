@@ -322,11 +322,14 @@ pub(crate) fn with_help(
 /// Returns a warning about the value chosen above it.
 pub(crate) fn warning(text: &str) -> Element<Msg> {
     Element::row(vec![
-        Icon::new(Glyph::WARNING).tone(IconTone::Warning).into(),
+        Icon::new(Glyph::WARNING)
+            .tone(IconTone::Warning)
+            .on_first_line()
+            .into(),
         Element::from(Label::new(text).role(TextRole::Warning)).width(Length::Fill),
     ])
     .spacing(Space::S)
-    .align(Align::Center)
+    .align(Align::Start)
     .width(Length::Fill)
 }
 

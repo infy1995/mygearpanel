@@ -73,11 +73,15 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
             BannerTone::Warning => (Glyph::WARNING, IconTone::Warning, SurfaceTone::Message),
             BannerTone::Danger => (Glyph::ERROR, IconTone::Danger, SurfaceTone::Danger),
         };
-        let mut children = vec![
-            Icon::new(glyph).tone(icon_tone).into(),
-            Element::from(Label::new(banner.text)).width(Length::Fill),
-        ];
-        children.extend(banner.action.map(Element::from));
+        let sign = Icon::new(glyph).tone(icon_tone).on_first_line().into();
+        let words = Self::from(Label::new(banner.text)).width(Length::Fill);
+        // The sign stays with the first line of the text, the action in the middle of both.
+        let said = Self::row(vec![sign, words])
+            .spacing(Space::M)
+            .align(Align::Start)
+            .width(Length::Fill);
+        let mut children = vec![said];
+        children.extend(banner.action.map(Self::from));
         Self::row(children)
             .padding(Space::L, Space::M)
             .spacing(Space::M)
@@ -146,7 +150,7 @@ mod tests {
             canvas.fill_colors(),
             [theme.colors.control, theme.colors.accent]
         );
-        let button = element.children()[2].rect().center();
+        let button = element.children()[1].rect().center();
         assert_eq!(message_at(&element, button), Some(7));
         assert_eq!(message_at(&element, Point::new(5.0, 5.0)), None);
     }
@@ -158,9 +162,33 @@ mod tests {
             Size::new(400.0, 40.0),
             None,
         );
-        let action = element.children()[2].rect().center();
+        let action = element.children()[1].rect().center();
 
         assert_eq!(message_at(&element, action), Some(7));
         assert_eq!(message_at(&element, Point::new(5.0, 5.0)), None);
+    }
+
+    #[test]
+    fn banner_sign_stands_on_the_first_line_of_its_text() {
+        let text = "Colors wait until this app controls the keyboard, which it does not do now";
+
+        let (_, canvas) = render(Banner::<u8>::warning(text), Size::new(240.0, 400.0), None);
+
+        let calls = canvas.calls().iter();
+        let sign = calls.clone().find_map(|call| match call {
+            DrawCall::Icon { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        let words = calls.clone().find_map(|call| match call {
+            DrawCall::Text { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        let (sign, words) = (sign.unwrap(), words.unwrap());
+        assert!(words.height > 2.0 * sign.height, "{words:?} {sign:?}");
+        // The test canvas makes a line 17.5 high.
+        assert!(
+            (sign.center().y - words.y - 8.75).abs() < 0.01,
+            "{sign:?} {words:?}"
+        );
     }
 }
