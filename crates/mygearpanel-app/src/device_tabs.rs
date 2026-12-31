@@ -24,7 +24,7 @@ pub enum DeviceTab {
     Buttons,
     /// RGB lighting and brightness.
     Lighting,
-    /// The G keys and the control wheel of a keyboard.
+    /// What the keys and the control wheel of a keyboard do, and how all of them react.
     Keys,
     /// The pairs of keys of a keyboard of which not both work.
     SnapTap,
@@ -86,7 +86,8 @@ pub(crate) const fn tab_of(kind: SettingKind) -> DeviceTab {
         SettingKind::Lighting | SettingKind::Brightness | SettingKind::StoredLight => {
             DeviceTab::Lighting
         }
-        SettingKind::PollingRate | SettingKind::Sleep | SettingKind::Debounce => DeviceTab::Device,
+        SettingKind::Debounce => DeviceTab::Keys,
+        SettingKind::PollingRate | SettingKind::Sleep => DeviceTab::Device,
         SettingKind::Headset(kind) => tab_of_headset(kind),
     }
 }
@@ -133,7 +134,9 @@ fn has_tab(view: &DeviceView, tab: DeviceTab) -> bool {
         DeviceTab::Sensor => has_setting_on(view, tab) || view.info.kind == DeviceKind::Mouse,
         DeviceTab::Lighting => has_lighting(view),
         DeviceTab::Keys => {
-            view.control.is_some_and(|can| can.keys) || stored_keys_of(view).is_some()
+            view.control.is_some_and(|can| can.keys)
+                || stored_keys_of(view).is_some()
+                || has_setting_on(view, tab)
         }
         DeviceTab::SnapTap => pairs_layout(view).is_some(),
         DeviceTab::Display => view.capabilities.oled.is_some(),

@@ -3197,8 +3197,8 @@ fn wireless_keyboard_has_five_tabs_and_says_how_full_its_battery_is() {
 
             app.click(strings.device);
             assert!(app.shows(strings.sleep) && !app.shows(strings.keyboard_asleep));
-            // The sleep time and the debounce level.
-            assert_eq!(app.sliders().len(), 2);
+            // The sleep time.
+            assert_eq!(app.sliders().len(), 1);
         }
     }
 }

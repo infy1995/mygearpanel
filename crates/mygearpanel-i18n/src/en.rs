@@ -105,6 +105,7 @@ pub(crate) const EN: Strings = Strings {
     left_arrow_key: "Left arrow",
     right_arrow_key: "Right arrow",
     debounce: "Debounce",
+    debounce_of_all_keys: "Debounce (whole keyboard)",
     debounce_help: "A worn switch can report one press twice. A higher level is meant to filter \
                     that, but keys may react a little later. The levels are those of the maker; \
                     no difference could be measured on short taps.",

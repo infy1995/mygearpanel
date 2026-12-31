@@ -233,8 +233,11 @@ pub struct Strings {
     pub left_arrow_key: &'static str,
     /// "Right arrow".
     pub right_arrow_key: &'static str,
-    /// Title of the card with the level that filters double presses: "Debounce".
+    /// The level that filters double presses, in the backup of a keyboard: "Debounce".
     pub debounce: &'static str,
+    /// Title of the group with that level, among what single keys do: "Debounce (whole
+    /// keyboard)".
+    pub debounce_of_all_keys: &'static str,
     /// What the levels of the filter do.
     pub debounce_help: &'static str,
     /// Title of the card about the backup of a device: "Backup of the settings".

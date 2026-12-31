@@ -1,23 +1,24 @@
-//! How a keyboard filters double presses: a card on the tab "Device".
+//! How a keyboard filters double presses: the last group on the tab "Keys".
 
-use mygearpanel_core::DebounceLevel;
+use mygearpanel_core::{DebounceLevel, KeyLayer};
 
 use super::colors::{press, release};
+use super::stored_macros::place;
 use super::*;
 
-/// The place of the tab "Device".
-const DEVICE_TAB: usize = 4;
+/// The place of the tab "Keys".
+const KEYS_TAB: usize = 1;
 
 /// Returns a keyboard with levels.
 fn keyboard() -> DeviceView {
-    devices_in(SampleState::KeyboardSnapTap).remove(0)
+    devices_in(SampleState::KeyboardKeys).remove(0)
 }
 
 /// Starts the app on the tab of `keyboard`, in a window where nothing has to be
 /// scrolled.
 fn app_with(keyboard: &DeviceView) -> TestApp {
     let mut app = app_in(LARGE_WINDOW, keyboard, false);
-    app.worker(Msg::SelectTab(DEVICE_TAB));
+    app.worker(Msg::SelectTab(KEYS_TAB));
     app.effects();
     app
 }
@@ -118,22 +119,97 @@ fn debounce_of_a_keyboard_that_takes_no_settings_is_only_shown() {
 
     for view in [asleep, on_bluetooth] {
         let app = app_with(&view);
-        assert!(app.shows(app.strings().debounce));
+        assert!(app.shows(app.strings().debounce_of_all_keys));
         assert_eq!(levels(&app), None);
     }
 }
 
 #[test]
-fn levels_have_their_card_only_when_the_keyboard_has_them() {
+fn levels_have_their_group_only_when_the_keyboard_has_them() {
     let shown = |levels| {
         let mut view = keyboard();
         view.capabilities.debounce_levels = levels;
         view.supported.clear();
         let mut app = app_with(&view);
         let strings = app.strings();
-        app.click(strings.device);
-        app.shows(strings.debounce)
+        app.click(strings.keys);
+        app.shows(strings.debounce_of_all_keys)
     };
 
     assert!(shown(Some(5)) && !shown(None));
+}
+
+/// Tells whether nothing that can be used stands below the levels.
+fn is_last(app: &TestApp) -> bool {
+    let options = app.program.root().regions().pop().expect("the options");
+    let title = place(app, app.strings().debounce_of_all_keys);
+    let ids = options.clickable_ids().into_iter();
+    let below = ids.filter(|&id| options.find(id).unwrap().rect().y > title.bottom());
+    below.eq(levels(app))
+}
+
+#[test]
+fn debounce_stands_last_with_the_keys_whatever_is_open_there() {
+    for state in SampleState::ALL {
+        let keyboard = &devices_in(state)[0];
+        if keyboard.capabilities.debounce_levels.is_none() {
+            continue;
+        }
+        let mut app = app_with(keyboard);
+        for step in steps_in(state) {
+            app.worker(step);
+        }
+        app.worker(Msg::SelectTab(KEYS_TAB));
+        app.program.resize(LARGE_WINDOW, &mut app.canvas);
+        let strings = app.strings();
+        let has_fn = app.model().key_editor.layer() == KeyLayer::WithFn;
+        let shown = app.shows(strings.debounce_of_all_keys);
+        assert_eq!(shown, !has_fn, "{state:?}");
+        assert!(!shown || is_last(&app), "{state:?}");
+
+        app.click(strings.device);
+        assert!(!app.shows(strings.debounce_of_all_keys), "{state:?}");
+    }
+}
+
+#[test]
+fn debounce_is_not_there_with_what_the_keys_do_with_fn() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    assert!(app.shows(strings.debounce_of_all_keys));
+
+    app.click(strings.layer_with_fn);
+    assert!(!app.shows(strings.debounce_of_all_keys));
+    app.click(strings.layer_plain);
+    assert!(app.shows(strings.debounce_of_all_keys));
+}
+
+#[test]
+fn keyboard_with_debounce_alone_has_it_on_its_tab_with_the_keys() {
+    let mut view = keyboard();
+    view.capabilities.stored_keys = None;
+    view.capabilities.key_pairs = None;
+    let mut lights_alone = view.clone();
+    lights_alone.control = Some(LIGHTS_ALONE);
+    for view in [view, lights_alone] {
+        let mut app = app_with(&view);
+        let strings = app.strings();
+        app.click(strings.keys);
+
+        assert!(app.shows(strings.debounce_of_all_keys));
+        assert!(!app.shows(strings.take_control), "nothing to take over");
+        assert!(levels(&app).is_some() && is_last(&app));
+    }
+}
+
+#[test]
+fn keyboard_that_can_be_taken_over_offers_that_above_its_debounce() {
+    let mut view = keyboard();
+    view.capabilities.stored_keys = None;
+    view.control = Some(EVERYTHING);
+    let app = app_with(&view);
+    let strings = app.strings();
+
+    assert!(app.shows(strings.take_control));
+    assert!(levels(&app).is_some() && is_last(&app));
 }

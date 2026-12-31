@@ -253,7 +253,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   connected · last 85%" while the device is away). A low battery stands there as a
   badge in place of the level, and a muted microphone as a badge beside it. The tab row
   appears only when the device has two or more tabs; a page with one tab has
-  no row. A tab stands for the part of the device whose behaviour is changed there.
+  no row. A tab stands for the part of the device whose behaviour is changed there. How
+  strictly a keyboard filters double presses belongs to its keys: it is the last group on
+  "Keys", whose title says that it is for the whole keyboard, and is not there on the layer
+  with Fn.
   "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
   controls it, then what belongs to no part of it, such as the polling rate and the
   sleep time, then the backup. Every device has it, because its last group is always there:

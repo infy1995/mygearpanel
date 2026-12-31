@@ -109,6 +109,7 @@ pub(crate) const PL: Strings = Strings {
     left_arrow_key: "Strzałka w lewo",
     right_arrow_key: "Strzałka w prawo",
     debounce: "Filtr drgań",
+    debounce_of_all_keys: "Filtr drgań całej klawiatury",
     debounce_help: "Zużyty przełącznik może zgłosić jedno naciśnięcie dwa razy. Wyższy poziom ma \
                     to odfiltrować, ale klawisze mogą reagować odrobinę później. Poziomy ustalił \
                     producent; przy krótkich naciśnięciach nie udało się zmierzyć różnicy.",

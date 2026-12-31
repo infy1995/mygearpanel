@@ -9,19 +9,21 @@ use std::ops::Range;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    KeyLayer, KeyWork, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName, PlayCount,
+    DebounceLevel, KeyLayer, KeyWork, KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName,
+    PlayCount, Setting,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Button, ChoiceButton, Choices, Group, Icon, IconTone, KeyCaps, Label, MapPart, MapSign,
-    NumberField, PartTone, ProgressBar, Switch, Tile, Tiles,
+    NumberField, PartTone, ProgressBar, Steps, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
 use crate::device_page::TabContent;
+use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::{
@@ -29,7 +31,7 @@ use crate::keyboard_page::{
 };
 use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
-use crate::setting_rows::{muted, named_row, short_rows, titled_row, warning};
+use crate::setting_rows::{muted, named_row, short_rows, titled_row, warning, with_help};
 use crate::shortcut_list::ShortcutLine;
 use crate::work_names::{sign_forms, work_glyph, work_sign};
 
@@ -951,6 +953,34 @@ impl KeysPage<'_> {
             .spacing(Space::Xs)
             .key(strings.shortcut_lock_what)
     }
+}
+
+/// Returns the group with how strictly the keyboard `view` filters double presses, with
+/// one bar for each of its `levels`. No bar is filled while the `level` is unknown.
+pub(crate) fn debounce_group(
+    view: &DeviceView,
+    level: Option<DebounceLevel>,
+    levels: u8,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Element<Msg> {
+    let key = view.key;
+    let position = level.map_or(0, |level| usize::from(level.get() - DebounceLevel::MIN));
+    let steps = Steps::new(position, usize::from(levels), move |position| {
+        let level = u8::try_from(position).unwrap_or(levels);
+        let level = DebounceLevel::new(level.saturating_add(DebounceLevel::MIN));
+        let level = level.unwrap_or(DebounceLevel::LOWEST);
+        Msg::ApplySetting(key, Setting::Debounce(level))
+    })
+    .chosen(level.is_some())
+    .enabled(view.can_change());
+    let row = titled_row(vec![
+        muted(strings.debounce_faster),
+        steps.into(),
+        muted(strings.debounce_safer),
+    ]);
+    let group = Group::new().title(strings.debounce_of_all_keys).child(row);
+    with_help(group, HelpTopic::Debounce, strings.debounce_help, help).into()
 }
 
 /// Returns what is wrong, what that means, and the buttons that settle it.
