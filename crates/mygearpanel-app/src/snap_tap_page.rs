@@ -12,8 +12,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, Icon, IconTone, Label, PairExample, PairScene, PairTexts, Span, SpanRow,
-    Tile, Tiles,
+    Banner, Button, Card, ChoiceButton, Icon, IconTone, Label, PairExample, PairScene, PairTexts,
+    Span, SpanRow, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Replay, ScanCode, Space, TextRole};
 
@@ -383,11 +383,7 @@ impl PairsPage<'_> {
     fn pair_button(&self, pair: ShownPair, is_shown: bool) -> Element<Msg> {
         let [first, second] = pair.keys;
         let name = self.pair_name(pair.keys);
-        let button = if is_shown {
-            Button::primary(name)
-        } else {
-            Button::secondary(name)
-        };
+        let button = ChoiceButton::new(name, is_shown);
         let button = if self.is_enabled() {
             button.on_click(Msg::Pairs(PairsMsg::PickPair(pair.keys)))
         } else {
@@ -396,14 +392,9 @@ impl PairsPage<'_> {
         Element::from(button).key(format!("pair {} {}", first.0, second.0))
     }
 
-    fn new_pair_button(&self, is_primary: bool) -> Element<Msg> {
+    fn new_pair_button(&self, is_chosen: bool) -> Element<Msg> {
         let name = self.strings.new_pair;
-        let button = if is_primary {
-            Button::primary(name)
-        } else {
-            Button::secondary(name)
-        };
-        let button = button.icon(Glyph::ADD);
+        let button = ChoiceButton::new(name, is_chosen).icon(Glyph::ADD);
         if self.is_enabled() {
             button.on_click(Msg::Pairs(PairsMsg::New))
         } else {

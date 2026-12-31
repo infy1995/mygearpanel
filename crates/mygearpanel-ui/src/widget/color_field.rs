@@ -184,7 +184,6 @@ pub(super) fn paint_ring(
     canvas: &mut dyn Canvas,
     theme: &Theme,
 ) {
-    // As large as the thumb of a slider.
     let side = theme.metrics.slider_thumb;
     let place = Rect::new(center.x - side / 2.0, center.y - side / 2.0, side, side);
     paint_mark(place, side / 2.0, fill, enabled, canvas, theme);

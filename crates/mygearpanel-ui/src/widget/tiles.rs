@@ -6,11 +6,12 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
+use crate::canvas::{Canvas, Fill, FontWeight, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::HelpButton;
+use crate::widget::face::FramedFace;
 use crate::widget::part_map::{MapLights, Movement};
 use crate::widget::span_row::{self, SpanRow};
 
@@ -206,8 +207,8 @@ impl<Msg> Tile<Msg> {
 /// Tiles in rows, all equally wide; at most one is chosen.
 ///
 /// Like [`Choices`](crate::widget::Choices), for a choice that a picture
-/// explains faster than a word. The chosen tile has an outline in the accent
-/// color, like a chosen color, so its picture stays as it is.
+/// explains faster than a word. The chosen tile gets a ring in the accent color
+/// and a semibold name, so its picture stays as it is.
 #[derive(Debug, Clone)]
 pub struct Tiles<Msg> {
     options: Vec<(Tile<Msg>, Msg)>,
@@ -283,10 +284,14 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
         } = tiles;
         let faces = options.into_iter().enumerate().map(|(index, (tile, msg))| {
             let is_selected = index == selected;
+            let face = FramedFace {
+                selected: is_selected,
+                enabled,
+            };
             let key = tile.name.clone();
             let picture = Self::leaf(PictureFace {
                 picture: tile.picture,
-                enabled,
+                face,
                 movement: tile.movement,
                 shown: None,
                 since: None,
@@ -301,24 +306,26 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
             }
             let name = Self::leaf(Name {
                 text: tile.name,
+                selected: is_selected,
                 enabled,
             });
             // The sign stays in the corner beside a tall picture.
             let top = Self::row(top).align(Align::Start);
-            let face = Self::column(vec![top, name])
+            let element = Self::column(vec![top, name])
                 .padding(PADDING, PADDING)
-                .background(Face {
-                    selected: is_selected,
-                    enabled,
-                })
+                .background(face)
                 .key(key)
                 .width(Length::Fill);
-            let face = if once_per_press {
-                face.once_per_press()
+            let element = if once_per_press {
+                element.once_per_press()
             } else {
-                face
+                element
             };
-            if enabled { face.on_click(msg) } else { face }
+            if enabled {
+                element.on_click(msg)
+            } else {
+                element
+            }
         });
         let grid = Self::grid(columns, GAP, faces.collect()).spacing(GAP);
         if widens {
@@ -329,47 +336,13 @@ impl<Msg: 'static> From<Tiles<Msg>> for Element<Msg> {
     }
 }
 
-/// The surface of one of the [`Tiles`], with an outline when it is chosen.
-#[derive(Debug, Clone, Copy)]
-struct Face {
-    selected: bool,
-    enabled: bool,
-}
-
-impl Draw for Face {
-    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
-        let colors = &theme.colors;
-        let radius = theme.radii.medium;
-        let face = if state.pressed {
-            colors.control_pressed
-        } else if state.hovered {
-            colors.control_hover
-        } else {
-            colors.control
-        };
-        canvas.fill_rect(rect, radius, Fill::Solid(face));
-        if self.selected {
-            let color = if self.enabled {
-                colors.accent
-            } else {
-                colors.text_muted
-            };
-            let width = theme.metrics.focus_width;
-            canvas.stroke_rect(
-                rect.inset(width / 2.0, width / 2.0),
-                radius,
-                Stroke::solid(color, width),
-            );
-        }
-    }
-}
-
 /// The picture of a tile: as tall as a [`HelpButton`] beside it, except for spans,
 /// which take the height of their rows.
 #[derive(Debug, Clone)]
 struct PictureFace {
     picture: Picture,
-    enabled: bool,
+    /// What the picture lies on.
+    face: FramedFace,
     movement: Option<Movement>,
     /// The colors of the moving drawing now; `None` while it stands still.
     shown: Option<Vec<Color>>,
@@ -398,10 +371,12 @@ impl PictureFace {
         let padding = theme.spacing.get(PADDING);
         let colors = self.shown.as_deref().unwrap_or_else(|| still.get()).iter();
         let colors = colors.map(|&color| {
-            if self.enabled {
+            if self.face.enabled {
                 color
             } else {
-                theme.colors.control.mix(color, 0.5)
+                // The mouse and the keyboard change nothing on a disabled tile.
+                let face = self.face.fill(State::default(), theme);
+                face.mix(color, 0.5)
             }
         });
         map.paint(colors, rect.inset(padding, padding), canvas, theme);
@@ -458,14 +433,14 @@ impl Draw for PictureFace {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         match &self.picture {
             Picture::Icon(icon) => {
-                let color = text_color(self.enabled, theme);
+                let color = self.face.text_color(theme);
                 canvas.icon(*icon, rect, theme.metrics.icon_size, color);
             }
             Picture::Map(map, still) => self.paint_map(map, still, rect, canvas, theme),
             Picture::Spans(rows) => {
                 let padding = theme.spacing.get(PADDING);
                 let rect = rect.inset(padding, padding);
-                span_row::paint(rows, self.enabled, rect, canvas, theme);
+                span_row::paint(rows, self.face.enabled, rect, canvas, theme);
             }
         }
     }
@@ -475,13 +450,23 @@ impl Draw for PictureFace {
 #[derive(Debug, Clone)]
 struct Name {
     text: String,
+    selected: bool,
     enabled: bool,
 }
 
 impl Name {
     fn text_style(&self, theme: &Theme) -> TextStyle {
         TextStyle {
-            color: text_color(self.enabled, theme),
+            color: FramedFace {
+                selected: self.selected,
+                enabled: self.enabled,
+            }
+            .text_color(theme),
+            weight: if self.selected {
+                FontWeight::Semibold
+            } else {
+                FontWeight::Regular
+            },
             ..theme
                 .text_style(TextRole::Caption)
                 .aligned(TextAlign::Center)
@@ -501,15 +486,6 @@ impl Draw for Name {
     }
 }
 
-/// Returns the color of the texts and icons of a tile.
-const fn text_color(enabled: bool, theme: &Theme) -> Color {
-    if enabled {
-        theme.colors.text
-    } else {
-        theme.colors.text_muted
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,7 +493,7 @@ mod tests {
     use crate::element::Interaction;
     use crate::geometry::Point;
     use crate::program::{InputEvent, Key, Program};
-    use crate::widget::test_support::{message_at, render};
+    use crate::widget::test_support::{Look, Touch, assert_looks, look, message_at, render};
     use crate::widget::{Button, Span};
 
     const SIZE: Size = Size::new(208.0, 120.0);
@@ -553,24 +529,20 @@ mod tests {
     }
 
     #[test]
-    fn tiles_show_icon_over_name_and_an_outline_on_the_chosen_one() {
-        let theme = Theme::dark();
-
+    fn tiles_show_icon_over_name() {
         let (_, canvas) = render(tiles(1), SIZE, None);
 
+        let shown = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::Icon { rect, .. } => Some(("icon", *rect)),
+            DrawCall::Text { rect, .. } => Some(("name", *rect)),
+            _ => None,
+        });
+        let shown: Vec<_> = shown.collect();
         assert_eq!(canvas.texts(), ["Play", "Stop", "Lock"]);
-        let strokes: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::StrokeRect { rect, stroke, .. } => Some((*rect, stroke.color)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(strokes.len(), 1);
-        assert_eq!(strokes[0].1, theme.colors.accent);
-        assert_eq!(canvas.fill_colors(), [theme.colors.control; 3]);
-        assert!(strokes[0].0.x > SIZE.width / 2.0, "the second tile");
+        for tile in shown.chunks(2) {
+            assert_eq!([tile[0].0, tile[1].0], ["icon", "name"]);
+            assert!(tile[0].1.bottom() <= tile[1].1.y);
+        }
     }
 
     /// Returns a tile with a drawing of three parts, of which the second is not shown.
@@ -614,15 +586,16 @@ mod tests {
     }
 
     #[test]
-    fn small_drawing_of_a_disabled_tile_is_dim() {
-        let tiles = Tiles::new([(drawn("Wave"), 0)], 1, 9).enabled(false);
+    fn small_drawing_of_a_disabled_tile_fades_into_its_face() {
+        let colors = Theme::dark().colors;
 
-        let (_, canvas) = render(tiles, SIZE, None);
+        for (selected, face) in [(9, colors.control_pressed), (0, colors.control)] {
+            let tiles = Tiles::new([(drawn("Wave"), 0)], 1, selected).enabled(false);
+            let (_, canvas) = render(tiles, SIZE, None);
 
-        assert_eq!(
-            parts(&canvas)[0].1,
-            Theme::dark().colors.control.mix(RED, 0.5)
-        );
+            assert_eq!(canvas.fill_colors()[0], face);
+            assert_eq!(parts(&canvas)[0].1, face.mix(RED, 0.5));
+        }
     }
 
     #[test]
@@ -925,5 +898,81 @@ mod tests {
         assert_eq!(message_at(&element, sign.center()), Some(10));
         let below = Point::new(sign.center().x, sign.bottom() + 1.0);
         assert_eq!(message_at(&element, below), Some(0));
+    }
+
+    #[test]
+    fn tiles_look_different_in_every_state() {
+        let colors = Theme::dark().colors;
+        let shown = |selected: bool, enabled, touch| {
+            let tile = (Tile::new(Glyph::PLAY, "Play"), 0_u8);
+            let tiles = Tiles::new([tile], 1, usize::from(!selected));
+            look(tiles.enabled(enabled), SIZE, touch)
+        };
+        let plain = |fill, text| Look {
+            fills: vec![fill],
+            outlines: Vec::new(),
+            texts: vec![(text, FontWeight::Regular)],
+        };
+        let chosen = |fill, ring, text| Look {
+            fills: vec![fill],
+            outlines: vec![(ring, 2.0)],
+            texts: vec![(text, FontWeight::Semibold)],
+        };
+
+        assert_looks(&[
+            (
+                "rest",
+                shown(false, true, Touch::No),
+                plain(colors.control_pressed, colors.text),
+            ),
+            (
+                "hovered",
+                shown(false, true, Touch::Hovered),
+                plain(colors.control_hover, colors.text),
+            ),
+            (
+                "pressed",
+                shown(false, true, Touch::Pressed),
+                plain(colors.control, colors.text),
+            ),
+            (
+                "chosen",
+                shown(true, true, Touch::No),
+                chosen(colors.control, colors.accent, colors.text),
+            ),
+            (
+                "chosen, hovered",
+                shown(true, true, Touch::Hovered),
+                chosen(colors.control_hover, colors.accent, colors.text),
+            ),
+            (
+                "chosen, pressed",
+                shown(true, true, Touch::Pressed),
+                chosen(colors.control_pressed, colors.accent, colors.text),
+            ),
+            (
+                "disabled",
+                shown(false, false, Touch::No),
+                plain(colors.control_pressed, colors.text_muted),
+            ),
+            (
+                "disabled, chosen",
+                shown(true, false, Touch::No),
+                chosen(colors.control, colors.text_muted, colors.text_muted),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn ring_of_a_chosen_tile_lies_inside_its_edge_and_follows_its_corners() {
+        let (element, canvas) = render(tiles(1), SIZE, None);
+
+        let ring = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::StrokeRect { rect, radius, .. } => Some((*rect, *radius)),
+            _ => None,
+        });
+        let tile = element.children()[1].rect();
+        let radius = Theme::dark().radii.medium;
+        assert_eq!(ring, Some((tile.inset(1.0, 1.0), radius - 1.0)));
     }
 }

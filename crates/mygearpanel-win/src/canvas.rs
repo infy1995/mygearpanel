@@ -415,6 +415,7 @@ impl Canvas for D2dCanvas<'_> {
             color,
             align: TextAlign::Center,
             weight: FontWeight::Regular,
+            is_underlined: false,
         };
         let text = glyph.as_char().to_string();
         self.draw_text(&text, rect, Family::Icon, &style);

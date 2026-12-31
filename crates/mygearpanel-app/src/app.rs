@@ -3520,11 +3520,11 @@ fn updates_card(model: &Model) -> Element<Msg> {
     let strings = model.strings();
     let (button, status) = match &model.update {
         UpdateState::Idle => (
-            Button::primary(strings.check_for_updates).on_click(Msg::CheckForUpdates),
+            Button::secondary(strings.check_for_updates).on_click(Msg::CheckForUpdates),
             String::new(),
         ),
         UpdateState::Checking => (
-            Button::primary(strings.checking_for_updates),
+            Button::secondary(strings.checking_for_updates),
             strings.asking_github.to_owned(),
         ),
         UpdateState::Done(Ok(status @ UpdateStatus::Available { .. })) => (
@@ -3532,7 +3532,7 @@ fn updates_card(model: &Model) -> Element<Msg> {
             status.message(strings),
         ),
         UpdateState::Done(result) => (
-            Button::primary(strings.check_again).on_click(Msg::CheckForUpdates),
+            Button::secondary(strings.check_again).on_click(Msg::CheckForUpdates),
             updates::status_text(result, strings),
         ),
         UpdateState::Downloading { version, percent } => (
@@ -3544,11 +3544,11 @@ fn updates_card(model: &Model) -> Element<Msg> {
             (strings.update_install_failed)(reason),
         ),
         UpdateState::Installed { version } => (
-            Button::primary(strings.check_again).on_click(Msg::CheckForUpdates),
+            Button::secondary(strings.check_again).on_click(Msg::CheckForUpdates),
             (strings.update_installed)(version),
         ),
         UpdateState::NotInstalled { version } => (
-            Button::primary(strings.check_again).on_click(Msg::CheckForUpdates),
+            Button::secondary(strings.check_again).on_click(Msg::CheckForUpdates),
             (strings.update_not_installed)(version),
         ),
     };

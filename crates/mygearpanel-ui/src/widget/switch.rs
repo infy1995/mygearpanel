@@ -1,10 +1,11 @@
 //! An on/off switch with a label, e.g. "Separate X and Y".
 
-use crate::canvas::{Canvas, Fill, Stroke, TextMeasure, TextStyle};
+use crate::canvas::{Canvas, Fill, TextMeasure, TextStyle};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Space, TextRole, Theme};
 use crate::widget::HelpButton;
+use crate::widget::face::OutlinedFace;
 
 /// A label with a small track at the right edge; the knob in the track is on
 /// the right when on.
@@ -140,17 +141,31 @@ impl SwitchFace {
         }
     }
 
-    /// Returns the colors of the track and the knob.
-    fn colors(&self, theme: &Theme, state: State) -> (Color, Color) {
-        let colors = &theme.colors;
-        let active = state.hovered || state.pressed;
-        match (self.enabled, self.on) {
-            (false, _) => (colors.track, colors.text_muted),
-            (true, true) if active => (colors.accent_hover, colors.text_on_accent),
-            (true, true) => (colors.accent, colors.text_on_accent),
-            (true, false) if active => (colors.control_hover, colors.text),
-            (true, false) => (colors.track, colors.text),
+    /// Paints the track over `rect` and returns the color of the knob.
+    fn paint_track(
+        &self,
+        rect: Rect,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+        state: State,
+    ) -> Color {
+        let (colors, radius) = (&theme.colors, rect.height / 2.0);
+        if !self.on {
+            OutlinedFace::new(self.enabled, state, theme).paint(rect, radius, canvas, theme);
+            return if self.enabled && (state.hovered || state.pressed) {
+                colors.text
+            } else {
+                colors.text_muted
+            };
         }
+        let (track, knob) = match (self.enabled, state.pressed, state.hovered) {
+            (false, _, _) => (colors.selected_disabled, colors.text_muted),
+            (true, true, _) => (colors.accent_pressed, colors.text_on_accent),
+            (true, false, true) => (colors.accent_hover, colors.text_on_accent),
+            (true, false, false) => (colors.accent, colors.text_on_accent),
+        };
+        canvas.fill_rect(rect, radius, Fill::Solid(track));
+        knob
     }
 }
 
@@ -166,24 +181,13 @@ impl Draw for SwitchFace {
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let metrics = &theme.metrics;
-        let (track_color, knob_color) = self.colors(theme, state);
         let track = Rect::new(
             rect.right() - metrics.switch_width,
             rect.y + (rect.height - metrics.switch_height) / 2.0,
             metrics.switch_width,
             metrics.switch_height,
         );
-        let radius = track.height / 2.0;
-        canvas.fill_rect(track, radius, Fill::Solid(track_color));
-        if !self.on {
-            let border = metrics.border_width;
-            canvas.stroke_rect(
-                track.inset(border / 2.0, border / 2.0),
-                radius,
-                // The track alone hardly differs from the card.
-                Stroke::solid(theme.colors.text_muted, border),
-            );
-        }
+        let knob_color = self.paint_track(track, canvas, theme, state);
         let inset = theme.spacing.xs;
         let diameter = track.height - 2.0 * inset;
         let knob_x = if self.on {
@@ -204,10 +208,12 @@ impl Draw for SwitchFace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::RecordingCanvas;
+    use crate::canvas::{FontWeight, RecordingCanvas};
     use crate::geometry::Point;
     use crate::program::{InputEvent, Key, Program};
-    use crate::widget::test_support::{measure, message_at, render};
+    use crate::widget::test_support::{
+        Look, Touch, assert_looks, look, measure, message_at, render,
+    };
 
     fn knob(canvas: &crate::RecordingCanvas) -> Rect {
         canvas
@@ -222,28 +228,14 @@ mod tests {
     }
 
     #[test]
-    fn switch_on_paints_accent_track_with_knob_right() {
-        let theme = Theme::dark();
+    fn switch_has_its_knob_on_the_right_when_it_is_on() {
+        let painted = |on| {
+            let switch = Switch::new("XY", on).on_toggle(1);
+            render(switch, Size::new(200.0, 32.0), None).1
+        };
 
-        let (_, on) = render(
-            Switch::new("XY", true).on_toggle(1),
-            Size::new(200.0, 32.0),
-            None,
-        );
-        let (_, off) = render(
-            Switch::new("XY", false).on_toggle(1),
-            Size::new(200.0, 32.0),
-            None,
-        );
+        let (on, off) = (painted(true), painted(false));
 
-        assert_eq!(
-            on.fill_colors(),
-            vec![theme.colors.accent, theme.colors.text_on_accent]
-        );
-        assert_eq!(
-            off.fill_colors(),
-            vec![theme.colors.track, theme.colors.text]
-        );
         assert!(knob(&on).x > knob(&off).x);
         assert_eq!(on.texts(), vec!["XY"]);
     }
@@ -305,15 +297,9 @@ mod tests {
 
     #[test]
     fn switch_without_message_is_disabled() {
-        let theme = Theme::dark();
-
-        let (element, canvas) = render::<u8>(Switch::new("XY", true), Size::new(200.0, 32.0), None);
+        let (element, _) = render::<u8>(Switch::new("XY", true), Size::new(200.0, 32.0), None);
 
         assert_eq!(message_at(&element, Point::new(10.0, 16.0)), None);
-        assert_eq!(
-            canvas.fill_colors(),
-            vec![theme.colors.track, theme.colors.text_muted]
-        );
     }
 
     #[test]
@@ -327,5 +313,71 @@ mod tests {
             theme.metrics.switch_width + theme.spacing.s
         );
         assert!(measure(&labelled).width > measure(&plain).width);
+    }
+
+    #[test]
+    fn switch_looks_different_in_every_state() {
+        let colors = Theme::dark().colors;
+        let shown = |on, touch| {
+            let switch = Switch::new("XY", on).on_toggle(1);
+            look(switch, Size::new(200.0, 32.0), touch)
+        };
+        let disabled = |on| look::<u8>(Switch::new("XY", on), Size::new(200.0, 32.0), Touch::No);
+        // The track, unless it is empty, and the knob.
+        let on = |track, knob, text| Look {
+            fills: vec![track, knob],
+            outlines: Vec::new(),
+            texts: vec![(text, FontWeight::Regular)],
+        };
+        let off = |track: Option<Color>, outline, knob, text| Look {
+            fills: track.into_iter().chain([knob]).collect(),
+            outlines: vec![(outline, 1.0)],
+            texts: vec![(text, FontWeight::Regular)],
+        };
+        let (text, muted) = (colors.text, colors.text_muted);
+        let outline = colors.control_outline;
+
+        assert_looks(&[
+            (
+                "off",
+                shown(false, Touch::No),
+                off(None, outline, muted, text),
+            ),
+            (
+                "off, hovered",
+                shown(false, Touch::Hovered),
+                off(Some(colors.control_hover), outline, text, text),
+            ),
+            (
+                "off, pressed",
+                shown(false, Touch::Pressed),
+                off(Some(colors.control_pressed), outline, text, text),
+            ),
+            (
+                "on",
+                shown(true, Touch::No),
+                on(colors.accent, colors.text_on_accent, text),
+            ),
+            (
+                "on, hovered",
+                shown(true, Touch::Hovered),
+                on(colors.accent_hover, colors.text_on_accent, text),
+            ),
+            (
+                "on, pressed",
+                shown(true, Touch::Pressed),
+                on(colors.accent_pressed, colors.text_on_accent, text),
+            ),
+            (
+                "off, disabled",
+                disabled(false),
+                off(None, colors.line, muted, muted),
+            ),
+            (
+                "on, disabled",
+                disabled(true),
+                on(colors.selected_disabled, muted, muted),
+            ),
+        ]);
     }
 }

@@ -2,10 +2,11 @@
 
 use std::rc::Rc;
 
-use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure};
+use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure};
 use crate::element::{Draw, Edit, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{TextRole, Theme};
+use crate::widget::face::OutlinedFace;
 
 /// How many digits fit in the box unless [`NumberField::digits`] says.
 const DIGITS: usize = 5;
@@ -205,27 +206,13 @@ pub(super) fn paint_box(
     state: State,
     (enabled, is_typed): (bool, bool),
 ) {
-    let colors = &theme.colors;
-    let radius = theme.radii.medium;
-    let background = if enabled && state.hovered {
-        colors.control_hover
+    let face = OutlinedFace::new(enabled, state, theme);
+    let face = if is_typed {
+        face.outline(theme.colors.accent)
     } else {
-        colors.control
+        face
     };
-    canvas.fill_rect(rect, radius, Fill::Solid(background));
-    let border = if is_typed {
-        colors.accent
-    } else if enabled {
-        colors.control_outline
-    } else {
-        colors.line
-    };
-    let width = theme.metrics.border_width;
-    canvas.stroke_rect(
-        rect.inset(width / 2.0, width / 2.0),
-        radius,
-        Stroke::solid(border, width),
-    );
+    face.paint(rect, theme.radii.medium, canvas, theme);
 }
 
 /// Paints `shown` at the end of `area` inside the box at `rect`, with the
@@ -260,10 +247,11 @@ pub(super) fn paint_typed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::{DrawCall, RecordingCanvas};
+    use crate::canvas::{DrawCall, FontWeight, RecordingCanvas};
     use crate::geometry::Point;
     use crate::program::{InputEvent, Key, Program};
-    use crate::widget::test_support::{measure, render};
+    use crate::theme::Color;
+    use crate::widget::test_support::{Look, Touch, assert_looks, look, measure, render};
 
     /// A model with a number that snaps typed values to multiples of 50
     /// within 100..=1000, the way the mouse page snaps DPI.
@@ -581,33 +569,64 @@ mod tests {
     }
 
     #[test]
-    fn number_field_has_a_quieter_outline_while_it_is_disabled() {
+    fn number_field_looks_different_in_every_state() {
         let colors = Theme::dark().colors;
-        let outline = |field: NumberField<u32>| {
-            let (_, canvas) = render(field, Size::new(120.0, 32.0), None);
-            canvas.calls().iter().find_map(|call| match call {
-                DrawCall::StrokeRect { stroke, .. } => Some(stroke.color),
-                _ => None,
-            })
+        let size = Size::new(120.0, 32.0);
+        let plain = || NumberField::new(800).on_commit(Some);
+        let expected = |fill: Option<Color>, outline, text| Look {
+            fills: fill.into_iter().collect(),
+            outlines: vec![(outline, 1.0)],
+            texts: vec![(text, FontWeight::Regular)],
         };
+        let outline = colors.control_outline;
 
-        let (enabled, disabled) = (outline(field(800)), outline(field(800).enabled(false)));
-
-        assert_eq!(enabled, Some(colors.control_outline));
-        assert_eq!(disabled, Some(colors.line));
-        assert_ne!(enabled, disabled);
+        assert_looks(&[
+            (
+                "rest",
+                look(plain(), size, Touch::No),
+                expected(None, outline, colors.text),
+            ),
+            (
+                "hovered",
+                look(plain(), size, Touch::Hovered),
+                expected(Some(colors.control_hover), outline, colors.text),
+            ),
+            (
+                "pressed",
+                look(plain(), size, Touch::Pressed),
+                expected(Some(colors.control_pressed), outline, colors.text),
+            ),
+            (
+                "disabled",
+                look(plain().enabled(false), size, Touch::No),
+                expected(None, colors.line, colors.text_muted),
+            ),
+        ]);
     }
 
     #[test]
-    fn number_field_disabled_is_muted_and_takes_no_focus() {
-        let theme = Theme::dark();
+    fn number_field_has_a_bright_outline_while_it_is_typed_into() {
+        let accent = Theme::dark().colors.accent;
+        let (mut program, mut text) = program(800);
+        let has_bright_outline = |program: &Program<u32, u32>| {
+            let mut canvas = RecordingCanvas::new();
+            program.paint(&mut canvas);
+            canvas.calls().iter().any(
+                |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == accent),
+            )
+        };
+        click(&mut program, &mut text, Point::new(10.0, 16.0));
+        assert!(!has_bright_outline(&program));
 
-        let (element, canvas) = render(field(800).enabled(false), Size::new(120.0, 32.0), None);
+        type_text(&mut program, &mut text, "4");
+
+        assert!(has_bright_outline(&program));
+    }
+
+    #[test]
+    fn number_field_disabled_takes_no_focus() {
+        let (element, _) = render(field(800).enabled(false), Size::new(120.0, 32.0), None);
 
         assert_eq!(element.clickable_ids(), Vec::new());
-        let crate::canvas::DrawCall::Text { style, .. } = &canvas.calls()[2] else {
-            panic!("unexpected calls: {:?}", canvas.calls());
-        };
-        assert_eq!(style.color, theme.colors.text_muted);
     }
 }

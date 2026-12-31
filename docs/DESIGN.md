@@ -39,26 +39,29 @@ Colors are roles in `Colors`; pick by meaning, never by look.
 | ----- | ------- |
 | `sidebar`, `background`, `surface` | the sidebar rail and the window in one tone, with a `line` between them, and cards a step lighter. Content sits on `surface`; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | `surface_hover` | a clickable card under the mouse. Sidebar items go the same way (hovered lighter, pressed darker): `surface` under the mouse, `control_pressed` pressed |
-| `control`, `control_hover`, `control_pressed` | things the user operates on a card: choices, secondary buttons, number fields; also the selected tab and the selected sidebar item, and the cap of a key in a line. `control_pressed` is also the trough of a `ProgressBar` and of the rows of a `TimeLine`; what fills them is `text_muted` |
+| `control`, `control_hover`, `control_pressed` | things the user operates on a card. A choice rests on `control`, and so does a primary button that is disabled. A `Banner` has the same color, and only its icon tells a warning from a note. Tiles, and choices with a picture of colors, rest on `control_pressed` and are lighter (`control`) while chosen. Secondary buttons, fields, links and a switch that is off have no fill until the mouse is on them. `control` is also the selected tab and the selected sidebar item, and the cap of a key in a line. `control_pressed` is also the trough of a `ProgressBar` and of the rows of a `TimeLine`; what fills them is `text_muted` |
 | `track` | the unfilled part of sliders and gauges |
 | `scroll_bar` | the scroll bar at rest; `text_muted` on a `track` under the mouse |
-| `control_outline` | the thin outline of a control that needs an edge: secondary buttons and fields; cards never use it. A switch that is off has a `text_muted` outline, because its track hardly differs from a card |
+| `control_outline` | the thin outline of a control without a fill: secondary buttons, fields and a switch that is off; cards never use it. While such a control is disabled the outline is `line` |
 | `line` | thin lines that are no control: the grid of a chart, the edge of the sidebar, of a swatch, of a small screen, of a key cap and of the window; also the outline of a disabled control |
 | `accent` and its states | nearly white: the chosen value, a switch that is on, a filled primary button, the filled part of a slider, a picked key without a light |
-| `selected_disabled` | the chosen value of a choice that cannot be changed now |
-| `key_assigned`, `key_assigned_hover` | the face of a key of a drawing that has a function (`PartTone::Tinted`), what is held in a `SpanRow`, a held key of a `PairScene` that does not arrive. They are close to `control`: a sign or bright `text` on them, or their shape, carries the meaning |
+| `selected_disabled` | the chosen value of a choice, or a switch that is on, that cannot be changed now |
+| `key_assigned`, `key_assigned_hover` | the face of a key of a drawing that has a function (`PartTone::Tinted`), a held key of a `PairScene` that does not arrive. They are close to `control`: a sign or bright `text` on them, or their shape, carries the meaning |
 | `text`, `text_muted`, `text_on_accent` | normal text, secondary text, text on an accent fill |
-| `success`, `warning`, `danger` (and `warning_subtle`) | states with a meaning: charging or applied; needs attention soon; failed or critical |
-| `failure_surface` | the background of a banner about a failure |
-| `chart_rested` | the line of a `LevelChart` while the battery was not used |
+| `success`, `warning`, `danger` | states with a meaning: charging or applied; needs attention soon; failed or critical |
+| `warning_subtle` | the background of a `Badge`, nothing else |
+| `failure_surface` | the background of a banner about a failure, the only colored one |
+| `mark_quiet` | a mark that stays behind the others: the line of a `LevelChart` while the battery was not used, what is held in a `SpanRow` (`track` while its tile is disabled) |
 | `taskbar_level` | the level in the badge on the taskbar while the battery is neither low nor charging |
-| `link` | clickable text |
 | `focus` | the keyboard focus ring, and the outline of something picked that shows a color of a device: a lit key, a light, a swatch, a handle, and of the picked bar of a `TimeLine` |
 
 Rules: the accent marks *chosen values and actions*, never decoration, and
 never a state such as "good" (that is `success`). Do not tint text with the accent.
 The selected tab is a place, not a value, so it is not in the accent color.
-What shows a color of a device is never filled when it is picked. It gets a ring of 2 DIPs in
+A tile, or a choice with a picture of colors, is never filled with the accent when it is chosen: it
+stays dark, gets a ring of 2 DIPs in `accent` inside its edge (`text_muted` while it is disabled) and a
+semibold name.
+What shows a color of a device is never filled when it is picked either. It gets a ring of 2 DIPs in
 `focus`, `text_muted` while it is disabled: inside the edge of a lit key, otherwise outside with
 a gap of 2 DIPs in `background`, or the ring would melt into a white light. The ring of the
 keyboard focus has such a gap too and lies outside all of them.
@@ -79,7 +82,7 @@ Text is chosen by purpose with `TextRole`; sizes and weights are tokens.
 | `Caption` | the muted line under the device name, the second line of a sidebar item, group captions such as "Devices" |
 | `Display` | one large number, e.g. a DPI value in a tile |
 | `Control`, `ControlSelected` | text inside buttons, choices and tabs (the selected one is semibold) |
-| `Link` | clickable text |
+| `Link` | clickable text: as neutral as other text, always underlined, with a face under the mouse like a button without a fill |
 
 A text that must stay on one line (a device name in the sidebar) is drawn
 trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
@@ -240,7 +243,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 
 | Need | Widget |
 | ---- | ------ |
-| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window. `Choices::samples` puts a small smooth picture of colors before each label, for ready colors, the direction of a blend and which color of an effect is changed; those wrap. More than one row of them, such as the functions of a keyboard: `Choices::columns`, all equally wide |
+| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`; they do not wrap, so all labels must fit the smallest window. `Choices::samples` puts a small smooth picture of colors before each label, for ready colors, the direction of a blend and which color of an effect is changed; those wrap. More than one row of them, such as the functions of a keyboard: `Choices::columns`, all equally wide. In a row that a page puts together by itself (keys held together with another one, pairs of keys): `ChoiceButton`, never a `Button` that is primary while chosen |
 | parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). What stands at its right end keeps its place, so no button moves when it comes |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
 | what kind of thing something is, where a picture helps to find it | `Tiles`: equally wide, the glyph or a small drawing (`Tile::map`) over a short name. The drawing of a lighting effect is the whole keyboard in the colors of the effect, not a strip of colors; it moves only while the user points at its tile. Colors that pass into each other are one shape (`Canvas::fill_blend`), never single squares. `Tile::spans` draws rows of spans along one time instead, for choices that differ in what happens one thing after another: the rows of what is held are quiet, the result stands apart in the accent color. Still, never moving. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts half as many again in a row where they stay readable |
@@ -253,7 +256,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It works with every letter; Escape or its cross empties it |
 | picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. The part under the mouse is lighter, or has a `text_muted` outline when it shows a color of a device; it is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do |
 | what a small screen of dots on a device shows | `PixelScreen` |
-| a value from a range | `Slider` plus `NumberField` for the exact value |
+| a value from a range | `Slider` plus `NumberField` for the exact value. Its thumb is a dot in a ring; between them the card is seen, because the track ends at the ring |
 | an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name |
 | one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) |
 | the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
@@ -319,7 +322,7 @@ its page, with the controls disabled and a note why.
 ## Battery badge
 
 `BatteryBadge` is the taskbar widget: 72 × 32 dip (wide enough for "100%"),
-8 dip corners (like other parts of Windows 11). The badge itself is
+8 dip corners (`large`, like cards). The badge itself is
 the battery: a see-through fill grows from the left edge with the level, under
 the device glyph on the left and the right-aligned percent. Nothing bright
 marks the end of the fill, because it would cross the text. It shows only the

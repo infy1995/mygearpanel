@@ -10,11 +10,11 @@ use std::rc::Rc;
 use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BarChange, BatteryBadge, Button, Card, Choices, ColorField, ColorStrip,
-    ColorSwatch, Equalizer, GradientBar, GradientStop, HelpButton, HexField, KeyCaps, Label,
-    LevelChart, LevelLine, LevelPoint, MapPart, MapSign, NavItem, PartMap, PartTone, PixelScreen,
-    ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs, TextField, Tile,
-    TileMap, Tiles, TimeBar, TimeLine, Toggles,
+    Badge, Banner, BarChange, BatteryBadge, Button, Card, ChoiceButton, Choices, ColorField,
+    ColorStrip, ColorSwatch, Equalizer, GradientBar, GradientStop, HelpButton, HexField, KeyCaps,
+    Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign, NavItem, PartMap, PartTone,
+    PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs,
+    TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
@@ -242,6 +242,8 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("BatteryBadge", battery_badges()),
             section("Card, Badge, Choices", settings(gallery, strings)),
+            section("Choices with samples", sample_choices(strings)),
+            section("ChoiceButton", choice_buttons(gallery, strings)),
             section("Banner", banners(strings)),
             section("Slider, NumberField, Switch", sensitivity(gallery, strings)),
             section("Steps", steps(gallery)),
@@ -388,6 +390,48 @@ fn settings(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     .spacing(Space::M)
 }
 
+/// Returns choices with pictures of colors, of which the first is chosen, and disabled ones.
+fn sample_choices(strings: &Strings) -> Element<Msg> {
+    let themes = [
+        (
+            strings.theme_sunset,
+            [0x00ff_5e3a, 0x00ff_2a78, 0x006e_28c8],
+        ),
+        (strings.effect_second_color, [0x00ff_ffff; 3]),
+    ];
+    let choices = |enabled: bool| {
+        let options = themes.map(|(name, _)| {
+            let msg = gallery_msg(GalleryMsg::DismissSample);
+            (name.to_owned(), msg)
+        });
+        let samples = themes.map(|(_, colors)| vec![colors.map(Color::from_hex).to_vec()]);
+        let choices = Choices::new(options, 0).samples(samples).enabled(enabled);
+        Card::new().child(choices).into()
+    };
+    equal_row(vec![choices(true), choices(false)])
+}
+
+/// Returns buttons as a page puts them together by itself: at rest, chosen, with an icon
+/// and, without a message, disabled.
+fn choice_buttons(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
+    let msg = gallery_msg(GalleryMsg::ToggleSwitch);
+    let button = |label: &str, is_chosen| ChoiceButton::new(label, is_chosen);
+    let [clock, battery] = [strings.oled_metric_clock, strings.oled_metric_battery];
+    let enabled = [
+        button(clock, gallery.switch).on_click(msg.clone()),
+        button(battery, !gallery.switch).on_click(msg.clone()),
+        button(strings.take_color, false)
+            .icon(Glyph::ADD)
+            .on_click(msg),
+    ];
+    let disabled = [button(clock, false), button(battery, true)];
+    let row = |buttons: Vec<Element<Msg>>| Element::wrapping_row(buttons).spacing(Space::S);
+    Card::new()
+        .child(row(enabled.map(Element::from).into()).key("choice buttons"))
+        .child(row(disabled.map(Element::from).into()).key("choice buttons disabled"))
+        .into()
+}
+
 fn banners(strings: &Strings) -> Element<Msg> {
     Element::column(vec![
         Banner::note(strings.keyboard_asleep).into(),
@@ -464,7 +508,7 @@ fn equalizers(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     ])
 }
 
-/// Returns an enabled slider and switch, and their disabled looks.
+/// Returns a slider, switches that are on and off and toggles, and their disabled looks.
 fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let Some(range) = sample_dpi().map(Rc::new) else {
         return Element::column(Vec::new());
@@ -475,16 +519,24 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             gallery_msg(GalleryMsg::SetSensitivity(dpi.get()))
         })
     };
-    let switch = Switch::new(strings.dpi_separate_xy, gallery.switch);
+    let switches = || {
+        [
+            (strings.dpi_separate_xy, gallery.switch),
+            (strings.start_with_windows, !gallery.switch),
+        ]
+        .map(|(name, is_on)| Switch::new(name, is_on))
+    };
+    let [first, second] = switches().map(|switch| {
+        let msg = gallery_msg(GalleryMsg::ToggleSwitch);
+        Element::from(switch.on_toggle(msg))
+    });
+    let [first_disabled, second_disabled] = switches();
     equal_row(vec![
         Card::new()
             .title(strings.sensitivity)
             .child(slider(true))
-            .child(
-                switch
-                    .clone()
-                    .on_toggle(gallery_msg(GalleryMsg::ToggleSwitch)),
-            )
+            .child(first)
+            .child(second)
             .child(
                 [
                     (strings.oled_metric_clock, gallery.switch),
@@ -500,7 +552,8 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         Card::new()
             .title(strings.disabled)
             .child(slider(false))
-            .child(switch)
+            .child(first_disabled)
+            .child(second_disabled)
             .child(
                 Choices::new(
                     DPI_STEPS.map(|dpi| (dpi.to_string(), gallery_msg(GalleryMsg::SelectDpi(0)))),
@@ -855,10 +908,15 @@ fn status_and_buttons(strings: &Strings) -> Element<Msg> {
                 .into(),
         ])
         .spacing(Space::S),
-        Button::primary(strings.disabled).into(),
+        Element::row(vec![
+            Button::primary(strings.disabled).into(),
+            Button::secondary(strings.disabled).into(),
+        ])
+        .spacing(Space::S),
         Button::link(strings.show_all_settings)
             .on_click(Msg::Gallery(GalleryMsg::SelectTab(0)))
             .into(),
+        Button::link(strings.disabled).into(),
     ])
     .spacing(Space::M)
     .align(Align::Start);
@@ -906,6 +964,24 @@ mod tests {
 
         assert_eq!(measured.width, theme.metrics.sidebar_width);
         assert_eq!(sample.rect().width, theme.metrics.sidebar_width);
+    }
+
+    #[test]
+    fn gallery_shows_choice_button_in_every_state() {
+        let strings = Language::English.strings();
+        let mut buttons = choice_buttons(&Gallery::default(), strings);
+        let theme = Theme::dark();
+        let mut canvas = RecordingCanvas::new();
+
+        buttons.layout(Rect::new(0.0, 0.0, 600.0, 200.0), &mut canvas, &theme);
+        buttons.paint(&mut canvas, &theme, &Interaction::default());
+
+        let colors = &theme.colors;
+        for fill in [colors.control, colors.accent, colors.selected_disabled] {
+            assert!(canvas.fill_colors().contains(&fill), "{fill:?}");
+        }
+        assert_eq!(buttons.clickable_ids().len(), 3);
+        assert!(canvas.texts().contains(&strings.take_color));
     }
 
     #[test]

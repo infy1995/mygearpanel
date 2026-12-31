@@ -16,8 +16,8 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, Card, Choices, Icon, IconTone, KeyCaps, Label, MapSign, NumberField, PartTone,
-    ProgressBar, Switch, Tile, Tiles,
+    Button, Card, ChoiceButton, Choices, Icon, IconTone, KeyCaps, Label, MapSign, NumberField,
+    PartTone, ProgressBar, Switch, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
@@ -658,11 +658,7 @@ impl KeysPage<'_> {
         let mut lines = Vec::new();
         if !modifiers.is_empty() {
             let modifiers = modifiers.iter().map(|option| {
-                let button = if option.is_chosen {
-                    Button::primary(option.name)
-                } else {
-                    Button::secondary(option.name)
-                };
+                let button = ChoiceButton::new(option.name, option.is_chosen);
                 let button = if self.is_enabled() {
                     button.on_click(option.msg.clone())
                 } else {

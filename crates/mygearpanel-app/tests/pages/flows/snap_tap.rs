@@ -132,6 +132,28 @@ fn has_button(app: &TestApp, first: &str, second: &str) -> bool {
 }
 
 #[test]
+fn pairs_look_like_choices_and_not_like_actions() {
+    let mut app = app_with(&keyboard());
+    let colors = Theme::dark().colors;
+    let strings = app.strings();
+    let [first, second] = [("A", "D"), ("W", "S")].map(|(a, b)| (strings.key_pair)(a, b));
+    let faces =
+        |app: &TestApp| [&*first, &*second, strings.new_pair].map(|name| app.fill_below(name));
+
+    assert_eq!(faces(&app), [colors.accent, colors.control, colors.control]);
+
+    app.worker(Msg::Pairs(PairsMsg::New));
+    assert_eq!(faces(&app), [colors.control, colors.control, colors.accent]);
+
+    app.worker(Msg::Pairs(PairsMsg::GiveUp));
+    let mut asleep = keyboard();
+    asleep.connection = None;
+    app.worker(Msg::DevicesChanged(vec![asleep]));
+    let chosen = colors.selected_disabled;
+    assert_eq!(faces(&app), [chosen, colors.control, colors.control]);
+}
+
+#[test]
 fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
     let mut app = app_with(&keyboard());
     let strings = app.strings();

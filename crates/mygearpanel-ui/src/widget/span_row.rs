@@ -116,10 +116,10 @@ pub(super) fn paint(
         (rect.width - names).max(0.0),
         rect.height,
     );
-    let (name_color, result) = if enabled {
-        (colors.text, colors.accent)
+    let (name_color, held, result) = if enabled {
+        (colors.text, colors.mark_quiet, colors.accent)
     } else {
-        (colors.text_muted, colors.text_muted)
+        (colors.text_muted, colors.mark_quiet, colors.text_muted)
     };
     let name_style = style(name_color, theme);
     let text_style = style(colors.text_on_accent, theme).aligned(TextAlign::Center);
@@ -131,7 +131,7 @@ pub(super) fn paint(
         let (fill, height) = if row.is_result {
             (result, line)
         } else {
-            (colors.key_assigned, HELD)
+            (held, HELD)
         };
         for span in &row.spans {
             let start = span.start.clamp(0.0, 1.0);
@@ -259,7 +259,7 @@ mod tests {
 
         let bars = bars(&rows(), true);
 
-        let held = colors.key_assigned;
+        let held = colors.mark_quiet;
         let shown: Vec<_> = bars.iter().map(|&(_, color)| color).collect();
         assert_eq!(shown, [held, held, colors.accent, colors.accent]);
         let [first, second, result] = [bars[0].0, bars[1].0, bars[2].0];
@@ -273,9 +273,8 @@ mod tests {
 
         let shown: Vec<_> = bars(&rows(), false).iter().map(|&(_, c)| c).collect();
 
+        assert_eq!(shown[0], colors.mark_quiet);
         assert_eq!(shown[2], colors.text_muted);
-        assert_ne!(shown[0], shown[2]);
-        assert_ne!(shown[0], colors.control);
     }
 
     #[test]

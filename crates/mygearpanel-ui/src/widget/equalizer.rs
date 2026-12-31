@@ -299,13 +299,13 @@ impl Draw for Track {
         canvas.fill_rect(line, 0.0, Fill::Solid(colors.track));
         let bar = |top: f32, bottom: f32| {
             Rect::new(
-                middle - metrics.progress_height / 2.0,
+                middle - metrics.slider_track / 2.0,
                 top,
-                metrics.progress_height,
+                metrics.slider_track,
                 bottom - top,
             )
         };
-        let radius = theme.radii.full.min(metrics.progress_height / 2.0);
+        let radius = theme.radii.full.min(metrics.slider_track / 2.0);
         canvas.fill_rect(
             bar(rect.y, rect.bottom()),
             radius,
@@ -316,7 +316,7 @@ impl Draw for Track {
             let fill = if self.enabled {
                 colors.accent
             } else {
-                colors.text_muted
+                colors.mark_quiet
             };
             canvas.fill_rect(
                 bar(zero.min(center), zero.max(center)),
@@ -443,12 +443,16 @@ mod tests {
 
     #[test]
     fn equalizer_disabled_is_muted_and_sends_nothing() {
-        let accent = Theme::dark().colors.accent;
+        let colors = Theme::dark().colors;
 
         let (element, canvas) = render(one_band(40).enabled(false), SIZE, None);
 
         assert_eq!(element.clickable_ids(), Vec::new());
-        assert!(!canvas.fill_colors().contains(&accent));
+        let fills = canvas.fill_colors();
+        // The bar from zero and the thumb.
+        let muted = fills.iter().filter(|&&color| color == colors.mark_quiet);
+        assert_eq!(muted.count(), 2, "{fills:?}");
+        assert!(!fills.contains(&colors.accent) && !fills.contains(&colors.text_muted));
     }
 
     #[test]
@@ -589,5 +593,20 @@ mod tests {
 
             assert!(thumb.y >= rect.y && thumb.bottom() <= rect.bottom());
         }
+    }
+
+    #[test]
+    fn equalizer_has_a_thin_track() {
+        let (element, canvas) = render(one_band(40), SIZE, None);
+        let slider = slider_rect(&element);
+
+        let bars = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::FillRect { rect, .. } => {
+                (rect.height > slider.height / 4.0).then_some(rect.width)
+            }
+            _ => None,
+        });
+
+        assert_eq!(bars.collect::<Vec<_>>(), [4.0], "from end to end");
     }
 }

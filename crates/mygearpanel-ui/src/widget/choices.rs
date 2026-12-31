@@ -6,6 +6,7 @@ use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::color_sample;
+use crate::widget::face::FramedFace;
 
 /// Buttons side by side, each as wide as its label; at most one is chosen.
 ///
@@ -65,7 +66,8 @@ impl<Msg> Choices<Msg> {
 
     /// Returns the choices with a small picture of colors before each label, one for each
     /// option in its order: rows from top to bottom, whose colors pass into each other from
-    /// left to right. The buttons go on in a next line where the room ends.
+    /// left to right. The chosen button stays dark, so its picture can be seen, and gets a ring.
+    /// The buttons go on in a next line where the room ends.
     #[must_use]
     pub fn samples(mut self, samples: impl IntoIterator<Item = Vec<Vec<Color>>>) -> Self {
         self.samples = samples.into_iter().collect();
@@ -125,13 +127,66 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
     }
 }
 
+/// One button of a row that a page puts together by itself, looking like those of
+/// [`Choices`], which are the first thing to use. A [`Button`](crate::widget::Button) is
+/// for actions.
+///
+/// A button without a message ([`ChoiceButton::on_click`]) is shown disabled.
+#[derive(Debug, Clone)]
+pub struct ChoiceButton<Msg> {
+    face: Choice,
+    on_click: Option<Msg>,
+}
+
+impl<Msg> ChoiceButton<Msg> {
+    /// Creates a disabled button with `label`, which `is_chosen` or not.
+    pub fn new(label: impl Into<String>, is_chosen: bool) -> Self {
+        Self {
+            face: Choice {
+                label: label.into(),
+                icon: None,
+                sample: None,
+                selected: is_chosen,
+                enabled: false,
+            },
+            on_click: None,
+        }
+    }
+
+    /// Returns the button with `glyph` before its label.
+    #[must_use]
+    pub const fn icon(mut self, glyph: Glyph) -> Self {
+        self.face.icon = Some(glyph);
+        self
+    }
+
+    /// Returns the button sending `msg` when clicked, which enables it.
+    #[must_use]
+    pub fn on_click(mut self, msg: Msg) -> Self {
+        self.on_click = Some(msg);
+        self.face.enabled = true;
+        self
+    }
+}
+
+impl<Msg: 'static> From<ChoiceButton<Msg>> for Element<Msg> {
+    fn from(button: ChoiceButton<Msg>) -> Self {
+        let key = button.face.label.clone();
+        let element = Self::leaf(button.face).key(key);
+        match button.on_click {
+            Some(msg) => element.on_click(msg),
+            None => element,
+        }
+    }
+}
+
 /// Buttons side by side, each switched on or off by itself. A check mark or a plus
 /// before the label tells them apart from [`Choices`], where only one is chosen.
 ///
 /// Clicking a button sends its message; the app then shows the new state.
 #[derive(Debug, Clone)]
 pub struct Toggles<Msg> {
-    toggles: Vec<(Choice, Option<Msg>)>,
+    toggles: Vec<ChoiceButton<Msg>>,
 }
 
 impl<Msg> Toggles<Msg> {
@@ -147,14 +202,12 @@ impl<Msg> Toggles<Msg> {
     /// `on_toggle` it is disabled.
     #[must_use]
     pub fn toggle(mut self, label: impl Into<String>, is_on: bool, on_toggle: Option<Msg>) -> Self {
-        let face = Choice {
-            label: label.into(),
-            icon: Some(if is_on { Glyph::CHECK } else { Glyph::ADD }),
-            sample: None,
-            selected: is_on,
-            enabled: on_toggle.is_some(),
-        };
-        self.toggles.push((face, on_toggle));
+        let sign = if is_on { Glyph::CHECK } else { Glyph::ADD };
+        let button = ChoiceButton::new(label, is_on).icon(sign);
+        self.toggles.push(match on_toggle {
+            Some(msg) => button.on_click(msg),
+            None => button,
+        });
         self
     }
 }
@@ -167,19 +220,12 @@ impl<Msg> Default for Toggles<Msg> {
 
 impl<Msg: 'static> From<Toggles<Msg>> for Element<Msg> {
     fn from(toggles: Toggles<Msg>) -> Self {
-        let buttons = toggles.toggles.into_iter().map(|(face, on_toggle)| {
-            let key = face.label.clone();
-            let button = Self::leaf(face).key(key);
-            match on_toggle {
-                Some(msg) => button.on_click(msg),
-                None => button,
-            }
-        });
+        let buttons = toggles.toggles.into_iter().map(Self::from);
         Self::wrapping_row(buttons.collect()).spacing(Space::S)
     }
 }
 
-/// One button of [`Choices`] or [`Toggles`].
+/// What one button of [`Choices`] or [`Toggles`], or a [`ChoiceButton`], looks like.
 #[derive(Debug, Clone)]
 struct Choice {
     label: String,
@@ -201,6 +247,7 @@ impl Choice {
             (false, false) => theme.colors.text_muted,
             (true, false) | (false, true) => theme.colors.text,
         };
+        let color = self.framed().map_or(color, |face| face.text_color(theme));
         TextStyle {
             color,
             ..theme.text_style(role).aligned(TextAlign::Center)
@@ -218,8 +265,17 @@ impl Choice {
             .map_or(0.0, |_| theme.metrics.icon_size + theme.spacing.s)
     }
 
-    /// Returns the fill; disabled choices have no message, so they are never
-    /// hovered or pressed.
+    /// Returns the face of a button with a picture of colors; the others are filled with
+    /// their [background](Self::background).
+    fn framed(&self) -> Option<FramedFace> {
+        self.sample.as_ref().map(|_| FramedFace {
+            selected: self.selected,
+            enabled: self.enabled,
+        })
+    }
+
+    /// Returns the fill of a button without such a picture; disabled choices have no
+    /// message, so they are never hovered or pressed.
     const fn background(&self, theme: &Theme, state: State) -> Color {
         let colors = &theme.colors;
         match (self.selected, self.enabled) {
@@ -252,8 +308,14 @@ impl Draw for Choice {
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
-        let background = self.background(theme, state);
-        canvas.fill_rect(rect, theme.radii.medium, Fill::Solid(background));
+        let background = if let Some(face) = self.framed() {
+            face.paint(rect, canvas, theme, state);
+            face.fill(state, theme)
+        } else {
+            let color = self.background(theme, state);
+            canvas.fill_rect(rect, theme.radii.medium, Fill::Solid(color));
+            color
+        };
         let style = self.text_style(theme);
         let icon_width = self.icon_width(theme);
         if let Some(glyph) = self.icon {
@@ -288,8 +350,8 @@ impl Draw for Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::{BlendWay, DrawCall, RecordingCanvas};
-    use crate::widget::test_support::{message_at, render};
+    use crate::canvas::{BlendWay, DrawCall, FontWeight, RecordingCanvas};
+    use crate::widget::test_support::{Look, Touch, assert_looks, look, message_at, render};
 
     const SIZE: Size = Size::new(400.0, 32.0);
 
@@ -409,7 +471,7 @@ mod tests {
 
         let (_, canvas) = render(choices.enabled(false), SIZE, None);
 
-        let dim = Theme::dark().colors.control.mix(red, 0.5);
+        let dim = Theme::dark().colors.control_pressed.mix(red, 0.5);
         let is_dim = |call: &DrawCall| matches!(call, DrawCall::FillBlend { colors, .. } if colors[..] == [dim]);
         assert!(canvas.calls().iter().any(is_dim));
     }
@@ -500,11 +562,154 @@ mod tests {
     }
 
     #[test]
+    fn choice_button_looks_and_measures_like_one_of_the_choices() {
+        for is_chosen in [false, true] {
+            for enabled in [false, true] {
+                let choices = Choices::new([("A and D".to_owned(), 7)], usize::from(!is_chosen));
+                let button = ChoiceButton::new("A and D", is_chosen);
+                let button = if enabled { button.on_click(7) } else { button };
+
+                let (row, expected) = render(choices.enabled(enabled), SIZE, None);
+                let (row_of_one, canvas) = render(Element::row(vec![button.into()]), SIZE, None);
+
+                assert_eq!(canvas.calls(), expected.calls());
+                let at = row.children()[0].rect().center();
+                assert_eq!(message_at(&row_of_one, at), enabled.then_some(7));
+            }
+        }
+    }
+
+    #[test]
     fn choices_past_the_end_choose_none() {
         let theme = Theme::dark();
 
         let (_, canvas) = render(dpi_choices(4), SIZE, None);
 
         assert_eq!(canvas.fill_colors(), [theme.colors.control; 4]);
+    }
+
+    /// Returns what the only button looks like, without its picture.
+    fn choice_look(selected: bool, with_sample: bool, enabled: bool, touch: Touch) -> Look {
+        let choices = Choices::new([("Sunset".to_owned(), 0)], usize::from(!selected));
+        let choices = if with_sample {
+            choices.samples([vec![vec![Color::from_hex(0xFF_00_00)]]])
+        } else {
+            choices
+        };
+        look(choices.enabled(enabled), SIZE, touch)
+    }
+
+    #[test]
+    fn choices_look_different_in_every_state() {
+        let colors = Theme::dark().colors;
+        let shown = |selected, touch| choice_look(selected, false, true, touch);
+        let expected = |fill, text, weight| Look {
+            fills: vec![fill],
+            outlines: Vec::new(),
+            texts: vec![(text, weight)],
+        };
+        let (regular, semibold) = (FontWeight::Regular, FontWeight::Semibold);
+
+        assert_looks(&[
+            (
+                "rest",
+                shown(false, Touch::No),
+                expected(colors.control, colors.text, regular),
+            ),
+            (
+                "hovered",
+                shown(false, Touch::Hovered),
+                expected(colors.control_hover, colors.text, regular),
+            ),
+            (
+                "pressed",
+                shown(false, Touch::Pressed),
+                expected(colors.control_pressed, colors.text, regular),
+            ),
+            (
+                "chosen",
+                shown(true, Touch::No),
+                expected(colors.accent, colors.text_on_accent, semibold),
+            ),
+            (
+                "chosen, hovered",
+                shown(true, Touch::Hovered),
+                expected(colors.accent_hover, colors.text_on_accent, semibold),
+            ),
+            (
+                "chosen, pressed",
+                shown(true, Touch::Pressed),
+                expected(colors.accent_pressed, colors.text_on_accent, semibold),
+            ),
+            (
+                "disabled",
+                choice_look(false, false, false, Touch::No),
+                expected(colors.control, colors.text_muted, regular),
+            ),
+            (
+                "disabled, chosen",
+                choice_look(true, false, false, Touch::No),
+                expected(colors.selected_disabled, colors.text, semibold),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn choices_with_samples_stay_dark_and_look_different_in_every_state() {
+        let colors = Theme::dark().colors;
+        let shown = |selected, touch| choice_look(selected, true, true, touch);
+        let plain = |fill, text| Look {
+            fills: vec![fill],
+            outlines: Vec::new(),
+            texts: vec![(text, FontWeight::Regular)],
+        };
+        let chosen = |fill, ring, text| Look {
+            fills: vec![fill],
+            outlines: vec![(ring, 2.0)],
+            texts: vec![(text, FontWeight::Semibold)],
+        };
+
+        assert_looks(&[
+            (
+                "rest",
+                shown(false, Touch::No),
+                plain(colors.control_pressed, colors.text),
+            ),
+            (
+                "hovered",
+                shown(false, Touch::Hovered),
+                plain(colors.control_hover, colors.text),
+            ),
+            (
+                "pressed",
+                shown(false, Touch::Pressed),
+                plain(colors.control, colors.text),
+            ),
+            (
+                "chosen",
+                shown(true, Touch::No),
+                chosen(colors.control, colors.accent, colors.text),
+            ),
+            (
+                "chosen, hovered",
+                shown(true, Touch::Hovered),
+                chosen(colors.control_hover, colors.accent, colors.text),
+            ),
+            (
+                "chosen, pressed",
+                shown(true, Touch::Pressed),
+                chosen(colors.control_pressed, colors.accent, colors.text),
+            ),
+            (
+                "disabled",
+                choice_look(false, true, false, Touch::No),
+                plain(colors.control_pressed, colors.text_muted),
+            ),
+            (
+                "disabled, chosen",
+                choice_look(true, true, false, Touch::No),
+                chosen(colors.control, colors.text_muted, colors.text_muted),
+            ),
+        ]);
     }
 }

@@ -1,4 +1,4 @@
-//! A tinted strip with a message across the page, e.g. a warning.
+//! A strip with a message across the page, e.g. a warning.
 
 use crate::element::{Align, Element, Length};
 use crate::theme::{Glyph, Space};
@@ -16,8 +16,8 @@ pub enum BannerTone {
     Danger,
 }
 
-/// A full-width message with an icon, tinted by its [`BannerTone`], and an
-/// optional action at its end: a link (e.g. "Dismiss"), or a button for the one thing
+/// A full-width message with an icon in the color of its [`BannerTone`] (only a failure
+/// colors all of it), and an optional action at its end: a link (e.g. "Dismiss"), or a button for the one thing
 /// to do about it (e.g. "Turn on").
 #[derive(Debug, Clone)]
 pub struct Banner<Msg> {
@@ -69,8 +69,8 @@ impl<Msg> Banner<Msg> {
 impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
     fn from(banner: Banner<Msg>) -> Self {
         let (glyph, icon_tone, surface_tone) = match banner.tone {
-            BannerTone::Note => (Glyph::INFO, IconTone::Muted, SurfaceTone::Card),
-            BannerTone::Warning => (Glyph::WARNING, IconTone::Warning, SurfaceTone::Warning),
+            BannerTone::Note => (Glyph::INFO, IconTone::Muted, SurfaceTone::Message),
+            BannerTone::Warning => (Glyph::WARNING, IconTone::Warning, SurfaceTone::Message),
             BannerTone::Danger => (Glyph::ERROR, IconTone::Danger, SurfaceTone::Danger),
         };
         let mut children = vec![
@@ -96,7 +96,7 @@ mod tests {
     use crate::widget::test_support::{message_at, render};
 
     #[test]
-    fn banner_warning_paints_tint_icon_and_text() {
+    fn banner_warning_is_calm_but_for_its_icon() {
         let theme = Theme::dark();
 
         let (_, canvas) = render(
@@ -105,7 +105,7 @@ mod tests {
             None,
         );
 
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.warning_subtle]);
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.control]);
         assert!(canvas.calls().iter().any(|call| matches!(
             call,
             DrawCall::Icon { color, .. } if *color == theme.colors.warning
@@ -114,12 +114,12 @@ mod tests {
     }
 
     #[test]
-    fn banner_note_looks_like_a_card_and_not_like_a_warning() {
+    fn banner_note_differs_from_a_card_and_has_a_muted_icon() {
         let theme = Theme::dark();
 
         let (_, canvas) = render(Banner::<u8>::note("Asleep"), Size::new(400.0, 40.0), None);
 
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.surface]);
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.control]);
         assert!(canvas.calls().iter().any(|call| matches!(
             call,
             DrawCall::Icon { glyph: Glyph::INFO, color, .. } if *color == theme.colors.text_muted
@@ -127,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn banner_danger_uses_danger_tint() {
+    fn banner_about_a_failure_is_the_only_colored_one() {
         let theme = Theme::dark();
 
         let (_, canvas) = render(Banner::<u8>::danger("Failed"), Size::new(400.0, 40.0), None);
@@ -142,7 +142,10 @@ mod tests {
 
         let (element, canvas) = render(banner, Size::new(400.0, 40.0), None);
 
-        assert!(canvas.fill_colors().contains(&theme.colors.accent));
+        assert_eq!(
+            canvas.fill_colors(),
+            [theme.colors.control, theme.colors.accent]
+        );
         let button = element.children()[2].rect().center();
         assert_eq!(message_at(&element, button), Some(7));
         assert_eq!(message_at(&element, Point::new(5.0, 5.0)), None);

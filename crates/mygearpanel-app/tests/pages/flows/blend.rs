@@ -391,7 +391,11 @@ fn color_of_a_clicked_key_goes_to_what_is_colored_and_picks_nothing() {
         app.effects();
         let picked = app.model().selection.parts().clone();
 
+        let colors = Theme::dark().colors;
+        assert_eq!(app.fill_below(strings.take_color), colors.control);
         app.click(strings.take_color);
+        app.event(InputEvent::PointerLeft);
+        assert_eq!(app.fill_below(strings.take_color), colors.accent);
         assert!(app.shows(strings.take_color_hint), "{is_controlled}");
         click_key(&mut app, 7);
         assert!(!app.shows(strings.take_color_hint), "only one click");
