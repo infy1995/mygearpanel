@@ -3,8 +3,8 @@
 > For: people and agents who add or change UI. Contains: the look and layout rules, what each color, text role and widget is for, states, sizes, accessibility, wording and the values of the tokens.
 
 The tokens are defined in `crates/mygearpanel-ui/src/theme.rs`. The rules
-below name them; their values are in the table [Values](#values) alone. The
-visual reference is the gallery
+below name them; their values are in the table [Values](#values) alone, which a
+test compares with the code. The visual reference is the gallery
 (`cargo run -p mygearpanel-app -- --gallery`) and the screenshots from
 `scripts/screenshots.ps1`. The code rules (widgets, theme tokens, no literal
 looks) are in
