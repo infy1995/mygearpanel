@@ -26,6 +26,7 @@ use mygearpanel_ui::{Element, Space, TextRole};
 use crate::app::{HelpTopic, Msg};
 use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
 use crate::color_card::{BLACK, ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
+use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::effects::stored::StoredScene;
 use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
@@ -38,7 +39,7 @@ use crate::light_preview::{effect_tile, stored_picture, stored_preview, tile_map
 use crate::part_colors::{PickingCard, views_head};
 use crate::selection::Selection;
 use crate::setting_rows::{
-    HeldKey, PercentSteps, device_page, named_row, row_groups, stepped_percent_row, titled_row,
+    HeldKey, PercentSteps, named_row, row_groups, stepped_percent_row, titled_row,
 };
 use crate::settings_store::DeviceKey;
 use crate::stored_keys::ShownKeys;
@@ -297,7 +298,7 @@ pub(crate) fn stored_light_tab(
     state: &StoredState<'_>,
     tab: TabState<'_>,
     strings: &'static Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let shown = state.light.map(|light| ShownLight::new(light, effects));
     let page = Page {
         key: view.key,
@@ -330,7 +331,10 @@ pub(crate) fn stored_light_tab(
         None => Element::column(vec![page.light_card(shown)])
             .room_for(vec![page.light_card(Some(page.tallest()))]),
     };
-    device_page(drawing.into_iter().chain([card]).collect(), notice)
+    TabContent {
+        notice,
+        ..TabContent::new(drawing.into_iter().chain([card]))
+    }
 }
 
 /// What every part of the tab needs.

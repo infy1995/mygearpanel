@@ -15,9 +15,10 @@ use mygearpanel_ui::theme::{Glyph, TextRole};
 use mygearpanel_ui::widget::{self, Badge, Banner, Card, Choices, Label, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
+use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::setting_rows::{
-    HeldKey, PercentSteps, device_page, named_row, percent_of_step, percent_row, step_of_percent,
+    HeldKey, PercentSteps, named_row, percent_of_step, percent_row, step_of_percent,
     stepped_percent_row, with_help,
 };
 use crate::settings_store::DeviceKey;
@@ -128,7 +129,7 @@ pub(crate) fn tab(
     notice: Option<&str>,
     help: Option<HelpTopic>,
     strings: &Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let page = Page::new(view, settings, help, strings);
     let cards = match tab {
         DeviceTab::Sound => vec![
@@ -152,10 +153,10 @@ pub(crate) fn tab(
         | DeviceTab::Battery
         | DeviceTab::Device => Vec::new(),
     };
-    device_page(
-        cards.into_iter().flatten().collect(),
-        notice.map(Banner::warning),
-    )
+    TabContent {
+        notice: notice.map(Banner::warning),
+        ..TabContent::new(cards.into_iter().flatten())
+    }
 }
 
 /// Returns the cards of the headset `view` for the tab "Device", showing `settings`.

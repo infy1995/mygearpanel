@@ -5,7 +5,7 @@
 use mygearpanel_core::Level;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Card, Choices, Icon, IconTone, Label, NumberField, ProgressBar, Slider, Tiles,
+    Card, Choices, Icon, IconTone, Label, NumberField, ProgressBar, Slider, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
@@ -79,13 +79,6 @@ pub(crate) struct PercentSteps {
     /// Whether 0 % is something else than a low value, such as off. Then a typed
     /// number above 0 is never rounded down to it.
     pub zero_is_off: bool,
-}
-
-/// Returns `cards` one below the other. `notice` above them says why they are
-/// disabled.
-pub(crate) fn device_page(cards: Vec<Element<Msg>>, notice: Option<Banner<Msg>>) -> Element<Msg> {
-    let notice = notice.map(Element::from);
-    Element::column(notice.into_iter().chain(cards).collect()).spacing(Space::M)
 }
 
 /// Returns a `level` that can only be seen, after its `name`: a bar and the percent. Unlike

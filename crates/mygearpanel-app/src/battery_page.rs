@@ -16,9 +16,10 @@ use crate::battery_history::{
 use crate::battery_view::{BatteryView, Bounds, Look};
 use crate::calendar::{Date, SECONDS_PER_DAY, weekday};
 use crate::charged::{ChargeNotice, FULL};
+use crate::device_page::TabContent;
 use crate::devices::{BatteryPast, DeviceView};
 use crate::preferences::Preferences;
-use crate::setting_rows::{device_page, level_row, muted, with_help};
+use crate::setting_rows::{level_row, muted, with_help};
 
 /// The levels in percent offered as the low one.
 const LOW_LEVELS: [u8; 4] = [10, 15, 20, 30];
@@ -46,7 +47,7 @@ pub(crate) fn battery_tab(
     state: BatteryState<'_>,
     notice: Option<Banner<Msg>>,
     strings: &Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let readings = readings(state.past);
     let is_known = view.battery.is_some() || !readings.is_empty();
     let time = (is_known || notice.is_none()).then(|| time_card(view, state, strings));
@@ -55,7 +56,10 @@ pub(crate) fn battery_tab(
     let spare = view.spare_battery;
     let spare = spare.map(|battery| spare_battery_card(battery, strings));
     let cards = time.into_iter().chain(spare).chain(cycles).chain([options]);
-    device_page(cards.collect(), notice)
+    TabContent {
+        notice,
+        ..TabContent::new(cards)
+    }
 }
 
 /// Returns the card of the battery that charges in the charging hub.

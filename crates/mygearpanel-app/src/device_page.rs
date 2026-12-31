@@ -7,7 +7,7 @@
 
 use mygearpanel_core::{DeviceKind, KeyLayer};
 use mygearpanel_ui::widget::{Badge, Banner, Label, Tabs};
-use mygearpanel_ui::{Align, Element, Glyph, Length, Space, TextRole};
+use mygearpanel_ui::{Align, Element, Glyph, Length, Replay, Space, TextRole};
 
 use crate::app::{
     DeviceSummary, DeviceTab, Model, Msg, ShownFailure, asked_of_headset, controlled_lights,
@@ -34,6 +34,37 @@ use crate::programmed_keys::ProgrammedKeys;
 use crate::snap_tap_page::{self, SnapTapState};
 use crate::stored_light_page::{self, KeysState, StoredState};
 use crate::stored_works::stored_keys_of;
+
+/// What a tab hands over. The page puts it below the head and the tabs.
+#[derive(Debug)]
+pub(crate) struct TabContent {
+    /// What it says above the cards.
+    pub notice: Option<Banner<Msg>>,
+    /// Its cards, one below the other.
+    pub cards: Vec<Element<Msg>>,
+    /// What it plays once.
+    pub replay: Option<Replay>,
+}
+
+impl TabContent {
+    /// Creates a tab with `cards`, which says and plays nothing.
+    pub fn new(cards: impl IntoIterator<Item = Element<Msg>>) -> Self {
+        Self {
+            notice: None,
+            cards: cards.into_iter().collect(),
+            replay: None,
+        }
+    }
+}
+
+impl From<TabContent> for Element<Msg> {
+    fn from(content: TabContent) -> Self {
+        let notice = content.notice.map(Self::from);
+        Self::column(notice.into_iter().chain(content.cards).collect())
+            .spacing(Space::M)
+            .replay(content.replay)
+    }
+}
 
 /// Returns the parts of the page of `device`, the selected one: the [`banners`], and below
 /// them all that belongs to the device.
@@ -74,7 +105,8 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Vec<Element<Msg>> {
             sections.push(bar);
         }
         let active = tabs.get(model.selected_tab).copied();
-        sections.extend(active.map(|active| tab_content(model, view, control, active)));
+        let content = active.map(|active| tab_content(model, view, control, active));
+        sections.extend(content.map(Element::from));
     }
     // The same control of another device is another control: the keyboard
     // focus must not move there.
@@ -165,7 +197,7 @@ fn keyboard_tab_state<'a>(model: &'a Model, view: &DeviceView) -> keyboard_page:
 }
 
 /// Returns the tab "Sensor" of the mouse `view`.
-fn sensor_tab(model: &Model, view: &DeviceView) -> Element<Msg> {
+fn sensor_tab(model: &Model, view: &DeviceView) -> TabContent {
     let separate = model.separate_xy.contains(&view.key);
     let dpi = shown_dpi_xy(model, view);
     mouse_page::settings(view, dpi, separate, model.open_help, model.strings())
@@ -176,7 +208,7 @@ fn stored_keys_tab(
     model: &Model,
     view: &DeviceView,
     tab: keyboard_page::TabState<'_>,
-) -> Option<Element<Msg>> {
+) -> Option<TabContent> {
     let strings = model.strings();
     let (spec, layout) = stored_keys_of(view)?;
     let editor = &model.key_editor;
@@ -238,7 +270,7 @@ fn tab_content(
     view: &DeviceView,
     control: Option<ControlConfig>,
     active: DeviceTab,
-) -> Element<Msg> {
+) -> TabContent {
     let strings = model.strings();
     let keyboard = keyboard_tab_state(model, view);
     let app_runs = keyboard.app_runs;
