@@ -18,9 +18,10 @@ use mygearpanel_ui::Element;
 use mygearpanel_ui::widget::{Banner, Card, Choices, NumberField, Slider, Switch};
 
 use crate::app::{AppProblem, DpiAxis, HelpTopic, Msg};
+use crate::device_page::TabContent;
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
 use crate::headset_page;
-use crate::setting_rows::{NumberSteps, device_page, slider_row, steps_row, with_help};
+use crate::setting_rows::{NumberSteps, slider_row, steps_row, with_help};
 
 /// DPI values offered above the slider, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
@@ -41,13 +42,16 @@ pub(crate) fn settings(
     separate_xy: bool,
     help: Option<HelpTopic>,
     strings: &Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let cards = [
         dpi.and_then(|dpi| dpi_card(view, dpi, separate_xy, help, strings)),
         surface_card(view, help, strings),
         lift_off_card(view, help, strings),
     ];
-    device_page(cards.into_iter().flatten().collect(), notice(view, strings))
+    TabContent {
+        notice: notice(view, strings),
+        ..TabContent::new(cards.into_iter().flatten())
+    }
 }
 
 /// Returns why the settings of the mouse `view` cannot be changed, if it is away.
@@ -386,12 +390,15 @@ pub(crate) fn buttons_tab(
     guard: ScrollGuardState,
     help: Option<HelpTopic>,
     strings: &Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let cards = [
         switches_card(view, help, strings),
         scroll_guard_card(view, guard, help, strings),
     ];
-    device_page(cards.into_iter().flatten().collect(), notice(view, strings))
+    TabContent {
+        notice: notice(view, strings),
+        ..TabContent::new(cards.into_iter().flatten())
+    }
 }
 
 fn switches_card(

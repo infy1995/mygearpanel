@@ -235,8 +235,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   (`Theme::drawing_page_width`). The first free space stays on the right
   (`content_slack`), so the content does not move at once where a window gets a little wider.
 - **Cards**: one column, all as wide as the content. A page of a device is
-  built with the helpers in `crates/mygearpanel-app/src/setting_rows.rs`, so
-  all devices look the same.
+  put together in `device_page.rs` alone, from cards that are built with the helpers in
+  `setting_rows.rs` (both in `crates/mygearpanel-app/src`), so all devices look the same.
 - **Inside a card**: the title (with the unit, "Polling rate (Hz)"), the
   controls. A choice goes *below* its name, or beside it (`named_row`) in a card with
   several of them. A `Switch` has its

@@ -23,6 +23,7 @@ use crate::app::{HelpTopic, Msg};
 use crate::blend_card::{BlendEdit, BlendShown, KeysCard};
 use crate::color_card::{ColorCard, ColorPick, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::{ControlChange, ControlConfig};
+use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::effects::{
     EdgeLight, EffectKind, LightEffect, Scene, Speed, WaveColors, has_edge_lights,
@@ -37,8 +38,7 @@ use crate::profiles::{ControlProfiles, ProfileMsg};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
 use crate::setting_rows::{
-    HeldKey, device_page, named_row, percent_row, row_groups, titled_row, wide_groups_width,
-    with_help,
+    HeldKey, named_row, percent_row, row_groups, titled_row, wide_groups_width, with_help,
 };
 use crate::settings_store::DeviceKey;
 
@@ -298,7 +298,7 @@ pub(crate) fn lighting_tab(
     controlled: Option<ControlledLights<'_>>,
     state: TabState<'_>,
     strings: &'static Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let enabled = view.connection.is_some();
     let brightness = lighting_state.brightness;
     let cards: Vec<Element<Msg>> = if let Some((lights, layout)) = controlled.zip(view.layout) {
@@ -341,7 +341,7 @@ pub(crate) fn oled_tab(
     (config, picture): (&OledConfig, Option<&OledPicture>),
     state: TabState<'_>,
     strings: &Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let screen = view.layout.and(view.capabilities.oled).map(|oled| {
         let screen = PixelScreen::new(oled.width, oled.height)
             .picture(picture.map(|picture| picture.dots.as_slice()));
@@ -358,9 +358,11 @@ pub(crate) fn tab_section(
     cards: impl IntoIterator<Item = Element<Msg>>,
     state: TabState<'_>,
     strings: &Strings,
-) -> Element<Msg> {
-    let notice = notice(view, state.app_runs, strings);
-    device_page(cards.into_iter().collect(), notice)
+) -> TabContent {
+    TabContent {
+        notice: notice(view, state.app_runs, strings),
+        ..TabContent::new(cards)
+    }
 }
 
 /// Returns why the cards of the keyboard `view` are disabled, if they are.

@@ -15,13 +15,14 @@ use mygearpanel_ui::widget::{Banner, Card, Choices, Steps, Switch};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::ControlChange;
+use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::headset_page;
 use crate::keyboard_page::{control_hint, settings_notice};
 use crate::mouse_page;
 use crate::restore_card::restore_card;
 use crate::setting_rows::{
-    NumberSteps, device_page, muted, named_row, steps_row, titled_row, warning, with_help,
+    NumberSteps, muted, named_row, steps_row, titled_row, warning, with_help,
 };
 use crate::settings_store::DeviceKey;
 
@@ -61,7 +62,7 @@ pub(crate) fn device_tab(
     view: &DeviceView,
     state: DeviceTabState,
     strings: &Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let help = state.help;
     let enabled = view.can_change();
     let levels = view.capabilities.debounce_levels;
@@ -79,8 +80,10 @@ pub(crate) fn device_tab(
     let backup = restore_card(view, help, strings);
     let firmware = firmware_card(view, state.connection, strings);
     let cards = own.into_iter().flatten().chain(headset).chain(backup);
-    let cards = cards.chain([firmware]);
-    device_page(cards.collect(), notice(view, state.app_runs, strings))
+    TabContent {
+        notice: notice(view, state.app_runs, strings),
+        ..TabContent::new(cards.chain([firmware]))
+    }
 }
 
 /// Returns why the cards of `view` are disabled, if they are.

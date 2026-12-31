@@ -18,6 +18,7 @@ use mygearpanel_ui::widget::{
 use mygearpanel_ui::{Align, Element, Length, Replay, ScanCode, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
+use crate::device_page::TabContent;
 use crate::devices::{DeviceView, PairChange};
 use crate::key_actions::key_parts;
 use crate::key_names::{full_name, is_typing_key, key_part, name_after};
@@ -27,7 +28,7 @@ use crate::keyboard_page::{
 };
 use crate::pair_pick::{NewPair, PairPick, PairsMsg, PickedKeys, ShownPair, ShownPairs};
 use crate::scan_codes::scan_code_of;
-use crate::setting_rows::{centered, device_page, muted, titled_row, warning};
+use crate::setting_rows::{centered, muted, titled_row, warning};
 use crate::stored_works::{ShownWorks, stored_keys_of};
 
 /// The rules in the order of their tiles.
@@ -91,7 +92,7 @@ pub(crate) fn snap_tap_tab(
     state: &SnapTapState,
     tab: TabState<'_>,
     strings: &'static Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let layout = pairs_layout(view);
     let page = layout.map(|layout| PairsPage {
         view,
@@ -116,7 +117,11 @@ pub(crate) fn snap_tap_tab(
         number,
         length: EXAMPLE_TIME,
     });
-    device_page(cards, notice).replay(replay)
+    TabContent {
+        notice,
+        cards,
+        replay,
+    }
 }
 
 /// Returns the tile called `name` for `rule` of the pair of keys with these short

@@ -22,6 +22,7 @@ use mygearpanel_ui::widget::{
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
+use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
@@ -30,9 +31,7 @@ use crate::keyboard_page::{
 };
 use crate::macro_line::MacroLine;
 use crate::macros::{FixedPause, Pauses, PlayMode, PressChange, PressTimes};
-use crate::setting_rows::{
-    centered, device_page, muted, named_row, short_row, titled_row, warning,
-};
+use crate::setting_rows::{centered, muted, named_row, short_row, titled_row, warning};
 use crate::shortcut_list::ShortcutLine;
 
 /// Digits of the longest time of a macro: a key can be held around many others.
@@ -309,7 +308,7 @@ pub(crate) fn keys_tab(
     editor: &KeyEditor,
     state: TabState<'_>,
     strings: &'static Strings,
-) -> Element<Msg> {
+) -> TabContent {
     let page = KeysPage {
         layout,
         keys,
@@ -323,7 +322,11 @@ pub(crate) fn keys_tab(
         let number = replay?;
         Some(line.replay(number))
     });
-    device_page(cards.into(), settings_notice(view, state.app_runs, strings)).replay(replay)
+    TabContent {
+        notice: settings_notice(view, state.app_runs, strings),
+        cards: cards.into(),
+        replay,
+    }
 }
 
 /// Everything the cards of the tab are made from.
@@ -1108,7 +1111,7 @@ mod tests {
                     last_colors: &[],
                 };
                 let strings = Language::English.strings();
-                keys_tab(&device, &LAYOUT, &keys, &editor, state, strings)
+                keys_tab(&device, &LAYOUT, &keys, &editor, state, strings).into()
             };
             let sent = Rc::new(RefCell::new(Vec::new()));
             let sink = Rc::clone(&sent);
