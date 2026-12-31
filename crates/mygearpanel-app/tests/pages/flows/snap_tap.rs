@@ -6,7 +6,7 @@ use mygearpanel_app::devices::PairChange;
 use mygearpanel_app::pair_pick::{PairPick, PairsMsg};
 use mygearpanel_core::{
     Connection, HalfPair, KeyLayer, KeyPair, KeyPairs, KeyWork, KeyboardFunction, MediaKey,
-    PairRule, StoredKeys, StoredWork,
+    PairRule, PartLabel, StoredKeys, StoredWork,
 };
 use mygearpanel_ui::{HeldKey, ScanCode};
 
@@ -145,10 +145,6 @@ fn pairs_look_like_choices_and_not_like_actions() {
 
     assert_eq!(faces(&app), [colors.accent, colors.control, colors.control]);
 
-    app.worker(Msg::Pairs(PairsMsg::New));
-    assert_eq!(faces(&app), [colors.control, colors.control, colors.accent]);
-
-    app.worker(Msg::Pairs(PairsMsg::GiveUp));
     let mut asleep = keyboard();
     asleep.connection = None;
     app.worker(Msg::DevicesChanged(vec![asleep]));
@@ -192,7 +188,7 @@ fn new_pair_is_two_clicks_and_a_choice_that_sends_one_command() {
 
 #[test]
 fn new_pair_can_be_given_up_everywhere() {
-    let give_up: [fn(&mut TestApp); 4] = [
+    let give_up: [fn(&mut TestApp); 3] = [
         |app| app.click(app.strings().cancel),
         // The button that was clicked has the focus.
         |app| app.key(Key::Escape),
@@ -200,7 +196,6 @@ fn new_pair_can_be_given_up_everywhere() {
             click_key(app, "B");
             app.key(Key::Escape);
         },
-        |app| app.click(&(app.strings().key_pair)("A", "D")),
     ];
     for give_up in give_up {
         let mut app = app_with(&keyboard());
@@ -816,17 +811,12 @@ fn card_of_a_pair_keeps_its_height() {
     let held = |keys: &[ScanCode]| keys.iter().map(|&key| HeldKey::Down(key)).collect();
     let mut both: Vec<_> = held(&[KEY_A, KEY_D]);
     both.push(HeldKey::Together([KEY_A, KEY_D]));
-    let states: [(DeviceView, Option<Msg>, Vec<HeldKey>); 9] = [
+    let states: [(DeviceView, Option<Msg>, Vec<HeldKey>); 8] = [
         (broken(), None, Vec::new()),
         (broken(), None, held(&[KEY_A])),
         (broken(), None, held(&[KEY_A, KEY_D])),
         (broken(), Some(rule(PairRule::Neither)), Vec::new()),
         (broken(), Some(rule(PairRule::Second)), Vec::new()),
-        (
-            broken(),
-            Some(Msg::Pairs(PairsMsg::PickPair([B, F]))),
-            Vec::new(),
-        ),
         (told(true), None, Vec::new()),
         (told(true), None, both.clone()),
         (told(false), None, Vec::new()),
@@ -847,7 +837,7 @@ fn card_of_a_pair_keeps_its_height() {
                 app.page_height()
             });
 
-            assert_eq!(heights, [heights[0]; 9], "{window:?} {language:?}");
+            assert_eq!(heights, [heights[0]; 8], "{window:?} {language:?}");
         }
     }
 }
@@ -1454,4 +1444,232 @@ fn drawing_marks_the_keys_in_a_pair_and_fills_the_pair_in_view() {
     app.event(InputEvent::PointerLeft);
     app.program.advance(Duration::from_secs(1));
     assert_eq!(filled(&app), ["B"]);
+}
+
+/// Returns where `text` stands.
+fn place(app: &TestApp, text: &str) -> Rect {
+    let canvas = app.painted();
+    let found = canvas.calls().iter().find_map(|call| match call {
+        DrawCall::Text {
+            text: shown, rect, ..
+        } if shown == text => Some(*rect),
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("\"{text}\" is not shown"))
+}
+
+#[test]
+fn warning_stands_right_under_the_pairs_and_above_the_scene() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    let is_between = |app: &TestApp, above: &str| {
+        let warning = place(app, strings.pair_warning);
+        place(app, above).y < warning.y && warning.y < place(app, strings.pair_latest).y
+    };
+    assert!(is_between(&app, strings.separate_keys));
+
+    app.click(strings.new_pair);
+    click_key(&mut app, "B");
+    click_key(&mut app, "F");
+
+    assert!(is_between(&app, strings.cancel));
+}
+
+#[test]
+fn choosing_a_new_pair_takes_the_place_of_the_pairs() {
+    let mut app = app_with(&keyboard());
+    let strings = app.strings();
+    let pairs_line = place(&app, strings.separate_keys).center().y;
+
+    app.click(strings.new_pair);
+
+    assert!(!has_button(&app, "A", "D") && !has_button(&app, "W", "S"));
+    assert!(!app.shows(strings.new_pair));
+    for text in [strings.pick_two_keys, strings.cancel] {
+        let line = place(&app, text).center().y;
+        assert!((line - pairs_line).abs() < 2.0, "{text}");
+    }
+}
+
+#[test]
+fn keyboard_focus_goes_from_new_pair_to_cancel_and_back() {
+    let mut app = app_with(&keyboard());
+    let focused = |app: &TestApp| {
+        let root = app.program.root();
+        let mut ids = root.clickable_ids().into_iter();
+        let id = ids.find(|&id| app.has_focus(id))?;
+        root.message(id).cloned()
+    };
+    app.focus(|msg| *msg == Msg::Pairs(PairsMsg::New));
+
+    app.key(Key::Activate);
+    assert_eq!(focused(&app), Some(Msg::Pairs(PairsMsg::GiveUp)));
+    app.key(Key::Activate);
+    assert_eq!(focused(&app), Some(Msg::Pairs(PairsMsg::New)));
+}
+
+#[test]
+fn another_tab_gives_up_a_new_pair() {
+    let mut app = app_with(&keyboard());
+    app.click(app.strings().new_pair);
+    click_key(&mut app, "F");
+
+    app.worker(Msg::SelectTab(0));
+    app.worker(Msg::SelectTab(SNAP_TAP_TAB));
+
+    assert!(!takes_picks(&app) && app.shows(app.strings().separate_keys));
+}
+
+#[test]
+fn pair_stored_in_part_keeps_no_room_for_a_scene() {
+    let half = |key, partner| HalfPair { key, partner };
+    let broken = keyboard_with(|stored| {
+        stored.pairs.remove(0);
+        stored.halves = vec![half(A, D), half(D, A)];
+    });
+    let mut app = app_with(&broken);
+    let whole = app.page_height();
+
+    app.click(&(app.strings().key_pair)("A", "D"));
+
+    assert!(app.page_height() < whole - 50.0);
+}
+
+/// The client areas in which the panel is 452 and 512 wide inside.
+const PANELS: [Size; 2] = [WINDOWS[3], WINDOWS[4]];
+
+/// Returns the keyboard with `count` pairs, none of them with an arrow.
+fn keyboard_with_pairs(count: usize) -> DeviceView {
+    use mygearpanel_app::key_actions::key_parts;
+    let letters = key_parts(&mygearpanel_devices::ALU104_LAYOUT).filter(|part| {
+        matches!(part.label, PartLabel::Printed(text) if !["←", "→", "↑", "↓"].contains(&text))
+    });
+    let keys: Vec<_> = letters.map(|part| part.id).collect();
+    keyboard_with(|stored| {
+        stored.taken.clear();
+        let pairs = keys.as_chunks::<2>().0.iter().take(count);
+        stored.pairs = pairs
+            .map(|keys| pair(keys[0], keys[1], PairRule::Latest))
+            .collect();
+        assert_eq!(stored.pairs.len(), count);
+    })
+}
+
+/// Returns the message of a click on the key with this `label` on the drawing.
+fn pick_on_drawing(label: &'static str) -> Msg {
+    let mut parts = mygearpanel_app::key_actions::key_parts(&mygearpanel_devices::ALU104_LAYOUT);
+    let index = parts.position(|part| part.label == PartLabel::Printed(label));
+    let pick = mygearpanel_ui::widget::MapPick::Part(index.expect("the key"));
+    Msg::Pairs(PairsMsg::Pick(pick))
+}
+
+#[test]
+fn rules_of_a_new_pair_stay_where_they_are_when_one_is_chosen() {
+    let most = usize::from(keyboard().capabilities.key_pairs.unwrap());
+    for count in [0, 2, 6, most - 1] {
+        for window in PANELS {
+            for language in Language::ALL {
+                let view = keyboard_with_pairs(count);
+                let mut app = app_with(&view);
+                app.program.resize(window, &mut app.canvas);
+                app.worker(Msg::SetLanguage(language));
+                app.worker(Msg::Pairs(PairsMsg::New));
+                app.worker(pick_on_drawing("←"));
+                app.worker(pick_on_drawing("→"));
+                let tiles = |app: &TestApp| place(app, app.strings().pair_neither).y;
+                let before = tiles(&app);
+
+                // As a click on a rule, which may be out of view.
+                let root = app.program.root();
+                let mut ids = root.clickable_ids().into_iter();
+                let rule = ids.find_map(|id| match root.message(id) {
+                    Some(msg @ Msg::ChangeKeyPair(..)) => Some(msg.clone()),
+                    _ => None,
+                });
+                app.worker(rule.expect("a rule"));
+
+                assert_eq!(asked(&mut app).len(), 1);
+                let moved = tiles(&app) - before;
+                assert!(
+                    moved.abs() < 0.01,
+                    "{count}, {window:?}, {language:?}: {moved}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pair_buttons_name_arrows_by_their_signs_and_the_line_in_words() {
+    let mut app = app_with(&keyboard_with_pairs(0));
+    let strings = app.strings();
+    app.click(strings.new_pair);
+    app.worker(pick_on_drawing("←"));
+    app.worker(pick_on_drawing("→"));
+    let words = app
+        .texts()
+        .into_iter()
+        .any(|text| text == (strings.key_pair)("←", "→"));
+    assert!(!words, "the line has the names");
+
+    app.click(strings.pair_latest);
+
+    assert!(has_button(&app, "←", "→"));
+}
+
+#[test]
+fn separate_stands_beside_the_first_line_of_the_pairs() {
+    let mut app = app_with(&keyboard_with_pairs(12));
+    app.program.resize(PANELS[0], &mut app.canvas);
+    let strings = app.strings();
+    let first = {
+        let pairs = app.model().device_views[0].key_pairs.clone().unwrap();
+        let label = |id| {
+            let mut parts =
+                mygearpanel_app::key_actions::key_parts(&mygearpanel_devices::ALU104_LAYOUT);
+            match parts.find(|part| part.id == id).unwrap().label {
+                PartLabel::Printed(text) => text,
+                PartLabel::Named(_) => unreachable!(),
+            }
+        };
+        (strings.key_pair)(label(pairs.pairs[0].first), label(pairs.pairs[0].second))
+    };
+
+    let [first, new, separate] = [first.as_str(), strings.new_pair, strings.separate_keys]
+        .map(|text| place(&app, text).center().y);
+
+    assert!(new > first + 30.0, "the pairs take lines");
+    assert!((separate - first).abs() < 1.0, "{separate} beside {first}");
+}
+
+#[test]
+fn rules_have_room_for_their_keys_and_air_below_the_warning() {
+    for window in PANELS {
+        let mut app = app_with(&keyboard());
+        app.program.resize(window, &mut app.canvas);
+        let strings = app.strings();
+
+        let (id, _) = app.clickables(strings.pair_latest)[0];
+        let tile = app.program.root().find(id).unwrap().rect();
+        assert!(tile.width >= 125.0, "{window:?}: {tile:?}");
+
+        let warning = place(&app, strings.pair_warning).bottom();
+        let below = place(&app, strings.while_both_are_held).y - warning;
+        assert!(
+            (below - app.program.theme().spacing.l).abs() < 1.0,
+            "{window:?}: {below}"
+        );
+    }
+}
+
+#[test]
+fn state_that_is_not_known_says_that_it_is_the_state() {
+    let mut app = app_with(&keyboard());
+    for (language, text) in [
+        (Language::Polish, "Stan nieznany"),
+        (Language::English, "State unknown"),
+    ] {
+        app.worker(Msg::SetLanguage(language));
+        assert!(app.shows(text), "{:?}", app.texts());
+    }
 }

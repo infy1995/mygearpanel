@@ -10,11 +10,14 @@ use crate::theme::{Space, Theme};
 /// Width and height of one dot, in DIPs.
 const DOT: f32 = 3.0;
 
+/// Largest width of the screen with its frame, in DIPs: the dots of a larger one are smaller.
+const MAX_WIDTH: f32 = 380.0;
+
 /// Dots in one byte of a picture.
 const DOTS_PER_BYTE: usize = 8;
 
 /// A small screen of one color that shows a picture of dots, or is dark. It
-/// has a fixed size.
+/// has a fixed size, at most 380 wide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PixelScreen {
     columns: u16,
@@ -99,10 +102,9 @@ fn runs(count: u16, is_lit: impl Fn(u16) -> bool) -> Vec<(u16, u16)> {
 impl Draw for PixelScreen {
     fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
         let frame = 2.0 * theme.spacing.get(Space::S);
-        Size::new(
-            f32::from(self.columns) * DOT + frame,
-            f32::from(self.rows) * DOT + frame,
-        )
+        let width = (f32::from(self.columns) * DOT + frame).min(MAX_WIDTH);
+        let dot = (width - frame) / f32::from(self.columns);
+        Size::new(width, f32::from(self.rows) * dot + frame)
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
@@ -111,12 +113,13 @@ impl Draw for PixelScreen {
         canvas.fill_rect(rect, radius, Fill::Solid(colors.background));
         let stroke = Stroke::solid(colors.line, theme.metrics.border_width);
         canvas.stroke_rect(rect, radius, stroke);
+        let dot = ((rect.width - 2.0 * frame) / f32::from(self.columns)).min(DOT);
         for dots in self.lines() {
             let line = Rect::new(
-                rect.x + frame + dots.x * DOT,
-                rect.y + frame + dots.y * DOT,
-                dots.width * DOT,
-                dots.height * DOT,
+                rect.x + frame + dots.x * dot,
+                rect.y + frame + dots.y * dot,
+                dots.width * dot,
+                dots.height * dot,
             );
             canvas.fill_rect(line, 0.0, Fill::Solid(colors.text));
         }

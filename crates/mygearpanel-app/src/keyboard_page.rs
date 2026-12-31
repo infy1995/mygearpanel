@@ -292,11 +292,13 @@ pub(crate) fn oled_tab(
     let screen = view.layout.and(view.capabilities.oled).map(|oled| {
         let screen = PixelScreen::new(oled.width, oled.height)
             .picture(picture.map(|picture| picture.dots.as_slice()));
-        let row = vec![Element::spacer(), screen.into(), Element::spacer()];
-        Group::new().child(Element::row(row)).into()
+        // In a row, so it keeps its width.
+        Element::row(vec![screen.into(), Element::spacer()])
     });
-    let card = oled_card(view, config, view.connection.is_some(), state.help, strings);
-    TabContent::new(screen.into_iter().chain([card]))
+    let enabled = view.connection.is_some();
+    TabContent::new([oled_card(
+        view, config, screen, enabled, state.help, strings,
+    )])
 }
 
 /// Returns the card of a keyboard whose lights only have a brightness, once
@@ -1195,6 +1197,7 @@ fn brightness_control(
 fn oled_card(
     view: &DeviceView,
     config: &OledConfig,
+    screen: Option<Element<Msg>>,
     enabled: bool,
     help: Option<HelpTopic>,
     strings: &Strings,
@@ -1244,20 +1247,19 @@ fn oled_card(
         Label::new(strings.oled_metrics)
             .role(TextRole::Caption)
             .into(),
-        toggles.into(),
+        // Close, so all of them stand in one line.
+        Element::from(toggles).spacing(Space::Xs),
     ]);
-    let interval = Element::column(vec![
-        Label::new(strings.oled_refresh_interval)
-            .role(TextRole::Caption)
-            .into(),
-        interval_picker.into(),
-    ]);
-    let card = Group::new()
-        .title(strings.oled_display)
+    let interval = named_row(strings.oled_refresh_interval, interval_picker.into());
+    let mut card = Group::new().title(strings.oled_display);
+    if let Some(screen) = screen {
+        card = card.child(screen);
+    }
+    let card = card
         .child(master)
         .child(now_playing)
         .child(metrics.spacing(Space::S))
-        .child(interval.spacing(Space::S));
+        .child(interval);
     with_help(card, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
 }
 

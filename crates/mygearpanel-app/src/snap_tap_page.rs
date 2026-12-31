@@ -13,8 +13,8 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, ChoiceButton, Group, Icon, IconTone, Label, PairExample, PairScene, PairTexts,
-    Span, SpanRow, Tile, Tiles,
+    Banner, ChoiceButton, Group, Icon, IconTone, Label, PairExample, PairScene, PairTexts, Span,
+    SpanRow, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Replay, ScanCode, Space, TextRole};
 
@@ -30,7 +30,7 @@ use crate::keyboard_page::{
 };
 use crate::pair_pick::{NewPair, PairPick, PairsMsg, PickedKeys, ShownPair, ShownPairs};
 use crate::scan_codes::scan_code_of;
-use crate::setting_rows::{centered, muted, titled_row, warning};
+use crate::setting_rows::{muted, titled_row, warning};
 use crate::stored_works::{ShownWorks, stored_keys_of};
 
 /// The rules in the order of their tiles.
@@ -51,6 +51,9 @@ const EXAMPLE_TIME: Duration = Duration::from_millis(1400);
 
 /// How much longer the first half of a picture is in the example.
 const EXAMPLE_PART: f32 = 2.0;
+
+/// The key of the button for a new pair and of the one that gives it up.
+const NEW_PAIR: &str = "new pair";
 
 /// What switches all pairs on and off from the factory.
 const FACTORY_SWITCH: &str = "Fn+S";
@@ -124,6 +127,12 @@ pub(crate) fn snap_tap_tab(
         groups: cards,
         replay,
     }
+}
+
+/// Returns the rules of a pair below what stands `above` them.
+fn above_rules(above: Vec<Element<Msg>>, rules: Element<Msg>) -> Element<Msg> {
+    let above = Element::column(above).spacing(Space::S);
+    Element::column(vec![above, rules]).spacing(Space::L)
 }
 
 /// Returns the tile called `name` for `rule` of the pair of keys with these short
@@ -256,29 +265,59 @@ impl PairsPage<'_> {
             return card.child(self.not_read()).into();
         };
         if let Some(new) = self.pick.new_pair() {
-            return card
-                .child(self.head(pairs, None))
-                .child(self.choosing(pairs, new))
-                .into();
+            let line = self.choosing(pairs, new);
+            let PickedKeys::Pair(keys) = new.keys else {
+                return card.child(line).into();
+            };
+            // The room of the rows to come, so the rules stay under the mouse.
+            let line = Element::column(vec![line]).room_for(self.rows_after(pairs, keys));
+            let above = vec![line, warning(self.strings.pair_warning)];
+            return card.child(above_rules(above, self.pair(keys, None))).into();
         }
         let Some(shown) = self.pick.shown_in(pairs) else {
             return card
                 .child(muted(self.strings.no_key_pairs))
                 // In a row, so the button keeps the width of its label.
-                .child(Element::row(vec![self.new_pair_button(true)]))
+                .child(Element::row(vec![self.new_pair_button()]))
                 .into();
         };
-        let mut card = card.child(self.head(pairs, Some(shown)));
-        if pairs.is_full() {
-            let most = self.view.capabilities.key_pairs.unwrap_or_default();
-            card = card.child(muted(&(self.strings.no_room_for_pairs)(most)));
+        let mut above = vec![self.head(pairs, shown)];
+        if shown.rule.is_some() {
+            above.push(warning(self.strings.pair_warning));
         }
-        let shown = match shown.rule {
-            Some(_) => self.stored_pair(shown),
-            None => centered(vec![warning(self.strings.pair_stored_in_part)])
-                .room_for(vec![self.stored_pair(shown)]),
+        above.extend(self.no_room(pairs));
+        let shown = if shown.rule.is_some() {
+            above_rules(above, self.pair(shown.keys, shown.rule))
+        } else {
+            above.push(warning(self.strings.pair_stored_in_part));
+            Element::column(above).spacing(Space::S)
         };
         card.child(shown).into()
+    }
+
+    /// Returns that the keyboard stores no more pairs than `pairs`, if so.
+    fn no_room(&self, pairs: &ShownPairs) -> Option<Element<Msg>> {
+        pairs.is_full().then(|| {
+            let most = self.view.capabilities.key_pairs.unwrap_or_default();
+            muted(&(self.strings.no_room_for_pairs)(most))
+        })
+    }
+
+    /// Returns what stands above the warning once the pair of `keys` is one of `pairs`, its
+    /// warning aside.
+    fn rows_after(&self, pairs: &ShownPairs, keys: [PartId; 2]) -> Vec<Element<Msg>> {
+        let mut after = pairs.clone();
+        let [first, second] = keys;
+        after.apply(PairChange::Set(KeyPair {
+            first,
+            second,
+            rule: PairRule::Latest,
+        }));
+        let rows = after.of(keys).map(|new| {
+            let rows = std::iter::once(self.head(&after, new)).chain(self.no_room(&after));
+            Element::column(rows.collect()).spacing(Space::S)
+        });
+        rows.into_iter().collect()
     }
 
     /// Returns whether all pairs are switched on, as the keyboard told last. It is no
@@ -365,35 +404,36 @@ impl PairsPage<'_> {
     }
 
     /// Returns one button for each of the `pairs` and the one for a new pair. At the
-    /// right end is the button that takes the `shown` pair apart, or gives up choosing.
-    fn head(&self, pairs: &ShownPairs, shown: Option<ShownPair>) -> Element<Msg> {
+    /// right end is the button that takes the `shown` pair apart.
+    fn head(&self, pairs: &ShownPairs, shown: ShownPair) -> Element<Msg> {
         let buttons = pairs.all().iter();
         let mut row: Vec<_> = buttons
-            .map(|&pair| self.pair_button(pair, shown == Some(pair)))
+            .map(|&pair| self.pair_button(pair, shown == pair))
             .collect();
         if !pairs.is_full() {
-            row.push(self.new_pair_button(shown.is_none()));
+            row.push(self.new_pair_button());
         }
-        let end = match shown {
-            Some(ShownPair { keys, .. }) => {
-                let [first, second] = keys;
-                let change = PairChange::Separate(first, second);
-                let msg = Msg::ChangeKeyPair(self.view.key, change);
-                // Another pair takes its place, and the key that is held must not take
-                // that one apart too.
-                button_when(self.is_enabled(), self.strings.separate_keys, msg)
-                    .key(format!("separate {} {}", first.0, second.0))
-            }
-            None => button_when(true, self.strings.cancel, Msg::Pairs(PairsMsg::GiveUp)),
-        };
+        let [first, second] = shown.keys;
+        let change = PairChange::Separate(first, second);
+        let msg = Msg::ChangeKeyPair(self.view.key, change);
+        // Another pair takes its place, and the key that is held must not take that one
+        // apart too.
+        let separate = button_when(self.is_enabled(), self.strings.separate_keys, msg)
+            .key(format!("separate {} {}", first.0, second.0));
         let row = Element::wrapping_row(row).spacing(Space::S);
-        Element::row(vec![row.width(Length::Fill), end]).spacing(Space::M)
+        Element::row(vec![row.width(Length::Fill), separate])
+            .spacing(Space::M)
+            .align(Align::Start)
     }
 
     fn pair_button(&self, pair: ShownPair, is_shown: bool) -> Element<Msg> {
         let [first, second] = pair.keys;
-        let name = self.pair_name(pair.keys);
-        let button = ChoiceButton::new(name, is_shown);
+        // An arrow is short as its sign.
+        let [one, other] = pair.keys.map(|key| {
+            let sign = self.part(key).and_then(arrow_of);
+            sign.map_or_else(|| self.name(key), str::to_owned)
+        });
+        let button = ChoiceButton::new((self.strings.key_pair)(&one, &other), is_shown);
         let button = if self.is_enabled() {
             button.on_click(Msg::Pairs(PairsMsg::PickPair(pair.keys)))
         } else {
@@ -402,15 +442,15 @@ impl PairsPage<'_> {
         Element::from(button).key(format!("pair {} {}", first.0, second.0))
     }
 
-    fn new_pair_button(&self, is_chosen: bool) -> Element<Msg> {
+    fn new_pair_button(&self) -> Element<Msg> {
         let name = self.strings.new_pair;
-        let button = ChoiceButton::new(name, is_chosen).icon(Glyph::ADD);
-        if self.is_enabled() {
+        let button = ChoiceButton::new(name, false).icon(Glyph::ADD);
+        let button = if self.is_enabled() {
             button.on_click(Msg::Pairs(PairsMsg::New))
         } else {
             button
-        }
-        .into()
+        };
+        Element::from(button).key(NEW_PAIR).once_per_press()
     }
 
     /// Returns the drawing of the keys, with a dot on those in a pair and those of the pair in
@@ -444,37 +484,34 @@ impl PairsPage<'_> {
         (map, proportion)
     }
 
-    /// Returns what to do next for a `new` pair, or why the last click picked nothing,
-    /// and the choices once it has two keys.
+    /// Returns the line that stands in place of the pairs while a `new` one is chosen: what
+    /// to do next, or why the last click picked nothing, and the button that gives up.
     fn choosing(&self, pairs: &ShownPairs, new: NewPair) -> Element<Msg> {
         let strings = self.strings;
         let name = |text: String| Label::new(text).role(TextRole::SectionTitle).into();
+        // It goes on in a next line beside the button.
+        let text = |text: &str| muted(text).width(Length::Fill);
         let line = match (new.refused, new.keys) {
             (Some(key), _) => {
-                // It goes on in a next line beside the button.
-                let reason = muted(&self.reason(key, pairs)).width(Length::Fill);
-                let line = std::iter::once(reason).chain(self.way_to_key(key, pairs));
-                titled_row(line.collect())
+                let reason = text(&self.reason(key, pairs));
+                titled_row(
+                    std::iter::once(reason)
+                        .chain(self.way_to_key(key, pairs))
+                        .collect(),
+                )
             }
-            (None, PickedKeys::None) => centered(vec![muted(strings.pick_two_keys)]),
+            (None, PickedKeys::None) => text(strings.pick_two_keys),
             (None, PickedKeys::One(key)) => {
-                centered(vec![name(self.name(key)), muted(strings.pick_second_key)])
+                titled_row(vec![name(self.name(key)), text(strings.pick_second_key)])
             }
-            (None, PickedKeys::Pair(keys)) => centered(vec![name(self.pair_name(keys))]),
+            (None, PickedKeys::Pair(keys)) => name(self.pair_name(keys)),
         };
-        // The line with a button is the tallest.
-        let line = line.room_for(vec![Button::secondary(strings.open_keys).into()]);
-        let mut rows = vec![line];
-        if let PickedKeys::Pair(keys) = new.keys {
-            rows.extend([self.pair(keys, None), warning(strings.pair_warning)]);
-        }
-        Element::column(rows).spacing(Space::M)
-    }
-
-    /// Returns what a stored pair does.
-    fn stored_pair(&self, ShownPair { keys, rule }: ShownPair) -> Element<Msg> {
-        let warning = warning(self.strings.pair_warning);
-        Element::column(vec![self.pair(keys, rule), warning]).spacing(Space::M)
+        // Where the button for a new pair was, so the keyboard focus goes from one to the
+        // other.
+        let cancel = button_when(true, strings.cancel, Msg::Pairs(PairsMsg::GiveUp))
+            .key(NEW_PAIR)
+            .once_per_press();
+        titled_row(vec![line.width(Length::Fill), cancel]).spacing(Space::M)
     }
 
     /// Returns the scene of the pair of `keys` and beside it the choices, with `rule`
@@ -508,7 +545,10 @@ impl PairsPage<'_> {
             muted(self.strings.while_both_are_held),
             self.rule_tiles(keys, rule),
         ]);
-        Element::row(vec![scene, choices.spacing(Space::S).width(Length::Fill)])
+        let choices = choices
+            .spacing(Space::S)
+            .width_from_theme(|theme| 2.0 * theme.metrics.pair_tile_width + theme.spacing.s);
+        Element::row(vec![scene, choices])
             .spacing(Space::L)
             .align(Align::Center)
     }

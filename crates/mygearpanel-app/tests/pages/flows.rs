@@ -4627,3 +4627,51 @@ fn head_of_a_headset_with_a_low_battery_and_a_muted_microphone_shows_both_badges
         assert!(levels.iter().all(|&right| right <= bar), "{levels:?}");
     }
 }
+
+#[test]
+fn oled_picture_stands_first_and_is_never_wider_than_380() {
+    for window in WINDOWS {
+        let mut keyboard = steelseries_keyboard();
+        keyboard.layout = Some(&mygearpanel_devices::APEX_PRO_LAYOUT);
+        let mut app = app_in(window, &keyboard, false);
+        app.click(app.strings().display);
+        let background = app.program.theme().colors.background;
+        let strings = app.strings();
+        let switch = app.clickables(strings.oled_live_stats)[0].1;
+        let canvas = app.painted();
+        let screen = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::FillRect {
+                rect,
+                fill: Fill::Solid(color),
+                ..
+            } if *color == background && rect.height > 80.0 && rect.height < 200.0 => Some(*rect),
+            _ => None,
+        });
+        let screen = screen.expect("the picture");
+
+        assert!(screen.width <= 380.0, "{window:?}: {screen:?}");
+        assert!(screen.width > 250.0, "{window:?}: {screen:?}");
+        assert!(screen.bottom() < switch.y, "{window:?}");
+        // Below the title of the group.
+        let title = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::Text { text, rect, .. } if text == strings.oled_display => Some(*rect),
+            _ => None,
+        });
+        assert!(title.expect("a title").bottom() <= screen.y, "{window:?}");
+    }
+}
+
+#[test]
+fn oled_values_stand_4_apart() {
+    let mut app = app_in(WINDOWS[3], &steelseries_keyboard(), false);
+    let strings = app.strings();
+    app.click(strings.display);
+    app.click(strings.oled_live_stats);
+    let rect = |name| {
+        let (id, _) = app.clickables(name)[0];
+        app.program.root().find(id).unwrap().rect()
+    };
+    let gap = rect(strings.oled_metric_battery).x - rect(strings.oled_metric_clock).right();
+
+    assert!((gap - app.program.theme().spacing.xs).abs() < 0.01, "{gap}");
+}

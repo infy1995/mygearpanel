@@ -1205,7 +1205,8 @@ fn select_device(model: &mut Model, index: usize) {
 
 /// Shows the tab at `index` of the selected device. A recording ends when its
 /// tab is left or the window loses the focus ([`Msg::WindowFocused`]); the device
-/// worker sees itself when the page is left or the window hidden.
+/// worker sees itself when the page is left or the window hidden. Another tab also gives
+/// up a begun pair of keys.
 fn select_tab(model: &mut Model, index: usize) -> Effect {
     if index >= selected_device_tab_count(model) {
         return Effect::None;
@@ -1214,6 +1215,9 @@ fn select_tab(model: &mut Model, index: usize) -> Effect {
     model.selected_tab = index;
     close_what_is_open(model);
     model.key_editor.choose(false);
+    if is_left {
+        model.pair_pick.give_up();
+    }
     if is_left && model.recording.is_some() {
         return Effect::StopRecording;
     }
