@@ -1433,6 +1433,9 @@ fn headset_with_settings() -> DeviceView {
         .map(Setting::Headset)
         .collect();
     view.supported = view.settings.iter().map(Setting::kind).collect();
+    tell_firmware(&mut view, "4.107.703");
+    let receiver = firmware(FirmwarePart::Receiver, "4.107.703");
+    view.firmware.push(receiver);
     view
 }
 

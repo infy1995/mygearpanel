@@ -3,7 +3,7 @@
 
 use mygearpanel_app::devices::VendorApp;
 use mygearpanel_app::sample::BackupSample;
-use mygearpanel_core::{Connection, FirmwarePart, FirmwareVersion};
+use mygearpanel_core::Connection;
 
 use super::*;
 
@@ -70,6 +70,12 @@ fn last_card_has_the_connection_and_the_versions_the_device_tells() {
                 (strings.key_mouse, "32.5.29"),
                 receiver,
             ),
+            (
+                SampleState::Headset,
+                radio,
+                (strings.headset, "4.107.703"),
+                Some((strings.receiver, "4.107.703")),
+            ),
             (SampleState::Keyboard, cable, (keyboard, "0.32.262"), None),
             (
                 SampleState::KeyboardOneColor,
@@ -107,12 +113,10 @@ fn last_card_has_the_connection_and_the_versions_the_device_tells() {
 fn device_that_tells_no_version_has_the_connection_beside_the_title_alone() {
     for language in Language::ALL {
         let strings = language.strings();
-        for state in [SampleState::Headset, SampleState::HeadsetSimple] {
-            let app = app_with(&sample(state), language);
-            let value = vec![strings.connection_wireless.to_owned()];
-            let expected = (strings.connection.to_owned(), value);
-            assert_eq!(last_card(&app), expected, "{state:?}");
-        }
+        let app = app_with(&sample(SampleState::HeadsetSimple), language);
+        let value = vec![strings.connection_wireless.to_owned()];
+        let expected = (strings.connection.to_owned(), value);
+        assert_eq!(last_card(&app), expected);
     }
 }
 
@@ -143,23 +147,6 @@ fn version_not_read_yet_leaves_no_trace_and_does_not_change_the_title_when_it_co
     app.worker(Msg::DevicesChanged(vec![known]));
     let rows = [connection, row(strings.key_mouse, "32.5.29"), receiver].concat();
     assert_eq!(last_card(&app), (title, rows));
-}
-
-#[test]
-fn version_of_a_headset_stands_after_its_kind() {
-    let strings = Language::English.strings();
-    let headset = DeviceView {
-        tells_firmware: true,
-        firmware: vec![FirmwareVersion {
-            part: FirmwarePart::Device,
-            version: "2.31".to_owned(),
-        }],
-        ..sample(SampleState::Headset)
-    };
-
-    let (_, rows) = last_card(&app_with(&headset, Language::English));
-
-    assert_eq!(rows[2..], row(strings.headset, "2.31"));
 }
 
 #[test]
@@ -257,12 +244,12 @@ fn page_with_the_tab_device_alone_shows_the_card_without_a_row_of_tabs() {
 #[test]
 fn connection_alone_stands_under_the_title_and_in_a_wide_window_beside_it() {
     for language in Language::ALL {
-        let view = sample(SampleState::Headset);
+        let view = sample(SampleState::HeadsetSimple);
         let strings = language.strings();
         for (size, is_beside) in [(Size::new(880.0, 1400.0), false), (LARGE_WINDOW, true)] {
             let mut app = app_in(size, &view, false);
             app.worker(Msg::SetLanguage(language));
-            app.worker(Msg::SelectTab(4));
+            app.worker(Msg::SelectTab(3));
             let texts = painted_texts(&app);
             let [.., (title, title_rect, _), (value, value_rect, color)] = texts.as_slice() else {
                 panic!("{texts:?}");

@@ -8,9 +8,9 @@ mod tests {
     use std::time::Duration;
 
     use mygearpanel_core::{
-        Backup, BackupContents, Band, Battery, Device, Equalizer, Error, Gain, GamePreset,
-        HeadsetSetting, HeadsetSettingKind, HubLight, Level, Result, Setting, SettingKind,
-        SpareBattery, Transport, WaitHandle,
+        Backup, BackupContents, Band, Battery, Device, Equalizer, Error, FirmwarePart, Gain,
+        GamePreset, HeadsetSetting, HeadsetSettingKind, HubLight, Level, Result, Setting,
+        SettingKind, SpareBattery, Transport, WaitHandle,
     };
     use mygearpanel_turtlebeach::{MODELS, TurtleBeachHeadset, find_headsets_noting};
 
@@ -40,9 +40,11 @@ mod tests {
         reports: VecDeque<Vec<u8>>,
         /// The requests received: the name of a record, or the JSON of a write.
         requests: Vec<String>,
-        /// The notification that follows the next write.
+        /// The notification that follows the next write or answered read.
         notification: Option<String>,
         state: State,
+        /// The records whose requests it leaves without an answer.
+        unanswered: Vec<&'static str>,
         /// After how many writes it is switched off, if it is.
         writes_left: Option<u32>,
         /// How often it was asked for a report.
@@ -132,10 +134,14 @@ mod tests {
             if message[1] == 0x01 {
                 let name = name_in(message);
                 self.requests.push(name.clone());
-                if !matches!(self.state, State::Off | State::Unplugged) {
+                let is_silent = matches!(self.state, State::Off | State::Unplugged);
+                if !is_silent && !self.unanswered.contains(&name.as_str()) {
                     match self.records.get(&name).cloned() {
                         Some(content) => self.queue(0x68, 0x45, ids, &content),
                         None => self.queue(0x68, 0x84, ids, ""),
+                    }
+                    if let Some(content) = self.notification.take() {
+                        self.queue(0x58, 0x45, &[0, 9, 9], &content);
                     }
                 }
                 return;
@@ -174,6 +180,43 @@ mod tests {
         format!(
             r#""{key}":{{"info":["1","17","02:00:00:00:00:01","{battery}","1","","{id}"],"control":["0","51","100"]}}"#
         )
+    }
+
+    /// Returns a headset that tells its version `own` and that of its `transmitter`, with
+    /// made-up numbers in place of what else the records hold.
+    fn link_with_versions(own: &str, transmitter: &str) -> Link {
+        let link = Link::new();
+        link.set_record("Inf", &info_record(own));
+        link.set_record("TX1", &hub_record(transmitter));
+        link
+    }
+
+    // capture: docs/protocols/captures/turtle-beach-stealth-pro-ii.md, Firmware versions
+    fn info_record(version: &str) -> String {
+        format!(
+            r#""100":"10F5","110":"2289","120":"00112233","130":"{version}","140":"1","150":"1""#
+        )
+    }
+
+    // capture: docs/protocols/captures/turtle-beach-stealth-pro-ii.md, Firmware versions
+    fn hub_record(version: &str) -> String {
+        format!(
+            r#""400":{{"info":["2","17","02:00:00:00:00:01","100","1","10F5","2287","{version}"],"control":["0","51","100"]}}"#
+        )
+    }
+
+    /// Returns the versions that `headset` tells now, each with its part.
+    fn versions(headset: &mut TurtleBeachHeadset<Link>) -> Vec<(FirmwarePart, String)> {
+        let told = headset.firmware().unwrap();
+        told.into_iter().map(|it| (it.part, it.version)).collect()
+    }
+
+    fn own(version: &str) -> (FirmwarePart, String) {
+        (FirmwarePart::Device, version.to_owned())
+    }
+
+    fn of_transmitter(version: &str) -> (FirmwarePart, String) {
+        (FirmwarePart::Receiver, version.to_owned())
     }
 
     impl Transport for Link {
@@ -237,7 +280,7 @@ mod tests {
 
         assert_eq!(found.len(), 1);
         assert!(found[0].must_be_asked());
-        assert!(!found[0].tells_firmware());
+        assert!(found[0].tells_firmware());
         assert!(found[0].keeps_settings());
         assert_eq!(link.take_requests(), Vec::<String>::new());
     }
@@ -411,6 +454,163 @@ mod tests {
 
         let told = format!("{error} {error:?} {backup:?} {:?}", headset.take_notes());
         assert!(!told.contains("SECRET"), "{told}");
+    }
+
+    #[test]
+    fn firmware_is_that_of_the_headset_and_of_the_transmitter_that_answers() {
+        let link = link_with_versions("4.107.703.0", "4.107.702.0");
+        let mut headset = link.driver();
+
+        let told = versions(&mut headset);
+
+        assert_eq!(told, [own("4.107.703"), of_transmitter("4.107.702")]);
+        assert_eq!(link.take_requests(), ["Inf", "TX1"]);
+    }
+
+    #[test]
+    fn firmware_of_the_small_transmitter_is_told_too() {
+        let link = link_with_versions("4.107.703.0", "");
+        let small = hub_record("4.100.5.1").replace("2287", "2288");
+        link.set_record("TX1", &small);
+
+        let told = versions(&mut link.driver());
+
+        assert_eq!(told, [own("4.107.703"), of_transmitter("4.100.5.1")]);
+    }
+
+    #[test]
+    fn firmware_without_one_answer_has_the_other_version() {
+        for (missing, rest) in [
+            ("Inf", of_transmitter("4.107.702")),
+            ("TX1", own("4.107.703")),
+        ] {
+            let refused = link_with_versions("4.107.703.0", "4.107.702.0");
+            refused.0.borrow_mut().records.remove(missing);
+            let silent = link_with_versions("4.107.703.0", "4.107.702.0");
+            silent.0.borrow_mut().unanswered.push(missing);
+
+            let expected = [rest];
+            for link in [refused, silent] {
+                assert_eq!(versions(&mut link.driver()), expected, "{missing}");
+            }
+        }
+    }
+
+    #[test]
+    fn firmware_never_tells_a_version_of_an_earlier_read() {
+        let link = link_with_versions("4.107.703.0", "4.107.702.0");
+        let mut headset = link.driver();
+        assert_eq!(versions(&mut headset).len(), 2);
+
+        link.0.borrow_mut().unanswered.push("Inf");
+        assert_eq!(versions(&mut headset), [of_transmitter("4.107.702")]);
+
+        // A notification from before still waits, and the answer tells none.
+        link.0.borrow_mut().unanswered.clear();
+        link.notify("TX1", &hub_record("4.107.702.0"));
+        link.set_record("TX1", &hub_record(""));
+        assert_eq!(versions(&mut headset), [own("4.107.703")]);
+
+        link.notify("TX1", &hub_record("4.107.702.0"));
+        link.0.borrow_mut().state = State::Off;
+        assert!(matches!(headset.firmware(), Err(Error::Timeout)));
+    }
+
+    #[test]
+    fn firmware_told_twice_counts_once_as_it_was_told_last() {
+        let link = link_with_versions("4.107.703.0", "4.107.702.0");
+        // It comes between the two answers.
+        let notification = format!(r#"{{"UP":"TX1","KVP":{{{}}}}}"#, hub_record("4.107.701.0"));
+        link.0.borrow_mut().notification = Some(notification);
+
+        let told = versions(&mut link.driver());
+
+        assert_eq!(told, [own("4.107.703"), of_transmitter("4.107.702")]);
+    }
+
+    #[test]
+    fn firmware_that_is_no_version_is_not_told() {
+        for text in ["", "SECRET", "4.107.beta"] {
+            let told = versions(&mut link_with_versions(text, text).driver());
+
+            assert_eq!(told, [], "{text}");
+        }
+    }
+
+    #[test]
+    fn firmware_of_a_headset_that_is_off_or_unplugged_is_an_error() {
+        let link = link_with_versions("4.107.703.0", "4.107.702.0");
+        let mut headset = link.driver();
+
+        link.0.borrow_mut().state = State::Off;
+        assert!(matches!(headset.firmware(), Err(Error::Timeout)));
+        link.0.borrow_mut().state = State::Unplugged;
+        assert!(matches!(headset.firmware(), Err(Error::Disconnected)));
+    }
+
+    #[test]
+    fn firmware_without_an_answer_leaves_the_next_question_its_time() {
+        let link = link_with_versions("4.107.703.0", "4.107.702.0");
+        let mut headset = link.driver();
+        let asks_until_off = |headset: &mut TurtleBeachHeadset<Link>| {
+            let before = link.0.borrow().asks;
+            assert!(matches!(headset.battery(), Err(Error::Timeout)));
+            link.0.borrow().asks - before
+        };
+        link.0.borrow_mut().state = State::Off;
+
+        assert!(headset.firmware().is_err());
+
+        let first = asks_until_off(&mut headset);
+        let later = asks_until_off(&mut headset);
+        assert!(first > later, "{first} and {later}");
+
+        // One answer is enough to know that it is on again.
+        link.0.borrow_mut().state = State::Ready;
+        link.0.borrow_mut().unanswered.push("Inf");
+        assert_eq!(headset.firmware().unwrap().len(), 1);
+        link.0.borrow_mut().state = State::Off;
+        assert_eq!(asks_until_off(&mut headset), first);
+    }
+
+    #[test]
+    fn firmware_read_leaves_the_settings_and_a_write_after_it_alone() {
+        let link = link_with_versions("4.107.703.0", "4.107.702.0");
+        let mut headset = link.driver();
+        headset.refresh().unwrap();
+        let kinds = headset.supported_settings().to_vec();
+        let settings = |headset: &mut TurtleBeachHeadset<Link>| -> Vec<Option<Setting>> {
+            let read = kinds.iter().map(|&kind| headset.read(kind).unwrap());
+            read.collect()
+        };
+        let before = settings(&mut headset);
+        link.0.borrow_mut().unanswered.push("Inf");
+        link.take_requests();
+
+        headset.firmware().unwrap();
+
+        assert_eq!(settings(&mut headset), before);
+        assert!(!headset.take_changes().unwrap());
+        let setting = HeadsetSetting::MicMonitoring(level(30));
+        headset.apply(Setting::Headset(setting)).unwrap();
+        assert_eq!(link.take_requests(), ["Inf", "TX1", r#"{"0x620":"30"}"#]);
+        let kind = HeadsetSettingKind::MicMonitoring;
+        assert_eq!(read(&mut headset, kind), setting);
+    }
+
+    #[test]
+    fn firmware_notes_and_errors_hold_nothing_else_of_the_records() {
+        let link = link_with_versions("4.107.703.0", "4.107.702.0");
+        let mut headset = link.driver();
+
+        let told = headset.firmware();
+        link.0.borrow_mut().unanswered = vec!["Inf", "TX1"];
+        let failed = headset.firmware();
+
+        let text = format!("{told:?} {failed:?} {:?}", headset.take_notes());
+        for private in ["00112233", "02:00:00", "2289"] {
+            assert!(!text.contains(private), "{text}");
+        }
     }
 
     #[test]
