@@ -670,7 +670,8 @@ pub(crate) const EN: Strings = Strings {
     group_edge: "Edge",
     key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
-        keyboard and replaces the colors of single keys. \
+        keyboard, but keys with a color of their own keep it until you clear them. \
+        After a restart, the color that most keys have counts as the color of the whole keyboard. \
         A group selects only its own keys; for several groups, drag a frame or click keys. \
         Under \"Colors\" the drawing always shows your own colors; the effect plays under \"Effect\".",
     whole_keyboard: "Whole keyboard",
@@ -770,6 +771,8 @@ pub(crate) const EN: Strings = Strings {
     stored_one_color: "One color",
     take_color: "From a key",
     take_color_hint: "Click a key",
+    clear_own_keys: "Clear own keys",
+    changes_all_keys: "Changes all keys",
     blend_add: "Add color",
     blend_remove: "Remove color",
     blend_across: "Across",

@@ -122,19 +122,20 @@ impl ShownLight {
     }
 
     /// Returns the color that the picker for the parts of `picked` shows, or for all
-    /// `keys`. None is chosen while the keyboard shows something else: choosing any
-    /// color then turns them on. The picker starts from a color with light then, `last`
-    /// if no key has any: on the field every hue of a dark one is black.
+    /// `keys` but the `own` ones. None is chosen while the keyboard shows something else:
+    /// choosing any color then turns them on. The picker starts from a color with light
+    /// then, `last` if no key has any: on the field every hue of a dark one is black.
     pub fn color_of_keys(
         self,
         keys: &ShownKeys,
         picked: &BTreeSet<PartId>,
+        own: &BTreeSet<PartId>,
         last: RgbColor,
     ) -> CurrentColor {
-        let selected = keys.common(picked).filter(|_| self.has_key_colors());
+        let selected = keys.common(picked, own).filter(|_| self.has_key_colors());
         CurrentColor {
             selected,
-            start: selected.unwrap_or_else(|| start_color(keys.first_lit(picked), last)),
+            start: selected.unwrap_or_else(|| start_color(keys.first_lit(picked, own), last)),
         }
     }
 
@@ -471,6 +472,12 @@ impl<'a> Page<'a> {
     fn keys_picker(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> KeysPicker<'a> {
         let picked = self.picked(keys);
         let known = keys.colors.as_ref().zip(shown);
+        let blend = keys.colors.as_ref().map(|colors| {
+            BlendShown::of(self.gradient, keys.layout, picked, |part| {
+                colors.color_of(part)
+            })
+        });
+        let blend = blend.unwrap_or_default();
         let unknown = CurrentColor {
             selected: None,
             start: start_color(None, self.last_color),
@@ -481,7 +488,7 @@ impl<'a> Page<'a> {
                 place: ColorPlace::StoredKeys(Arc::new(picked.clone())),
             },
             current: known.map_or(unknown, |(colors, shown)| {
-                shown.color_of_keys(colors, picked, self.last_color)
+                shown.color_of_keys(colors, picked, blend.own(), self.last_color)
             }),
             last_colors: self.last_colors,
             pick: self.pick,
@@ -489,15 +496,6 @@ impl<'a> Page<'a> {
             held: HeldKey::MovesOnce,
             from_key: Some(self.takes_color),
         };
-        let none = BlendShown {
-            in_keys: false,
-            everywhere: false,
-        };
-        let blend = keys.colors.as_ref().map_or(none, |colors| {
-            BlendShown::of(self.gradient, keys.layout, picked, |part| {
-                colors.color_of(part)
-            })
-        });
         // The picker is about the colors, but nothing is marked that is not seen.
         let is_seen = shown.is_some_and(ShownLight::has_key_colors);
         KeysPicker {
@@ -517,10 +515,7 @@ impl<'a> Page<'a> {
     fn colors_group(self, keys: &KeysState<'a>, shown: Option<ShownLight>) -> Element<Msg> {
         let strings = self.strings;
         let for_keys = self.keys_picker(keys, shown);
-        let picked = self.picked(keys);
-        let colors = keys.colors.as_ref();
-        let has_several =
-            colors.is_some_and(|colors| colors.common(picked).is_none()) && !for_keys.shown.in_keys;
+        let has_several = for_keys.shown.has_several_colors();
         let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
         let head = self.views_head(
             shown,

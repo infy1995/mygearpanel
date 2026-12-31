@@ -682,7 +682,8 @@ pub(crate) const PL: Strings = Strings {
     group_edge: "Krawędź",
     key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
-        klawiatury i zastępuje kolory pojedynczych klawiszy. \
+        klawiatury, ale klawisze z własnym kolorem zachowują go, dopóki go nie wyczyścisz. \
+        Po ponownym uruchomieniu programu kolor większości klawiszy uchodzi za kolor całej klawiatury. \
         Grupa zaznacza tylko swoje klawisze, a kilka grup zaznaczysz ramką albo klikając klawisze. \
         Pod „Kolory” rysunek zawsze pokazuje Twoje kolory, a efekt zobaczysz pod „Efekt”.",
     whole_keyboard: "Cała klawiatura",
@@ -782,6 +783,8 @@ pub(crate) const PL: Strings = Strings {
     stored_one_color: "Jeden kolor",
     take_color: "Z klawisza",
     take_color_hint: "Kliknij klawisz",
+    clear_own_keys: "Wyczyść własne klawisze",
+    changes_all_keys: "Zmieni wszystkie klawisze",
     blend_add: "Dodaj kolor",
     blend_remove: "Usuń kolor",
     blend_across: "W poziomie",

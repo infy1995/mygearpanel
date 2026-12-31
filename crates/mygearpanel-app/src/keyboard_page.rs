@@ -530,13 +530,16 @@ pub(crate) const fn part_label(label: PartLabel, strings: &Strings) -> &'static 
 }
 
 /// Returns the color of the parts of `picked` on a keyboard that MyGearPanel
-/// controls, or of all if there are none.
+/// controls, or of all but the `own` keys if there are none.
 pub(crate) fn color_of_parts(
     layout: &KeyboardLayout,
     control: &ControlConfig,
     picked: &BTreeSet<PartId>,
+    own: &BTreeSet<PartId>,
 ) -> CurrentColor {
-    common_color(layout, picked, control.color, |part| control.color_of(part))
+    common_color(layout, picked, own, control.color, |part| {
+        control.color_of(part)
+    })
 }
 
 /// Returns the drawing of the lights, to pick parts on it.
@@ -683,9 +686,8 @@ fn lights_group(
     match shown {
         LightsView::Colors => {
             let keys = keys_picker(view, layout, lights, state);
-            let is_mixed = keys.one_color.current.selected.is_none() && !keys.shown.in_keys;
             group
-                .child(picking.groups(is_mixed, strings))
+                .child(picking.groups(keys.shown.has_several_colors(), strings))
                 .child(keys.view(strings))
         }
         LightsView::Effect => group.child(effect_rows(
@@ -774,11 +776,12 @@ fn keys_picker<'a>(
     tab: TabState<'a>,
 ) -> KeysPicker<'a> {
     let (control, picked) = (lights.control, lights.selection.parts());
+    let shown = BlendShown::of(tab.gradient, layout, picked, |part| control.color_of(part));
     KeysPicker {
         layout,
         one_color: ColorPicker {
             target: lights.parts_target(view.key),
-            current: color_of_parts(layout, control, picked),
+            current: color_of_parts(layout, control, picked, shown.own()),
             last_colors: tab.last_colors,
             pick: tab.pick,
             enabled: view.can_change(),
@@ -787,7 +790,7 @@ fn keys_picker<'a>(
         },
         gradient: tab.gradient,
         edit: tab.blend,
-        shown: BlendShown::of(tab.gradient, layout, picked, |part| control.color_of(part)),
+        shown,
     }
 }
 

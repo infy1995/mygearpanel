@@ -11,7 +11,7 @@ use mygearpanel_core::{
 };
 
 use crate::color_picker::BLACK;
-use crate::part_colors::common_color;
+use crate::part_colors::{common_color, gets_color};
 use crate::stored_light_page::shows_key_colors;
 
 /// Tells whether `answered` holds every color of `asked`: the device worker answers a
@@ -127,10 +127,14 @@ impl ShownKeys {
         self.colors.get(&part).copied().unwrap_or(BLACK)
     }
 
-    /// Returns the parts of `picked`, or every part if there are none.
-    fn parts<'a>(&self, picked: &'a BTreeSet<PartId>) -> impl Iterator<Item = PartId> + 'a {
+    /// Returns the parts of `picked`, or every part but the `own` ones if there are none.
+    fn parts<'a>(
+        &self,
+        picked: &'a BTreeSet<PartId>,
+        own: &'a BTreeSet<PartId>,
+    ) -> impl Iterator<Item = PartId> + 'a {
         let parts = self.layout.parts().map(|part| part.id);
-        parts.filter(|part| picked.is_empty() || picked.contains(part))
+        parts.filter(|&part| gets_color(part, picked, own))
     }
 
     /// Tells whether any key has a color, so there is something to turn on.
@@ -153,24 +157,26 @@ impl ShownKeys {
         self
     }
 
-    /// Returns `color` for each of the parts of `picked`, or for all.
+    /// Returns `color` for each of the parts of `picked`, or for all but the `own` ones.
     pub fn one_color(
         &self,
         picked: &BTreeSet<PartId>,
+        own: &BTreeSet<PartId>,
         color: RgbColor,
     ) -> BTreeMap<PartId, RgbColor> {
-        self.parts(picked).map(|part| (part, color)).collect()
+        let parts = self.parts(picked, own);
+        parts.map(|part| (part, color)).collect()
     }
 
-    /// Returns the one color that the parts of `picked` have, or all parts if there are
-    /// none; `None` if they have several.
-    pub fn common(&self, picked: &BTreeSet<PartId>) -> Option<RgbColor> {
-        common_color(self.layout, picked, BLACK, |part| self.color_of(part)).selected
+    /// Returns the one color that the parts of `picked` have, or all but the `own` ones if
+    /// there are none; `None` if they have several.
+    pub fn common(&self, picked: &BTreeSet<PartId>, own: &BTreeSet<PartId>) -> Option<RgbColor> {
+        common_color(self.layout, picked, own, BLACK, |part| self.color_of(part)).selected
     }
 
     /// Returns the color of the first of these parts that is not dark.
-    pub fn first_lit(&self, picked: &BTreeSet<PartId>) -> Option<RgbColor> {
-        let mut colors = self.parts(picked).map(|part| self.color_of(part));
+    pub fn first_lit(&self, picked: &BTreeSet<PartId>, own: &BTreeSet<PartId>) -> Option<RgbColor> {
+        let mut colors = self.parts(picked, own).map(|part| self.color_of(part));
         colors.find(|&color| color != BLACK)
     }
 
@@ -247,7 +253,9 @@ mod tests {
     #[test]
     fn change_sends_every_asked_key_and_remembers_only_other_colors() {
         let keys = ShownKeys::new(&LAYOUT, &colors([(A, RED), (B, BLUE)]), None);
-        let red = |picked: &[PartId]| keys.one_color(&picked.iter().copied().collect(), RED);
+        let red = |picked: &[PartId]| {
+            keys.one_color(&picked.iter().copied().collect(), &BTreeSet::new(), RED)
+        };
 
         let change = keys.change(red(&[A, B])).unwrap();
 
@@ -275,7 +283,7 @@ mod tests {
         let keys = ShownKeys::new(&LAYOUT, &colors([(A, BLACK)]), None);
 
         assert!(!keys.has_light());
-        assert_eq!(keys.common(&BTreeSet::new()), Some(BLACK));
+        assert_eq!(keys.common(&BTreeSet::new(), &BTreeSet::new()), Some(BLACK));
         assert!(keys.with(BTreeMap::from([(B, RED)])).has_light());
     }
 }

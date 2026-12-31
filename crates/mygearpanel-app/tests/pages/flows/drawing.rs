@@ -345,7 +345,7 @@ fn keyboard_at_brightness_0_has_its_least_light_beside_other_settings() {
 }
 
 /// Returns where `text` is painted first.
-fn text_place(app: &TestApp, text: &str) -> Rect {
+pub(super) fn text_place(app: &TestApp, text: &str) -> Rect {
     let painted = app.painted();
     let mut calls = painted.calls().iter();
     let place = calls.find_map(|call| match call {
@@ -358,7 +358,7 @@ fn text_place(app: &TestApp, text: &str) -> Rect {
 }
 
 /// Returns where the element is that shows `name`.
-fn place_of(app: &TestApp, name: &str) -> Rect {
+pub(super) fn place_of(app: &TestApp, name: &str) -> Rect {
     let id = app.clickables(name)[0].0;
     app.program.root().find(id).unwrap().rect()
 }
@@ -483,6 +483,9 @@ fn second_click_on_deselect_changes_nothing() {
         assert!(app.model().selection.parts().is_empty());
         assert_eq!(app.effects(), [], "{is_controlled}");
         assert_eq!(app.model().preferences.control_configs(), colors);
+        // The red key is an own one, and the button for that is elsewhere.
+        let clear = place_of(&app, app.strings().clear_own_keys);
+        assert!(!clear.contains(button), "{is_controlled}");
     }
 }
 

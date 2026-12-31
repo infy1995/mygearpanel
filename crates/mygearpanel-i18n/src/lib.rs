@@ -561,6 +561,8 @@ mod tests {
                 strings.stored_one_color,
                 strings.take_color,
                 strings.take_color_hint,
+                strings.clear_own_keys,
+                strings.changes_all_keys,
                 strings.blend_add,
                 strings.blend_remove,
                 strings.blend_across,
