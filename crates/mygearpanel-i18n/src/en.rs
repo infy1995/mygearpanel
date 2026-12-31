@@ -5,6 +5,9 @@ use crate::{Language, PluralCategory, Strings};
 /// Every text in English.
 pub(crate) const EN: Strings = Strings {
     devices: "Devices",
+    searching: "Searching",
+    mouse: "Mouse",
+    keyboard: "Keyboard",
     no_devices: "No supported devices found.",
     no_devices_hint: "Plug in a supported mouse, keyboard or headset; it shows up here.",
     supported_devices: "Supported devices",

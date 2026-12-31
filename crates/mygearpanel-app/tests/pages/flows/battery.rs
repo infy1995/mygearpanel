@@ -429,7 +429,7 @@ fn battery_of_another_device_begins_with_the_usual_time() {
     app.worker(Msg::DevicesChanged(vec![mouse(), other]));
     assert!(has_way_back(&app));
 
-    app.click("Other");
+    app.click_device(1);
     app.click(app.strings().battery);
     // Its past is not here yet.
     assert!(!has_way_back(&app) && period(&app).is_none());

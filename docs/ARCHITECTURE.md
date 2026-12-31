@@ -68,7 +68,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `GradientBar`, `HexField`, `Icon`, `KeyCaps`,
+    `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DevicePicture`, `GradientBar`, `HexField`, `Icon`, `KeyCaps`,
     `Label`, `LevelChart`, `NavItem`, `NumberField`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
@@ -150,9 +150,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
   `Device::apply`, and show results or errors. No protocol logic.
   - `mygearpanel-app`: the desktop app users install. Its model, messages,
     `update` and `view` live in the crate's library part and are unit
-    tested; `main.rs` hands them to `mygearpanel_win::run_app`. A device
-    sidebar lists connected devices (the selected one is filled; long names
-    end with an ellipsis) with Settings pinned at the bottom. A device page has
+    tested; `main.rs` hands them to `mygearpanel_win::run_app`. A narrow bar
+    has a picture, a short name and the state of each connected device (the selected one is
+    filled; a hint has the whole texts) with Settings pinned at the bottom. A device page has
     the name, a muted line with the connection and battery ("Wireless receiver · 85%"),
     per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which
     there are, from what the device

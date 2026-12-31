@@ -43,7 +43,7 @@ use crate::settings_store::DeviceKey;
 /// [times of its own](Device::ask_schedule).
 pub const ASK_BATTERY_EVERY: Duration = AskSchedule::DEFAULT.hidden;
 
-/// [`ASK_BATTERY_EVERY`] while the window is shown: its sidebar tells
+/// [`ASK_BATTERY_EVERY`] while the window is shown: its bar tells
 /// whether the device is connected.
 pub const ASK_WHILE_WINDOW_SHOWN_EVERY: Duration = AskSchedule::DEFAULT.window;
 
@@ -83,7 +83,7 @@ const ASK_IF_AWAKE_EVERY: Duration = Duration::from_secs(10);
 const IN_USE_FOR: Duration = Duration::from_secs(20);
 
 /// How often the changes that a connected device reported are collected while
-/// the window is shown: its sidebar also tells whether a microphone is muted.
+/// the window is shown: its bar also tells whether a microphone is muted.
 /// The device is not asked for anything then.
 pub const COLLECT_CHANGES_EVERY: Duration = Duration::from_millis(500);
 

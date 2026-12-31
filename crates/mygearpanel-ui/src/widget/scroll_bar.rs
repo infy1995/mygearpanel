@@ -2,7 +2,7 @@
 
 use crate::canvas::{Canvas, Fill, LinearGradient};
 use crate::geometry::{Point, Rect};
-use crate::theme::{Color, Theme};
+use crate::theme::Theme;
 
 /// Content that is less than this taller than its place fits: the rest is
 /// rounding, in DIPs.
@@ -22,10 +22,8 @@ pub(crate) struct ScrollBar {
     pub content: f32,
     /// How far the content is scrolled up.
     pub offset: f32,
-    /// The color behind the content.
-    pub backdrop: Color,
-    /// Whether it is painted at the edge instead of in the middle of the place that takes
-    /// the mouse (see [`Element::scroll_at_edge`](crate::Element::scroll_at_edge)).
+    /// Whether it lies right at the edge and takes the mouse only there (see
+    /// [`Element::scroll_at_edge`](crate::Element::scroll_at_edge)).
     pub is_at_edge: bool,
 }
 
@@ -105,11 +103,12 @@ impl ScrollBar {
         }
         let end = self.view.bottom();
         let rect = Rect::new(self.view.x, end - height, self.view.width, height);
+        let backdrop = theme.colors.background;
         let fade = LinearGradient {
             start: rect.origin(),
             end: Point::new(rect.x, end),
-            from: self.backdrop.with_alpha(0),
-            to: self.backdrop,
+            from: backdrop.with_alpha(0),
+            to: backdrop,
         };
         canvas.fill_rect(rect, 0.0, Fill::Gradient(fade));
     }
@@ -119,8 +118,14 @@ impl ScrollBar {
         (self.content - self.view.height).max(0.0)
     }
 
+    /// Returns where the bar takes the mouse. At the edge that is no wider than the bar
+    /// under the mouse, because the content comes close to it.
     fn track(&self, theme: &Theme) -> Rect {
-        let width = theme.metrics.scroll_bar_area;
+        let width = if self.is_at_edge {
+            theme.metrics.scroll_bar_width_active
+        } else {
+            theme.metrics.scroll_bar_area
+        };
         let x = self.view.right() - width;
         Rect::new(x, self.view.y, width, self.view.height).inset(0.0, theme.spacing.xs)
     }
@@ -136,13 +141,13 @@ impl ScrollBar {
 mod tests {
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
+    use crate::theme::Color;
 
     fn bar(content: f32, offset: f32) -> ScrollBar {
         ScrollBar {
             view: Rect::new(100.0, 50.0, 300.0, 208.0),
             content,
             offset,
-            backdrop: Theme::dark().colors.background,
             is_at_edge: false,
         }
     }
@@ -253,7 +258,8 @@ mod tests {
             calls.filter_map(solid).collect::<Vec<_>>()
         };
 
-        // The mouse takes 388 to 400. Under it a track lies below the thumb.
+        // The mouse takes 388 to 400, at the edge 392 to 400. Under it a track lies below
+        // the thumb.
         assert_eq!(places(false, false), [(391.0, 397.0)]);
         assert_eq!(places(false, true), [(390.0, 398.0); 2]);
         assert_eq!(places(true, false), [(394.0, 400.0)]);
@@ -262,6 +268,7 @@ mod tests {
             is_at_edge: true,
             ..bar(416.0, 0.0)
         };
-        assert!(edge.contains(Point::new(388.0, 100.0), &Theme::dark()));
+        let takes = |x| edge.contains(Point::new(x, 100.0), &Theme::dark());
+        assert_eq!([391.0, 392.0, 399.0].map(takes), [false, true, true]);
     }
 }

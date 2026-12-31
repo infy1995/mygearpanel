@@ -35,8 +35,8 @@ fn painted_texts(app: &TestApp) -> Vec<(String, Rect, Color)> {
         } => Some((text.clone(), *rect, style.color)),
         _ => None,
     });
-    let sidebar = Theme::dark().metrics.sidebar_width;
-    texts.filter(|(_, rect, _)| rect.x > sidebar).collect()
+    let bar = Theme::dark().metrics.sidebar_width;
+    texts.filter(|(_, rect, _)| rect.x > bar).collect()
 }
 
 /// Returns the title of the last card and its other texts, in the order of the

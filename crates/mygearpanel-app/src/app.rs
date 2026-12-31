@@ -17,8 +17,9 @@ use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    Badge, Banner, BatteryBadge, Button, Card, Choices, Icon, IconTone, Label, MapPick, NavItem,
-    Picking, ProgressBar, Sidebar, Switch, Tabs, is_low,
+    Badge, Banner, BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon,
+    IconTone, Label, MapPick, NavItem, Picking, PictureKind, ProgressBar, Sidebar, Switch, Tabs,
+    is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole, Theme};
 
@@ -90,7 +91,7 @@ pub enum Page {
     /// The devices and their settings.
     #[default]
     Main,
-    /// Language, updates and app information (Settings in the sidebar).
+    /// Language, updates and app information (Settings in the bar).
     Settings,
     /// Every reusable widget with sample values (`--gallery`).
     Gallery,
@@ -408,7 +409,7 @@ pub enum Msg {
     UpdateInstallFailed(String),
     /// The updater waits for the app to exit, to install the newer version.
     UpdateReady,
-    /// The user opened a page (e.g. Settings in the sidebar).
+    /// The user opened a page (e.g. Settings in the bar).
     ShowPage(Page),
     /// The user picked the device at this index.
     SelectDevice(usize),
@@ -1280,7 +1281,7 @@ pub(crate) const fn is_typed_here(model: &Model) -> bool {
 }
 
 /// Describes what the app shows outside its window: one taskbar widget per
-/// device with a battery whose widget is switched on, in sidebar order, and
+/// device with a battery whose widget is switched on, in the order of the bar, and
 /// the tray icon with a line per device with a battery.
 #[must_use]
 pub fn shell_state(model: &Model) -> ShellState<Msg> {
@@ -1459,7 +1460,7 @@ pub fn device_glyph(kind: DeviceKind) -> Glyph {
     }
 }
 
-/// Returns a page with `title` above `sections`, the frame of every page.
+/// Returns a page with `title` above `sections`; all of it scrolls.
 pub(crate) fn page(title: &str, subtitle: &str, sections: Vec<Element<Msg>>) -> Element<Msg> {
     let header = vec![
         Label::new(title).role(TextRole::PageTitle).into(),
@@ -1476,6 +1477,8 @@ fn frame(header: Vec<Element<Msg>>, sections: Vec<Element<Msg>>) -> Element<Msg>
     Element::column(children)
         .padding(Space::Xxl, Space::Xl)
         .spacing(Space::L)
+        .height(Length::Fill)
+        .scrollable()
 }
 
 /// Notes that the device worker looks for the devices.
@@ -1707,7 +1710,7 @@ fn set_charge_notice(model: &mut Model, device: DeviceKey, notice: ChargeNotice)
 
 /// Returns whether `failure` only says that a device the worker talked to
 /// on its own (reading, restoring, taking control) is asleep or did not
-/// answer. The sidebar already says "Not connected" and the values are sent
+/// answer. The bar already says "Not connected" and the values are sent
 /// again on the next connect, so no banner is shown; a value the user chose
 /// is always reported.
 fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
@@ -3011,79 +3014,85 @@ fn device_detail(model: &Model, index: usize, device: &DeviceSummary) -> Option<
     )
 }
 
-fn sidebar(model: &Model) -> Element<Msg> {
-    let strings = model.strings();
-    let mut device_rows: Vec<Element<Msg>> = Vec::new();
-    if model.devices.is_empty() {
-        let message = if model.searching {
-            strings.searching_devices
-        } else {
-            strings.no_devices
-        };
-        // Clickable, so Settings can always lead back to the main page.
-        let glyph = if model.searching {
-            Glyph::REFRESH
-        } else {
-            Glyph::DEVICES
-        };
-        device_rows.push(
-            Element::from(
-                NavItem::new(glyph, message)
-                    .selected(model.page == Page::Main)
-                    .on_click(Msg::ShowPage(Page::Main)),
-            )
-            // The message changes when the search ends.
-            .key("no device"),
-        );
-    } else {
-        for (index, device) in model.devices.iter().enumerate() {
-            let item = NavItem::new(device_glyph(device.kind), device.name.as_str());
-            let item = match device_detail(model, index, device) {
-                Some(detail) => item.detail(detail),
-                None => item,
-            };
-            let view = model.device_views.get(index);
-            let item = if view.is_some_and(headset_page::is_mic_muted) {
-                item.note(Glyph::MIC_OFF)
-            } else {
-                item
-            };
-            let item = if view.is_some_and(|view| has_low_battery(model, view)) {
-                item.note(Glyph::BATTERY_LOW)
-            } else {
-                item
-            };
-            let item = item
-                .selected(model.page == Page::Main && index == model.selected_device)
-                .on_click(Msg::SelectDevice(index));
-            // Two devices can have the same name.
-            device_rows.push(Element::from(item).key(&device.ids));
-        }
-    }
-    let settings = NavItem::new(Glyph::SETTINGS, strings.settings)
-        .selected(model.page == Page::Settings)
-        .on_click(Msg::ShowPage(Page::Settings));
-    // The list takes the space left between its caption and Settings, so both
-    // stay in place however many devices there are.
-    let devices = Element::column(vec![
-        Label::new(strings.devices).role(TextRole::Caption).into(),
-        Element::column(device_rows)
-            .spacing(Space::Xs)
-            .height(Length::Fill)
-            .scrollable()
-            // The margin of the sidebar.
-            .scroll_beside(Space::M, |theme| theme.colors.sidebar),
-    ])
-    .spacing(Space::Xs)
-    .height(Length::Fill);
-    Sidebar::new()
-        .child(Label::new(APP_NAME).role(TextRole::CardTitle))
-        .child(devices)
-        .child(settings)
-        .into()
+/// Returns the picture of a device of `kind` in the bar.
+const fn device_picture(kind: DeviceKind) -> DevicePicture {
+    DevicePicture::new(match kind {
+        DeviceKind::Mouse => PictureKind::Mouse,
+        DeviceKind::Keyboard => PictureKind::Keyboard,
+        DeviceKind::Headset => PictureKind::Headset,
+    })
 }
 
-/// Returns the window with `sections` beside the sidebar, never wider than
+/// Returns the name of a device in the bar: the short one of its model, or else its kind.
+fn bar_name(model: &Model, index: usize, device: &DeviceSummary) -> &'static str {
+    let strings = model.strings();
+    let view = model.device_views.get(index);
+    view.and_then(|view| view.short_name)
+        .unwrap_or(match device.kind {
+            DeviceKind::Mouse => strings.mouse,
+            DeviceKind::Keyboard => strings.keyboard,
+            DeviceKind::Headset => strings.headset,
+        })
+}
+
+/// Returns the item of the device at `index` in the bar.
+fn device_item(model: &Model, index: usize, device: &DeviceSummary) -> Element<Msg> {
+    let view = model.device_views.get(index);
+    let mut item = NavItem::device(device_picture(device.kind), bar_name(model, index, device));
+    // The bar has room for neither the whole name nor a longer state.
+    let mut hint = device.name.clone();
+    if let Some(detail) = device_detail(model, index, device) {
+        hint = format!("{hint}\n{detail}");
+        let mut state = BarState::new(detail);
+        if view.is_some_and(|view| has_low_battery(model, view)) {
+            state = state.tone(BarTone::Warning).sign(Glyph::BATTERY_LOW);
+        }
+        if view.is_some_and(headset_page::is_mic_muted) {
+            state = state.warning_sign(Glyph::MIC_OFF);
+        }
+        item = item.state(state);
+    }
+    let is_selected = model.page == Page::Main && index == model.selected_device;
+    let item = item
+        .selected(is_selected)
+        .hint(hint)
+        .on_click(Msg::SelectDevice(index));
+    // Two devices can have the same name.
+    let item = Element::from(item).key(&device.ids);
+    if is_selected {
+        item.kept_in_view()
+    } else {
+        item
+    }
+}
+
+/// Returns the bar with the devices, and Settings below them.
+fn sidebar(model: &Model) -> Element<Msg> {
+    let strings = model.strings();
+    let devices = model.devices.iter().enumerate();
+    let mut items: Vec<Element<Msg>> = devices
+        .map(|(index, device)| device_item(model, index, device))
+        .collect();
+    if items.is_empty() {
+        let (glyph, name) = if model.searching {
+            (Glyph::REFRESH, strings.searching)
+        } else {
+            (Glyph::DEVICES, strings.devices)
+        };
+        // Clickable, so Settings can always lead back to the main page.
+        let item = NavItem::glyph(glyph, name)
+            .selected(model.page == Page::Main)
+            .on_click(Msg::ShowPage(Page::Main));
+        // The name changes when the search ends.
+        items.push(Element::from(item).key("no device"));
+    }
+    let settings = NavItem::glyph(Glyph::SETTINGS, strings.settings)
+        .selected(model.page == Page::Settings)
+        .on_click(Msg::ShowPage(Page::Settings));
+    Sidebar::new(items, settings).into()
+}
+
+/// Returns the window with `sections` beside the bar with the devices, never wider than
 /// `width` (see [`Element::content_width`]).
 fn shell(
     model: &Model,
@@ -3626,7 +3635,7 @@ mod tests {
         canvas
     }
 
-    /// Returns the texts the content panel paints (not the sidebar), in
+    /// Returns the texts the content panel paints (not the bar), in
     /// order.
     fn content_texts(model: &Model) -> Vec<String> {
         let theme = Theme::dark();
@@ -3862,7 +3871,7 @@ mod tests {
     }
 
     #[test]
-    fn view_sidebar_switches_between_settings_and_selected_device() {
+    fn view_bar_switches_between_settings_and_selected_device() {
         let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
 
         assert!(messages(&model).contains(&Msg::ShowPage(Page::Settings)));
@@ -3876,7 +3885,7 @@ mod tests {
     }
 
     #[test]
-    fn program_tab_to_settings_in_sidebar_and_enter_opens_settings() {
+    fn program_tab_to_settings_in_the_bar_and_enter_opens_settings() {
         use mygearpanel_ui::{InputEvent, Key, Program, Size};
 
         let mut text = RecordingCanvas::new();
@@ -3889,7 +3898,7 @@ mod tests {
             Theme::dark(),
         );
         program.resize(Size::new(1000.0, 800.0), &mut text);
-        // How many Tab presses reach Settings in the sidebar, in Tab order.
+        // How many Tab presses reach Settings in the bar, in Tab order.
         let root = program.root();
         let settings = root
             .clickable_ids()
@@ -3991,7 +4000,7 @@ mod tests {
     }
 
     #[test]
-    fn view_with_devices_shows_one_sidebar_item_each() {
+    fn view_with_devices_shows_one_item_of_the_bar_each() {
         let model = Model::new(
             Page::Main,
             Language::English,
@@ -4004,8 +4013,10 @@ mod tests {
 
         let texts = texts(&model);
 
-        assert!(texts.contains(&"Mouse A".to_owned()), "{texts:?}");
-        assert!(texts.contains(&"Headset B".to_owned()), "{texts:?}");
+        let strings = model.strings();
+        // Without a report of the worker the kind and the IDs, in the order of the list.
+        let items = [strings.mouse, "046d:c547", strings.headset, "046d:c547"];
+        assert_eq!(texts[..5], [&items[..], &[strings.settings]].concat());
         assert!(!texts.contains(&"No supported devices found.".to_owned()));
     }
 
@@ -5471,7 +5482,7 @@ mod tests {
     }
 
     #[test]
-    fn view_sidebar_shows_battery_level() {
+    fn view_bar_shows_battery_level() {
         let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
 
         let texts = texts(&model);
@@ -5533,7 +5544,7 @@ mod tests {
             &theme,
         );
 
-        // The window is a row of the sidebar and the content; in its margin
+        // The window is a row of the bar and the content; in its margin
         // are the sections, here only the part of the device: the header,
         // the tabs, then the cards of the open one.
         let content = &root.children()[1];
@@ -5818,7 +5829,7 @@ mod tests {
         let strings = model.strings();
         assert!(texts.contains(&strings.keyboard_restarts.to_owned()));
         assert!(!texts.contains(&strings.connect_keyboard.to_owned()));
-        // In the sidebar and under the name.
+        // In the bar and under the name.
         let restarting = texts.iter().filter(|text| *text == strings.restarting);
         assert_eq!(restarting.count(), 2, "{texts:?}");
         assert!(!texts.contains(&strings.not_connected.to_owned()));
@@ -5924,7 +5935,7 @@ mod tests {
         assert_eq!(model.device_views[0].info.product_id, 2);
     }
 
-    /// Returns the vertical places of the selected sidebar items, which alone are filled.
+    /// Returns the vertical places of the selected items of the bar, which alone are filled.
     fn selected_items(model: &Model) -> Vec<f32> {
         use mygearpanel_ui::canvas::{DrawCall, Fill};
 
@@ -5957,10 +5968,18 @@ mod tests {
     }
 
     #[test]
-    fn view_without_devices_the_sidebar_line_leads_back_to_the_main_page() {
+    fn view_without_devices_the_item_of_the_bar_leads_back_to_the_main_page() {
         for searching in [false, true] {
             let mut model = settings_model();
             model.searching = searching;
+
+            let strings = model.strings();
+            let name = if searching {
+                strings.searching
+            } else {
+                strings.devices
+            };
+            assert_eq!(texts(&model)[..2], [name, strings.settings]);
 
             let messages = messages(&model);
 
@@ -5979,7 +5998,7 @@ mod tests {
         let on_main = selected_items(&main);
         let on_settings = selected_items(&settings);
 
-        // The empty-state item is at the top of the sidebar, Settings at the
+        // The empty-state item is at the top of the bar, Settings at the
         // bottom.
         assert_eq!(on_main.len(), 1, "{on_main:?}");
         assert!(on_main[0] < 400.0, "{on_main:?}");
@@ -6337,7 +6356,7 @@ mod tests {
     }
 
     #[test]
-    fn shell_state_keeps_sidebar_order() {
+    fn shell_state_keeps_the_order_of_the_bar() {
         let mut model = Model::default();
         update(
             &mut model,

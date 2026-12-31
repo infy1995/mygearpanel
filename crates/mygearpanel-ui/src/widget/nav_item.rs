@@ -1,178 +1,313 @@
-//! A full-width sidebar navigation row with an icon, a label and an
-//! optional muted detail underneath.
+//! An item of the bar at the left edge of the window: a picture with a name and a state
+//! below it.
 
-use crate::canvas::{Canvas, Fill, TextMeasure, TextStyle};
+use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Glyph, TextRole, Theme};
+use crate::widget::help_button::popup_text;
+use crate::widget::{DevicePicture, paint_outer_ring};
 
-/// A sidebar navigation item with an icon, a label and an optional muted
-/// detail (e.g. battery level or status) stacked below the label.
+/// Room left and right of the texts: the names just fit.
+const PADDING_X: f32 = 2.0;
+
+/// Height of a line of text, whatever the font says, so all items are equally high.
+const LINE_HEIGHT: f32 = 16.0;
+
+/// How the state of a device is meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BarTone {
+    /// Nothing to do: like the name of the device.
+    #[default]
+    Muted,
+    /// It needs attention soon.
+    Warning,
+    /// Something failed.
+    Danger,
+}
+
+/// The line below the name of a device in the bar: a short text and signs beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarState {
+    text: String,
+    tone: BarTone,
+    /// Before the text, in its color.
+    signs: Vec<Glyph>,
+    /// After the text, in the color of a warning.
+    warnings: Vec<Glyph>,
+}
+
+impl BarState {
+    /// Creates a state that says `text`.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: BarTone::default(),
+            signs: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Returns the state in the color of `tone`.
+    #[must_use]
+    pub const fn tone(mut self, tone: BarTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// Returns the state with `glyph` before the text, in the color of the text: a sign
+    /// of what the text says, such as a battery before its level.
+    #[must_use]
+    pub fn sign(mut self, glyph: Glyph) -> Self {
+        self.signs.push(glyph);
+        self
+    }
+
+    /// Returns the state with `glyph` after the text, in the color of a warning whatever
+    /// the tone: something else that needs attention, such as a muted microphone.
+    #[must_use]
+    pub fn warning_sign(mut self, glyph: Glyph) -> Self {
+        self.warnings.push(glyph);
+        self
+    }
+}
+
+/// An item of the [`Sidebar`](crate::widget::Sidebar): a device with its state, or another
+/// page.
+///
+/// Its texts stay on one line each and end with an ellipsis where they do not fit, so give
+/// it a [hint](Self::hint) then.
 #[derive(Debug, Clone)]
 pub struct NavItem<Msg> {
     face: NavItemFace,
+    hint: Option<String>,
     on_click: Option<Msg>,
 }
 
 impl<Msg> NavItem<Msg> {
-    /// Creates a navigation item with `glyph` and `label`.
-    pub fn new(glyph: Glyph, label: impl Into<String>) -> Self {
-        Self {
-            face: NavItemFace {
-                glyph,
-                label: label.into(),
-                detail: None,
-                notes: Vec::new(),
-                selected: false,
-            },
-            on_click: None,
-        }
+    /// Creates the item of a device: its `picture`, its short `name` and a line for its
+    /// [state](Self::state), which keeps its place without one.
+    pub fn device(picture: DevicePicture, name: impl Into<String>) -> Self {
+        Self::new(Sign::Picture(picture), name.into())
     }
 
-    /// Returns the navigation item with a muted `detail` below the label.
+    /// Creates the item of a page that is no device, with `glyph` and `name`.
+    pub fn glyph(glyph: Glyph, name: impl Into<String>) -> Self {
+        Self::new(Sign::Glyph(glyph), name.into())
+    }
+
+    /// Returns the item with `number` after the name, for devices with the same name. The
+    /// name is cut before the number is.
     #[must_use]
-    pub fn detail(mut self, detail: impl Into<String>) -> Self {
-        self.face.detail = Some(detail.into());
+    pub const fn number(mut self, number: usize) -> Self {
+        self.face.number = Some(number);
         self
     }
 
-    /// Returns the navigation item with `glyph` at its end, for a state that
-    /// needs attention. More of them stand side by side, in the order they came.
+    /// Returns the item of a device with `state` below the name.
     #[must_use]
-    pub fn note(mut self, glyph: Glyph) -> Self {
-        self.face.notes.push(glyph);
+    pub fn state(mut self, state: BarState) -> Self {
+        self.face.state = Some(state);
         self
     }
 
-    /// Returns the navigation item shown as selected or not.
+    /// Returns the item shown as the chosen one or not.
     #[must_use]
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.face.selected = selected;
+    pub const fn selected(mut self, selected: bool) -> Self {
+        self.face.is_selected = selected;
         self
     }
 
-    /// Returns the navigation item sending `msg` when clicked.
+    /// Returns the item sending `msg` when clicked.
     #[must_use]
     pub fn on_click(mut self, msg: Msg) -> Self {
         self.on_click = Some(msg);
         self
     }
+
+    /// Returns the item with `hint` beside it while the mouse rests on it; each line of
+    /// it is a paragraph. Give the element a key where two items can have the same name.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    const fn new(sign: Sign, name: String) -> Self {
+        Self {
+            face: NavItemFace {
+                sign,
+                name,
+                number: None,
+                state: None,
+                is_selected: false,
+                is_tight: false,
+            },
+            hint: None,
+            on_click: None,
+        }
+    }
 }
 
 impl<Msg: 'static> From<NavItem<Msg>> for Element<Msg> {
     fn from(item: NavItem<Msg>) -> Self {
-        let key = item.face.label.clone();
+        let key = item.face.name.clone();
         let element = Self::leaf(item.face).key(key).width(Length::Fill);
-        match item.on_click {
+        let element = match item.on_click {
             Some(msg) => element.on_click(msg),
+            None => element,
+        };
+        match item.hint {
+            Some(hint) => element
+                .popup_on_hover(move || popup_text(&hint), false)
+                .popup_beside(),
             None => element,
         }
     }
 }
 
-/// What a navigation item paints.
+/// What stands above the name of an item.
+#[derive(Debug, Clone, Copy)]
+enum Sign {
+    Picture(DevicePicture),
+    Glyph(Glyph),
+}
+
+/// What an item paints.
 #[derive(Debug, Clone)]
 struct NavItemFace {
-    glyph: Glyph,
-    label: String,
-    detail: Option<String>,
-    notes: Vec<Glyph>,
-    selected: bool,
+    sign: Sign,
+    name: String,
+    number: Option<usize>,
+    state: Option<BarState>,
+    is_selected: bool,
+    is_tight: bool,
 }
 
 impl NavItemFace {
-    fn label_style(&self, theme: &Theme) -> TextStyle {
-        let role = if self.selected {
-            TextRole::ControlSelected
+    /// Returns the room above and below what is in the item.
+    const fn padding_y(&self, theme: &Theme) -> f32 {
+        if self.is_tight {
+            theme.metrics.nav_padding_tight
         } else {
-            TextRole::Control
-        };
-        let style = theme.text_style(role);
-        TextStyle {
-            color: self.color(theme),
-            ..style
+            theme.spacing.s
         }
     }
 
-    /// Returns the color of the glyph and the label.
+    /// Returns the gap between the picture and the name. A glyph has room around it in its
+    /// box and needs none.
+    const fn picture_gap(&self, theme: &Theme) -> f32 {
+        match self.sign {
+            Sign::Picture(_) if !self.is_tight => theme.spacing.xs,
+            Sign::Picture(_) | Sign::Glyph(_) => 0.0,
+        }
+    }
+
+    /// Returns the height of the texts: only a device has a state.
+    const fn texts_height(&self) -> f32 {
+        match self.sign {
+            Sign::Picture(_) => 2.0 * LINE_HEIGHT,
+            Sign::Glyph(_) => LINE_HEIGHT,
+        }
+    }
+
+    /// Returns the color of the picture and the name.
     const fn color(&self, theme: &Theme) -> Color {
-        if self.selected {
+        if self.is_selected {
             theme.colors.text
         } else {
             theme.colors.text_muted
         }
     }
 
-    fn detail_style(theme: &Theme) -> TextStyle {
-        theme.text_style(TextRole::Caption)
-    }
-
-    fn one_line(
-        text: &mut dyn TextMeasure,
-        content: &str,
-        style: &TextStyle,
-        max_width: f32,
-    ) -> Size {
-        let natural = text.measure_text(content, style, f32::INFINITY);
-        Size::new(natural.width.min(max_width), natural.height)
-    }
-
-    /// Returns the width of the signs at the end.
-    fn notes_width(&self, theme: &Theme) -> f32 {
-        let gap = theme.spacing.xs;
-        let step = theme.metrics.icon_size + gap;
-        self.notes.iter().map(|_| step).sum::<f32>() - if self.notes.is_empty() { 0.0 } else { gap }
-    }
-
-    /// Returns the width that is left of and right of the text.
-    fn horizontal_overhead(&self, theme: &Theme) -> f32 {
-        let pad_x = theme.spacing.m;
-        let icon = theme.metrics.icon_size + theme.spacing.m;
-        let notes = if self.notes.is_empty() {
-            0.0
-        } else {
-            self.notes_width(theme) + theme.spacing.m
+    /// Paints the name in `line`, cut before its number.
+    fn paint_name(&self, line: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        let style = text_style(self.color(theme), theme);
+        let Some(number) = self.number else {
+            canvas.text_trimmed(&self.name, line, &style);
+            return;
         };
-        2.0 * pad_x + icon + notes
+        let number = format!("({number})");
+        let whole = format!("{} {number}", self.name);
+        if width_of(&whole, &style, canvas) <= line.width {
+            canvas.text_trimmed(&whole, line, &style);
+            return;
+        }
+        let width = width_of(&number, &style, canvas);
+        let place = Rect::new(line.right() - width, line.y, width, line.height);
+        let name_width = (place.x - theme.spacing.xs - line.x).max(0.0);
+        let name = Rect {
+            width: name_width,
+            ..line
+        };
+        // The ellipsis stands beside the number.
+        canvas.text_trimmed(&self.name, name, &style.aligned(TextAlign::End));
+        canvas.text_trimmed(&number, place, &style);
     }
 
-    /// Measures the label and optional detail on one line, each no wider than
-    /// `max_width` (longer text is trimmed with an ellipsis when painted).
-    fn text_sizes(
-        &self,
-        max_width: f32,
-        text: &mut dyn TextMeasure,
-        theme: &Theme,
-    ) -> (Size, Option<Size>) {
-        let label = Self::one_line(text, &self.label, &self.label_style(theme), max_width);
-        let detail = self
-            .detail
-            .as_deref()
-            .map(|detail| Self::one_line(text, detail, &Self::detail_style(theme), max_width));
-        (label, detail)
+    /// Paints `state` with its signs in the middle of `line`.
+    fn paint_state(&self, state: &BarState, line: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        let colors = &theme.colors;
+        let color = match state.tone {
+            BarTone::Muted => self.color(theme),
+            BarTone::Warning => colors.warning,
+            BarTone::Danger => colors.danger,
+        };
+        let style = text_style(color, theme);
+        let (size, gap) = (theme.metrics.icon_size_small, theme.spacing.xs);
+        let signs = state.signs.iter().chain(&state.warnings);
+        let signs_width = signs.map(|_| size + gap).sum::<f32>();
+        let room = (line.width - signs_width).max(0.0);
+        let width = width_of(&state.text, &style, canvas).min(room);
+
+        let mut x = line.x + (line.width - signs_width - width) / 2.0;
+        for glyph in &state.signs {
+            canvas.icon(
+                *glyph,
+                Rect {
+                    x,
+                    width: size,
+                    ..line
+                },
+                size,
+                color,
+            );
+            x += size + gap;
+        }
+        canvas.text_trimmed(&state.text, Rect { x, width, ..line }, &style);
+        x += width;
+        for glyph in &state.warnings {
+            x += gap;
+            canvas.icon(
+                *glyph,
+                Rect {
+                    x,
+                    width: size,
+                    ..line
+                },
+                size,
+                colors.warning,
+            );
+            x += size;
+        }
     }
 }
 
 impl Draw for NavItemFace {
     fn measure(&self, available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let pad_y = theme.spacing.s;
-        let overhead = self.horizontal_overhead(theme);
-        let max_text = if available.width.is_finite() {
-            (available.width - overhead).max(0.0)
-        } else {
-            f32::INFINITY
-        };
-        let (label, detail) = self.text_sizes(max_text, text, theme);
-        let text_width = label.width.max(detail.map_or(0.0, |size| size.width));
-        let text_height = label.height + detail.map_or(0.0, |size| size.height);
-        let width = overhead + text_width;
-        let height = (2.0 * pad_y + text_height).max(theme.metrics.nav_item_height);
-        Size::new(width, height)
+        let height = 2.0 * self.padding_y(theme)
+            + theme.metrics.nav_picture_height
+            + self.picture_gap(theme)
+            + self.texts_height();
+        let style = text_style(self.color(theme), theme);
+        let width = width_of(&self.name, &style, text) + 2.0 * PADDING_X;
+        Size::new(width.min(available.width), height)
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let colors = &theme.colors;
-        let background = match (self.selected, state.pressed, state.hovered) {
+        let background = match (self.is_selected, state.pressed, state.hovered) {
             (true, _, _) => Some(colors.control),
             (false, true, _) => Some(colors.control_pressed),
             (false, false, true) => Some(colors.surface),
@@ -182,227 +317,346 @@ impl Draw for NavItemFace {
             canvas.fill_rect(rect, theme.radii.large, Fill::Solid(color));
         }
 
-        let pad_x = theme.spacing.m;
-        let gap = theme.spacing.m;
-        let icon_size = theme.metrics.icon_size;
-        let icon_rect = Rect::new(rect.x + pad_x, rect.y, icon_size, rect.height);
-        canvas.icon(self.glyph, icon_rect, icon_size, self.color(theme));
-
-        let mut x = rect.right() - pad_x - self.notes_width(theme);
-        for glyph in &self.notes {
-            let note_rect = Rect::new(x, rect.y, icon_size, rect.height);
-            canvas.icon(*glyph, note_rect, icon_size, colors.warning);
-            x = note_rect.right() + theme.spacing.xs;
+        let top = rect.y + self.padding_y(theme);
+        let sign = Rect::new(rect.x, top, rect.width, theme.metrics.nav_picture_height);
+        match self.sign {
+            Sign::Picture(picture) => picture.paint_in(sign, self.color(theme), canvas, theme),
+            Sign::Glyph(glyph) => {
+                canvas.icon(
+                    glyph,
+                    sign,
+                    theme.metrics.icon_size_large,
+                    self.color(theme),
+                );
+            }
         }
-
-        let text_x = rect.x + pad_x + icon_size + gap;
-        let text_w = (rect.width - self.horizontal_overhead(theme)).max(0.0);
-        let (label_size, detail_size) = self.text_sizes(text_w, canvas, theme);
-        let total_height = label_size.height + detail_size.map_or(0.0, |size| size.height);
-        let top = rect.y + (rect.height - total_height) / 2.0;
-
-        let label_rect = Rect::new(text_x, top, text_w, label_size.height);
-        canvas.text_trimmed(&self.label, label_rect, &self.label_style(theme));
-        if let (Some(detail), Some(size)) = (&self.detail, detail_size) {
-            let detail_rect = Rect::new(text_x, label_rect.bottom(), text_w, size.height);
-            canvas.text_trimmed(detail, detail_rect, &Self::detail_style(theme));
+        let name = Rect::new(
+            rect.x + PADDING_X,
+            sign.bottom() + self.picture_gap(theme),
+            (rect.width - 2.0 * PADDING_X).max(0.0),
+            LINE_HEIGHT,
+        );
+        self.paint_name(name, canvas, theme);
+        if let Some(state) = &self.state {
+            let line = Rect {
+                y: name.bottom(),
+                ..name
+            };
+            self.paint_state(state, line, canvas, theme);
         }
     }
+
+    fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
+        paint_outer_ring(rect, theme.radii.large, theme.colors.focus, canvas, theme);
+    }
+
+    fn show_tight(&mut self, is_tight: bool) {
+        self.is_tight = is_tight;
+    }
+}
+
+/// Returns how the texts of an item look in `color`.
+fn text_style(color: Color, theme: &Theme) -> TextStyle {
+    let style = theme.text_style(TextRole::Caption);
+    TextStyle { color, ..style }.aligned(TextAlign::Center)
+}
+
+/// Returns how wide `content` is on one line.
+fn width_of(content: &str, style: &TextStyle, text: &mut (impl TextMeasure + ?Sized)) -> f32 {
+    text.measure_text(content, style, f32::INFINITY).width
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::{DrawCall, RecordingCanvas};
-    use crate::element::Interaction;
+    use crate::canvas::{DrawCall, FontWeight, RecordingCanvas};
     use crate::geometry::Point;
-    use crate::widget::test_support::{measure, message_at, render};
+    use crate::theme::FontSizes;
+    use crate::widget::PictureKind;
+    use crate::widget::test_support::{
+        Look, Touch, assert_looks, look, measure, message_at, render,
+    };
 
-    /// Returns the colors of all texts of `canvas`.
-    fn text_colors(canvas: &RecordingCanvas) -> Vec<Color> {
+    const WIDTH: f32 = 80.0;
+
+    fn mouse(name: &str) -> NavItem<u8> {
+        let picture = DevicePicture::new(PictureKind::Mouse);
+        NavItem::device(picture, name).on_click(1)
+    }
+
+    fn settings() -> NavItem<u8> {
+        NavItem::glyph(Glyph::SETTINGS, "Settings").on_click(2)
+    }
+
+    fn tight(mut item: NavItem<u8>) -> NavItem<u8> {
+        item.face.show_tight(true);
+        item
+    }
+
+    /// Returns what `item` paints as high as it wants to be, in the width of the bar.
+    fn painted(item: NavItem<u8>) -> (f32, RecordingCanvas) {
+        let element: Element<u8> = item.into();
+        let height = measure(&element).height;
+        (height, render(element, Size::new(WIDTH, height), None).1)
+    }
+
+    /// Returns every text of `canvas` with its place and color.
+    fn texts(canvas: &RecordingCanvas) -> Vec<(&str, Rect, Color)> {
         let calls = canvas.calls().iter();
-        let colors = calls.filter_map(|call| match call {
-            DrawCall::Text { style, .. } => Some(style.color),
+        let texts = calls.filter_map(|call| match call {
+            DrawCall::Text {
+                text,
+                rect,
+                style,
+                trimmed,
+            } => {
+                assert!(trimmed, "{text} stays on one line");
+                Some((text.as_str(), *rect, style.color))
+            }
             _ => None,
         });
-        colors.collect()
+        texts.collect()
     }
 
-    #[test]
-    fn nav_item_unselected_is_transparent_and_paints_icon_label_and_detail() {
-        let theme = Theme::dark();
-        let item = NavItem::<u8>::new(Glyph::MOUSE, "PRO X").detail("85%");
-
-        let (_, canvas) = render(item, Size::new(200.0, 56.0), None);
-
-        assert_eq!(canvas.fill_colors(), Vec::new());
-        assert!(
-            !canvas
-                .calls()
-                .iter()
-                .any(|call| matches!(call, DrawCall::StrokeRect { .. }))
-        );
-        let icons: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::Icon { glyph, color, .. } => Some((*glyph, *color)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(icons, vec![(Glyph::MOUSE, theme.colors.text_muted)]);
-        assert_eq!(canvas.texts(), vec!["PRO X", "85%"]);
-        assert_eq!(text_colors(&canvas), [theme.colors.text_muted; 2]);
-
-        let text_rects: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::Text { rect, .. } => Some(*rect),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(text_rects.len(), 2);
-        assert!(text_rects[1].y >= text_rects[0].bottom());
-    }
-
-    #[test]
-    fn nav_item_selected_is_filled_and_has_bright_text_without_a_stripe() {
-        let theme = Theme::dark();
-        let item = NavItem::<u8>::new(Glyph::MOUSE, "PRO X").selected(true);
-
-        let (_, canvas) = render(item, Size::new(200.0, 40.0), None);
-
-        assert!(canvas.calls().iter().any(
-            |call| matches!(call, DrawCall::FillRect { radius, .. } if (radius - theme.radii.large).abs() < 0.01)
-        ));
-        assert_eq!(canvas.fill_colors(), [theme.colors.control]);
-        assert_eq!(text_colors(&canvas), [theme.colors.text]);
-        assert!(canvas.calls().iter().any(|call| matches!(
-            call,
-            DrawCall::Icon { color, .. } if *color == theme.colors.text
-        )));
-    }
-
-    #[test]
-    fn nav_item_hover_paints_surface_tint() {
-        let theme = Theme::dark();
-        let item = NavItem::new(Glyph::MOUSE, "PRO X").on_click(1_u8);
-
-        let (_, canvas) = render(item, Size::new(200.0, 40.0), Some(Point::new(100.0, 20.0)));
-
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.surface]);
-    }
-
-    #[test]
-    fn nav_item_pressed_is_told_from_the_sidebar_and_from_hover() {
-        let theme = Theme::dark();
-        let mut canvas = RecordingCanvas::new();
-        let mut element: Element<u8> = NavItem::new(Glyph::MOUSE, "PRO X").on_click(1).into();
-        element.layout(Rect::new(0.0, 0.0, 200.0, 40.0), &mut canvas, &theme);
-        let interaction = Interaction {
-            pressed: element.hit_test(Point::new(100.0, 20.0)),
-            ..Interaction::default()
-        };
-
-        element.paint(&mut canvas, &theme, &interaction);
-
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.control_pressed]);
-    }
-
-    #[test]
-    fn nav_item_note_is_at_the_end_and_the_text_stops_before_it() {
-        let theme = Theme::dark();
-        let item = NavItem::<u8>::new(Glyph::HEADSET, "A headset with a very long name")
-            .note(Glyph::MIC_OFF);
-
-        let (_, canvas) = render(item, Size::new(160.0, 40.0), None);
-
-        let note = canvas.calls().iter().find_map(|call| match call {
+    /// Returns every glyph of `canvas` with its place, size and color.
+    fn glyphs(canvas: &RecordingCanvas) -> Vec<(Glyph, Rect, f32, Color)> {
+        let calls = canvas.calls().iter();
+        let glyphs = calls.filter_map(|call| match *call {
             DrawCall::Icon {
-                glyph, rect, color, ..
-            } if *glyph == Glyph::MIC_OFF => Some((*rect, *color)),
+                glyph,
+                rect,
+                size,
+                color,
+            } => Some((glyph, rect, size, color)),
             _ => None,
         });
-        let (note, color) = note.expect("the note is painted");
-        assert_eq!(color, theme.colors.warning);
-        assert_eq!(note.right(), 160.0 - theme.spacing.m);
-        assert!(canvas.calls().iter().all(|call| match call {
-            DrawCall::Text { rect, .. } => rect.right() <= note.x,
-            _ => true,
-        }));
+        glyphs.collect()
     }
 
     #[test]
-    fn nav_item_notes_stand_side_by_side_after_the_text() {
-        let theme = Theme::dark();
-        let item = NavItem::<u8>::new(Glyph::HEADSET, "A headset with a very long name")
-            .note(Glyph::MIC_OFF)
-            .note(Glyph::BATTERY_LOW);
+    fn nav_item_has_one_height_in_each_density() {
+        let height = |item| painted(item).0;
 
-        let (_, canvas) = render(item, Size::new(200.0, 40.0), None);
+        assert_eq!(height(mouse("Mouse")), 78.0, "without a state");
+        assert_eq!(height(mouse("Mouse").state(BarState::new("85%"))), 78.0);
+        assert_eq!(height(tight(mouse("Mouse"))), 64.0);
+        assert_eq!(height(settings()), 58.0);
+        assert_eq!(height(tight(settings())), 48.0);
+        let long = "A name with far more letters than there is room for";
+        let item = mouse(long).number(12).state(BarState::new(long));
+        assert_eq!(height(item), 78.0);
+    }
 
-        let place = |wanted: Glyph| {
-            let mut calls = canvas.calls().iter();
-            let rect = calls.find_map(|call| match call {
-                DrawCall::Icon { glyph, rect, .. } if *glyph == wanted => Some(*rect),
+    #[test]
+    fn nav_item_parts_stand_below_each_other_in_the_middle() {
+        for (is_tight, picture, name, state) in [(false, 8.0, 38.0, 54.0), (true, 3.0, 29.0, 45.0)]
+        {
+            let item = mouse("Mouse").state(BarState::new("85%"));
+            let (_, canvas) = painted(if is_tight { tight(item) } else { item });
+
+            let body = canvas.calls().iter().find_map(|call| match call {
+                DrawCall::StrokeRect { rect, .. } => Some(*rect),
                 _ => None,
             });
-            rect.expect("the note is painted")
+            assert_eq!(body, Some(Rect::new(34.0, picture + 3.0, 12.0, 20.0)));
+            let texts = texts(&canvas);
+            let places: Vec<_> = texts.iter().map(|text| (text.0, text.1.y)).collect();
+            assert_eq!(places, [("Mouse", name), ("85%", state)]);
+            for (text, rect, _) in texts {
+                assert_eq!(rect.center().x, WIDTH / 2.0, "{text}");
+                assert_eq!(rect.height, 16.0, "{text}");
+            }
+        }
+        for (is_tight, glyph, name) in [(false, 8.0, 34.0), (true, 3.0, 29.0)] {
+            let (_, canvas) = painted(if is_tight {
+                tight(settings())
+            } else {
+                settings()
+            });
+
+            let (_, rect, size, _) = glyphs(&canvas)[0];
+            assert_eq!((rect.y, rect.height, size), (glyph, 26.0, 20.0));
+            assert_eq!(rect.center().x, WIDTH / 2.0);
+            assert_eq!(texts(&canvas)[0].1.y, name);
+        }
+    }
+
+    #[test]
+    fn nav_item_state_is_told_by_its_fill_and_never_by_its_weight() {
+        let colors = Theme::dark().colors;
+        let regular = FontWeight::Regular;
+        let shown = |item: NavItem<u8>, touch| look(item, Size::new(WIDTH, 78.0), touch);
+        let item = || mouse("Mouse").state(BarState::new("85%"));
+        let expected = |fill: Option<Color>, color| Look {
+            fills: fill.into_iter().collect(),
+            outlines: vec![(color, 1.6)],
+            texts: vec![(color, regular); 2],
         };
-        let (first, second) = (place(Glyph::MIC_OFF), place(Glyph::BATTERY_LOW));
-        assert_eq!(second.right(), 200.0 - theme.spacing.m);
-        assert_eq!(second.x - first.right(), theme.spacing.xs);
-        assert!(canvas.calls().iter().all(|call| match call {
-            DrawCall::Text { rect, .. } => rect.right() <= first.x,
-            _ => true,
-        }));
+
+        assert_looks(&[
+            (
+                "rest",
+                shown(item(), Touch::No),
+                expected(None, colors.text_muted),
+            ),
+            (
+                "hover",
+                shown(item(), Touch::Hovered),
+                expected(Some(colors.surface), colors.text_muted),
+            ),
+            (
+                "pressed",
+                shown(item(), Touch::Pressed),
+                expected(Some(colors.control_pressed), colors.text_muted),
+            ),
+            (
+                "chosen",
+                shown(item().selected(true), Touch::No),
+                expected(Some(colors.control), colors.text),
+            ),
+        ]);
+        for touch in [Touch::Hovered, Touch::Pressed] {
+            let chosen = shown(item().selected(true), touch);
+            assert_eq!(chosen, expected(Some(colors.control), colors.text));
+        }
     }
 
     #[test]
-    fn nav_item_click_sends_message() {
-        let item = NavItem::new(Glyph::HEADSET, "Headset").on_click(5_u8);
+    fn nav_item_fill_is_as_large_as_the_item_and_rounded() {
+        let (height, canvas) = painted(mouse("Mouse").selected(true));
 
-        let (element, _) = render(item, Size::new(200.0, 40.0), None);
-
-        assert_eq!(message_at(&element, Point::new(20.0, 20.0)), Some(5));
+        assert_eq!(
+            canvas.calls()[0],
+            DrawCall::FillRect {
+                rect: Rect::new(0.0, 0.0, WIDTH, height),
+                radius: Theme::dark().radii.large,
+                fill: Fill::Solid(Theme::dark().colors.control),
+            }
+        );
     }
 
     #[test]
-    fn nav_item_detail_makes_it_taller_and_long_label_is_trimmed_on_one_line() {
-        let plain: Element<u8> = NavItem::new(Glyph::MOUSE, "Mouse").into();
-        let detailed: Element<u8> = NavItem::new(Glyph::MOUSE, "Mouse").detail("85%").into();
+    fn nav_item_tone_colors_the_state_alone_also_while_chosen() {
+        let colors = Theme::dark().colors;
+        for is_selected in [false, true] {
+            let own = if is_selected {
+                colors.text
+            } else {
+                colors.text_muted
+            };
+            for (tone, color) in [
+                (BarTone::Muted, own),
+                (BarTone::Warning, colors.warning),
+                (BarTone::Danger, colors.danger),
+            ] {
+                let state = BarState::new("Error").tone(tone);
+                let (_, canvas) = painted(mouse("Mouse").state(state).selected(is_selected));
 
-        assert!(measure(&detailed).height > measure(&plain).height);
+                let found: Vec<_> = texts(&canvas).iter().map(|text| text.2).collect();
+                assert_eq!(found, [own, color], "{tone:?}, {is_selected}");
+            }
+        }
+    }
 
-        let long_item: Element<u8> = NavItem::new(
-            Glyph::MOUSE,
-            "Logitech G PRO X Superlight 2 Wireless Gaming Mouse",
-        )
-        .detail("85%")
-        .into();
-        let measured = long_item.measure(
-            Size::new(160.0, 1000.0),
-            &mut RecordingCanvas::new(),
-            &Theme::dark(),
+    #[test]
+    fn nav_item_signs_stand_before_the_text_and_warnings_after_it() {
+        let theme = Theme::dark();
+        let colors = &theme.colors;
+        let state = BarState::new("15%")
+            .tone(BarTone::Danger)
+            .sign(Glyph::BATTERY_LOW)
+            .warning_sign(Glyph::MIC_OFF);
+
+        let (_, canvas) = painted(mouse("Mouse").state(state));
+
+        let signs = glyphs(&canvas);
+        let (_, text, _) = texts(&canvas)[1];
+        let small = theme.metrics.icon_size_small;
+        let [before, after] = signs[..] else {
+            panic!("two signs: {signs:?}");
+        };
+        assert_eq!(
+            (before.0, before.2, before.3),
+            (Glyph::BATTERY_LOW, small, colors.danger)
         );
-        assert_eq!(measured.height, measure(&detailed).height);
-        let (_, canvas) = render(long_item, Size::new(160.0, measured.height), None);
-        assert!(
-            canvas
-                .calls()
-                .iter()
-                .all(|call| !matches!(call, DrawCall::Text { trimmed: false, .. }))
+        assert_eq!(
+            (after.0, after.2, after.3),
+            (Glyph::MIC_OFF, small, colors.warning)
         );
-        let text_rects: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::Text { rect, .. } => Some(*rect),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(text_rects.len(), 2);
-        assert!(text_rects[1].y >= text_rects[0].bottom());
+        assert_eq!(text.x - before.1.right(), theme.spacing.xs);
+        assert_eq!(after.1.x - text.right(), theme.spacing.xs);
+        assert_eq!(f32::midpoint(before.1.x, after.1.right()), WIDTH / 2.0);
+        assert_eq!(before.1.center().y, text.center().y);
+    }
+
+    #[test]
+    fn nav_item_text_leaves_room_for_the_signs() {
+        let state = BarState::new("A state with far too many letters")
+            .sign(Glyph::CHARGING)
+            .warning_sign(Glyph::MIC_OFF);
+
+        let (_, canvas) = painted(mouse("Mouse").state(state));
+
+        let signs = glyphs(&canvas);
+        assert_eq!(signs[0].1.x, PADDING_X);
+        assert_eq!(signs[1].1.right(), WIDTH - PADDING_X);
+        let (_, text, _) = texts(&canvas)[1];
+        assert!(text.x > signs[0].1.right() && text.right() < signs[1].1.x);
+    }
+
+    #[test]
+    fn nav_item_name_is_cut_before_its_number() {
+        let short = painted(mouse("K100").number(2)).1;
+        assert_eq!(texts(&short)[0].0, "K100 (2)");
+
+        let name = "Superlight 2 with a long name";
+        let (_, canvas) = painted(mouse(name).number(2));
+
+        let texts = texts(&canvas);
+        let [(cut, left, _), (number, right, _)] = texts[..] else {
+            panic!("a name and a number: {texts:?}");
+        };
+        assert_eq!((cut, number), (name, "(2)"));
+        let FontSizes { caption, .. } = Theme::dark().font_sizes;
+        assert_eq!(right.width, 3.0 * caption / 2.0, "all of the number");
+        assert_eq!(right.right(), WIDTH - PADDING_X);
+        assert_eq!(left.x, PADDING_X);
+        assert_eq!(right.x - left.right(), Theme::dark().spacing.xs);
+    }
+
+    #[test]
+    fn nav_item_texts_stay_inside_the_item() {
+        let long = "A name with far more letters than there is room for";
+        for item in [
+            mouse(long).state(BarState::new(long)),
+            mouse(long).number(10).state(BarState::new(long)),
+        ] {
+            for (_, rect, _) in texts(&painted(item).1) {
+                assert!(rect.x >= PADDING_X && rect.right() <= WIDTH - PADDING_X);
+            }
+        }
+    }
+
+    #[test]
+    fn nav_item_focus_ring_follows_the_corners_of_the_item() {
+        let theme = Theme::dark();
+        let (element, _) = render(mouse("Mouse"), Size::new(WIDTH, 78.0), None);
+        let mut canvas = RecordingCanvas::new();
+
+        element.paint_focus(&mut canvas, &theme);
+
+        let mut expected = RecordingCanvas::new();
+        let (rect, color) = (element.rect(), theme.colors.focus);
+        paint_outer_ring(rect, theme.radii.large, color, &mut expected, &theme);
+        assert_eq!(canvas.calls(), expected.calls());
+    }
+
+    #[test]
+    fn nav_item_click_sends_message_from_edge_to_edge() {
+        let (element, _) = render(mouse("Mouse"), Size::new(WIDTH, 78.0), None);
+
+        for x in [1.0, 40.0, 79.0] {
+            assert_eq!(message_at(&element, Point::new(x, 40.0)), Some(1));
+        }
     }
 }

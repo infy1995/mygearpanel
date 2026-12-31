@@ -67,7 +67,7 @@ pub struct TrayLine {
 /// Everything the shell should show right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShellState<Msg> {
-    /// Requested widgets, in sidebar order.
+    /// Requested widgets, in the order of the bar.
     pub widgets: Vec<TaskbarWidget<Msg>>,
     /// First line of the tray tooltip.
     pub tray_title: String,

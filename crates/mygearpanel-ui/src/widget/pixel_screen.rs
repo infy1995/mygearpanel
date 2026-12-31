@@ -108,7 +108,7 @@ impl Draw for PixelScreen {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         let (colors, frame) = (&theme.colors, theme.spacing.get(Space::S));
         let radius = theme.radii.small;
-        canvas.fill_rect(rect, radius, Fill::Solid(colors.sidebar));
+        canvas.fill_rect(rect, radius, Fill::Solid(colors.background));
         let stroke = Stroke::solid(colors.line, theme.metrics.border_width);
         canvas.stroke_rect(rect, radius, stroke);
         for dots in self.lines() {

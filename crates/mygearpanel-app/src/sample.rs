@@ -53,7 +53,7 @@ pub use backups::BackupSample;
 pub use stored_macros::StoredMacroState;
 
 /// Name of the sample mouse.
-pub(crate) const MOUSE_NAME: &str = "PRO X SUPERLIGHT 2";
+const MOUSE_NAME: &str = "PRO X SUPERLIGHT 2";
 /// Center frequency of each equalizer band of the sample headset, in hertz.
 const NOVA7_FREQUENCIES: [u16; 10] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 /// The highest gain of each band, in tenths of a decibel.

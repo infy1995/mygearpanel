@@ -254,10 +254,20 @@ fn whole_pixels(dips: f32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_ui::Length;
-    use mygearpanel_ui::widget::{Surface, SurfaceTone};
+    use mygearpanel_ui::canvas::Fill;
+    use mygearpanel_ui::element::{Draw, State};
+    use mygearpanel_ui::{Canvas, Color, Length};
 
     use super::*;
+
+    /// A color from edge to edge.
+    struct Plain(Color);
+
+    impl Draw for Plain {
+        fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {
+            canvas.fill_rect(rect, 0.0, Fill::Solid(self.0));
+        }
+    }
 
     #[test]
     fn render_to_png_with_zero_size_is_rejected() {
@@ -279,7 +289,7 @@ mod tests {
     fn png_scrolled_by(scroll: f32, from: f32) -> Vec<u8> {
         let empty = Element::<()>::spacer().height(Length::Fixed(from));
         let filled = Element::<()>::column(Vec::new())
-            .background(Surface::new(SurfaceTone::Sidebar))
+            .background(Plain(Theme::dark().colors.control))
             .height(Length::Fixed(300.0 - from));
         let region = Element::column(vec![empty, filled])
             .height(Length::Fixed(100.0))
@@ -374,17 +384,18 @@ mod tests {
                 .height(Length::Fill)
                 .scrollable();
             let line = Element::column(Vec::new())
-                .background(Surface::new(line))
+                .background(Plain(line))
                 .height(Length::Fixed(20.0));
             let root = Element::column(vec![page, line]);
             let size = Size::new(2200.0, 1200.0);
             picture_of(root, size, PictureHeight::Content, 1.0, "long")
         };
 
-        let (size, with_line) = png(SurfaceTone::Sidebar);
+        let colors = Theme::dark().colors;
+        let (size, with_line) = png(colors.control);
 
         assert_eq!(size, (2200, 8192));
-        assert!(with_line != png(SurfaceTone::Card).1);
+        assert!(with_line != png(colors.surface).1);
     }
 
     #[test]

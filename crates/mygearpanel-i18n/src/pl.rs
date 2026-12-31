@@ -5,6 +5,9 @@ use crate::{Language, PluralCategory, Strings};
 /// Every text in Polish.
 pub(crate) const PL: Strings = Strings {
     devices: "Urządzenia",
+    searching: "Szukanie",
+    mouse: "Mysz",
+    keyboard: "Klawiatura",
     no_devices: "Nie znaleziono obsługiwanych urządzeń.",
     no_devices_hint: "Podłącz obsługiwaną mysz, klawiaturę lub słuchawki – pojawią się tutaj.",
     supported_devices: "Obsługiwane urządzenia",

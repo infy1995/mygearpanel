@@ -643,7 +643,7 @@ impl PartMap {
         }
         if let Some(screen) = &self.screen {
             let (face, radius) = (place(screen.rect).inset(GAP, GAP), theme.radii.small);
-            canvas.fill_rect(face, radius, Fill::Solid(theme.colors.sidebar));
+            canvas.fill_rect(face, radius, Fill::Solid(theme.colors.background));
             let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
             canvas.stroke_rect(face, radius, stroke);
             screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);

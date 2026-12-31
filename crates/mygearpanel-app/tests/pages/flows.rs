@@ -198,7 +198,7 @@ impl TestApp {
         texts.windows(2).any(|pair| pair == [name, work])
     }
 
-    /// Returns the height of the page beside the sidebar.
+    /// Returns the height of the page beside the bar with the devices.
     fn page_height(&self) -> f32 {
         let regions = self.program.root().regions();
         let page = regions.last().expect("the page scrolls");
@@ -232,6 +232,34 @@ impl TestApp {
         let found = self.clickables(text);
         assert_eq!(found.len(), 1, "\"{text}\" hits {found:?}");
         self.click_at(found[0].1);
+    }
+
+    /// Turns the wheel over the page until `text` is in view, and [clicks](Self::click) it.
+    fn scroll_and_click(&mut self, text: &str) {
+        let regions = self.program.root().regions();
+        let page = regions.last().expect("the page scrolls");
+        let middle = page.scroll_view().expect("it is a region").center();
+        self.event(InputEvent::PointerMoved(middle));
+        while self.clickables(text).is_empty() {
+            let before = self.program.scrolls().to_vec();
+            self.event(InputEvent::Wheel { notches: -1.0 });
+            let is_at_end = self.program.scrolls() == before;
+            assert!(!is_at_end, "\"{text}\" cannot be scrolled into view");
+        }
+        self.click(text);
+    }
+
+    /// Clicks the device at `index` in the bar, which has only a short name there.
+    fn click_device(&mut self, index: usize) {
+        let list = self.program.root().regions()[0];
+        let item = list.children()[index].rect();
+        let view = list.scroll_view().expect("the list is a region");
+        let at = item.center();
+        assert!(
+            view.contains(at),
+            "device {index} at {item:?} is out of view"
+        );
+        self.click_at(at);
     }
 
     /// Returns the sliders that can be used now, from top to bottom. The strip of a
@@ -429,19 +457,43 @@ fn picking_another_device_shows_its_page() {
     let strings = app.strings();
     assert!(app.shows(strings.exact_value));
 
-    app.click("Virtuoso");
+    app.click_device(2);
 
     assert_eq!(app.model().selected_device, 2);
-    // The sidebar and the title of the page.
-    let titles = app
-        .texts()
-        .iter()
-        .filter(|text| *text == "Virtuoso")
-        .count();
-    assert_eq!(titles, 2);
+    assert!(app.shows("Virtuoso"), "the title of the page");
     assert!(!app.shows(strings.exact_value));
     assert!(app.shows(strings.show_on_taskbar));
     assert_eq!(app.effects(), Vec::new());
+}
+
+#[test]
+fn bar_has_the_short_name_of_a_device_or_its_kind_and_the_hint_all_of_it() {
+    let mut app = TestApp::new(devices_in(SampleState::Several));
+    let strings = app.strings();
+    let bar = app.program.theme().metrics.sidebar_width;
+    for (index, name, state) in [
+        (0, "Superlight 2", "85%"),
+        (1, "K100", strings.connection_cable),
+        // Its model has none.
+        (2, strings.headset, "62%"),
+    ] {
+        let item = app.program.root().regions()[0].children()[index].rect();
+        let painted = app.painted();
+        let texts = painted.calls().iter().filter_map(|call| match call {
+            DrawCall::Text { text, rect, .. } if item.contains(rect.center()) => Some(&**text),
+            _ => None,
+        });
+        assert_eq!(texts.collect::<Vec<_>>(), [name, state]);
+
+        app.event(InputEvent::PointerMoved(item.center()));
+        app.program.open_hint(&mut app.canvas);
+
+        let hint = app.program.root().open_popup().expect("a hint");
+        assert!(hint.rect().x >= bar, "{:?} covers the bar", hint.rect());
+        let mut canvas = RecordingCanvas::new();
+        hint.paint(&mut canvas, app.program.theme(), &Interaction::default());
+        assert_eq!(canvas.texts(), [&*app.model().devices[index].name, state]);
+    }
 }
 
 #[test]
@@ -452,7 +504,7 @@ fn settings_and_back_by_click_and_by_escape() {
     go_to_settings(&mut app);
     assert!(app.shows(strings.language));
     assert!(!app.shows(strings.exact_value));
-    app.click(&mouse().info.name);
+    app.click_device(0);
     assert_eq!(app.model().page, Page::Main);
     assert!(app.shows(strings.exact_value));
 
@@ -988,7 +1040,7 @@ fn message_about_a_damaged_file_goes_only_when_dismissed() {
 }
 
 #[test]
-fn search_that_finds_nothing_leaves_the_focus_on_the_sidebar_row() {
+fn search_that_finds_nothing_leaves_the_focus_on_the_item_of_the_bar() {
     let mut app = TestApp::new(Vec::new());
     app.worker(Msg::SearchingDevices);
 
@@ -1055,7 +1107,7 @@ fn device_lost_while_dragging_sends_nothing_and_disables_the_controls() {
 fn selected_device_gone_shows_the_first_one() {
     let mut app = TestApp::new(devices_in(SampleState::Several));
     let strings = app.strings();
-    app.click("Virtuoso");
+    app.click_device(2);
     assert_eq!(app.model().selected_device, 2);
 
     let mut left = devices_in(SampleState::Several);
@@ -1199,12 +1251,20 @@ fn withdrawn_update_shows_the_check_result() {
     assert!(!app.shows(strings.downloading_update));
 }
 
-/// Returns the app in the smallest window, with more mice than its sidebar
+/// Returns the app in the smallest window, with more mice than its bar
 /// has room for.
 fn app_with_many_mice() -> TestApp {
     let mut app = TestApp::new(many_mice());
     app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
     app
+}
+
+/// Tells whether all of the device at `index` is in view in the bar.
+fn is_in_the_bar(app: &TestApp, index: usize) -> bool {
+    let list = app.program.root().regions()[0];
+    let item = list.children()[index].rect();
+    let view = list.scroll_view().expect("the list is a region");
+    view.intersection(item) == Some(item)
 }
 
 #[test]
@@ -1217,19 +1277,29 @@ fn many_devices_leave_settings_in_reach() {
 }
 
 #[test]
-fn many_devices_wheel_over_the_sidebar_brings_the_last_one_into_reach() {
+fn many_devices_wheel_over_the_bar_brings_the_last_one_into_reach() {
     let mut app = app_with_many_mice();
     let last = app.model().devices.len() - 1;
-    let name = app.model().devices[last].name.clone();
     let content = app.program.root().children()[1].rect();
-    assert_eq!(app.clickables(&name), []);
+    assert!(!is_in_the_bar(&app, last));
 
-    app.event(InputEvent::PointerMoved(Point::new(100.0, 300.0)));
+    app.event(InputEvent::PointerMoved(Point::new(40.0, 300.0)));
     app.event(InputEvent::Wheel { notches: -100.0 });
-    app.click(&name);
+    app.click_device(last);
 
     assert_eq!(app.model().selected_device, last);
     assert_eq!(app.program.root().children()[1].rect(), content);
+}
+
+#[test]
+fn many_devices_keep_the_chosen_one_in_view() {
+    let mut app = app_with_many_mice();
+    let last = app.model().devices.len() - 1;
+
+    for index in [last, 0] {
+        app.worker(Msg::SelectDevice(index));
+        assert!(is_in_the_bar(&app, index), "{index}");
+    }
 }
 
 #[test]
@@ -1247,14 +1317,13 @@ fn many_devices_tab_back_to_the_first_one_shows_the_top_of_the_list() {
 }
 
 #[test]
-fn many_devices_tab_scrolls_the_sidebar_to_the_focused_one() {
+fn many_devices_tab_scrolls_the_bar_to_the_focused_one() {
     let mut app = app_with_many_mice();
     let last = app.model().devices.len() - 1;
-    let name = app.model().devices[last].name.clone();
 
     app.focus(|msg| *msg == Msg::SelectDevice(last));
 
-    assert_eq!(app.clickables(&name).len(), 1);
+    assert!(is_in_the_bar(&app, last));
     app.key(Key::Activate);
     assert_eq!(app.model().selected_device, last);
 }
@@ -3556,8 +3625,10 @@ fn page_is_in_the_middle_and_equally_wide_for_every_device() {
     let metrics = Theme::dark().metrics;
     let (normal, wide) = (metrics.content_max_width, metrics.drawing_page_max_width);
     let large = LARGE_WINDOW;
-    let middle = f32::midpoint(metrics.sidebar_width, large.width);
-    let place = |width: f32| (middle - width / 2.0, width);
+    let place = |width: f32, window: Size| {
+        let middle = f32::midpoint(metrics.sidebar_width, window.width);
+        (middle - width / 2.0, width)
+    };
     let headset = devices_in(SampleState::Headset).remove(0);
     let is_k100 = |device: &DeviceView| device.key == k100.key;
     for (device, tabs) in [
@@ -3571,15 +3642,21 @@ fn page_is_in_the_middle_and_equally_wide_for_every_device() {
         for tab in 0..tabs {
             app.worker(Msg::SelectTab(tab));
             let name = &device.info.name;
-            assert_eq!(page_place(&app), place(wide), "{name}, tab {tab}");
+            assert_eq!(page_place(&app), place(wide, large), "{name}, tab {tab}");
         }
         app.worker(Msg::ShowPage(Page::Settings));
-        assert_eq!(page_place(&app), place(normal), "the settings");
+        assert_eq!(page_place(&app), place(normal, large), "the settings");
         app.worker(Msg::ShowPage(Page::Main));
         app.program.resize(WINDOW_SIZE, &mut app.canvas);
-        assert_eq!(page_place(&app).1, normal, "{}", device.info.name);
+        assert_eq!(
+            page_place(&app),
+            place(normal, WINDOW_SIZE),
+            "{}",
+            device.info.name
+        );
+        app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
         let left = metrics.sidebar_width + app.program.theme().spacing.xxl;
-        assert_eq!(page_place(&app).0, left, "{}", device.info.name);
+        assert_eq!(page_place(&app), (left, 728.0), "{}", device.info.name);
     }
 }
 
@@ -3625,7 +3702,7 @@ fn keyboard_effects_have_more_columns_and_fit_in_a_client_area_of_2560x1400() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     for (size, columns) in WINDOWS.into_iter().zip([4, 4, 6, 6, 6, 6, 6, 6]) {
         let mut app = app_in(size, &keyboard, true);
-        app.click(app.strings().effect);
+        app.scroll_and_click(app.strings().effect);
         app.worker(effects_box::show_all(true));
         let signs: Vec<Rect> = EffectKind::ALL
             .map(|kind| sender(&app, &Msg::ToggleHelp(HelpTopic::Effect(kind))))
@@ -3636,7 +3713,7 @@ fn keyboard_effects_have_more_columns_and_fit_in_a_client_area_of_2560x1400() {
     // The first rows; all of them need a client area of 3840x2100.
     for (size, shows_all) in [(LARGE_WINDOW, false), (LARGEST_WINDOW, true)] {
         let mut app = app_in(size, &keyboard, true);
-        app.click(app.strings().effect);
+        app.scroll_and_click(app.strings().effect);
         app.worker(effects_box::show_all(shows_all));
         let regions = app.program.root().regions();
         let view = regions.last().unwrap().scroll_view().unwrap();
@@ -3650,8 +3727,7 @@ fn keyboard_lighting_keeps_its_height_with_every_effect_at_every_width() {
     let key = keyboard.key;
     for size in WINDOWS {
         let mut app = app_in(size, &keyboard, true);
-        let strings = app.strings();
-        app.click(strings.effect);
+        app.scroll_and_click(app.strings().effect);
         let height = app.page_height();
         for kind in EffectKind::ALL {
             let effect = LightEffect {

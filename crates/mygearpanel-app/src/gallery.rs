@@ -10,11 +10,11 @@ use std::rc::Rc;
 use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BarChange, BatteryBadge, Button, Card, ChoiceButton, Choices, ColorField,
-    ColorStrip, ColorSwatch, Equalizer, GradientBar, GradientStop, HelpButton, HexField, KeyCaps,
-    Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign, NavItem, PartMap, PartTone,
-    PixelScreen, ProgressBar, Readout, RingGauge, Sidebar, StatTile, Steps, Switch, Tabs,
-    TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
+    Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, Card, ChoiceButton, Choices,
+    ColorField, ColorStrip, ColorSwatch, DevicePicture, Equalizer, GradientBar, GradientStop,
+    HelpButton, HexField, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign,
+    NavItem, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
+    StatTile, Steps, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
@@ -22,7 +22,7 @@ use mygearpanel_ui::{
 
 use crate::app::{Msg, page};
 use crate::mouse_page;
-use crate::sample::{MOUSE_NAME, sample_dpi};
+use crate::sample::sample_dpi;
 use crate::setting_rows::warning;
 use crate::snap_tap_page::{pair_scene, rule_tile};
 
@@ -45,19 +45,20 @@ const SWATCH_COLORS: [u32; 8] = [
 /// Number of sample tabs; every language has the same number.
 const TAB_COUNT: usize = Language::English.strings().gallery_tabs.len();
 
-/// Sample devices: icon, name and battery level in percent (`None` for a
-/// wired device).
-const DEVICES: [(Glyph, &str, Option<u8>); 4] = [
-    (Glyph::MOUSE, MOUSE_NAME, Some(85)),
-    (Glyph::KEYBOARD, "K100 RGB", None),
-    (Glyph::HEADSET, "Virtuoso", Some(62)),
-    // A name too long for the sidebar: it ends with an ellipsis.
-    (
-        Glyph::HEADSET,
-        "Turtle Beach Stealth Pro Wireless Gaming Headset",
-        Some(40),
-    ),
+/// Sample devices in the bar: the kind, the short name, and the number of one whose name is there
+/// twice.
+const DEVICES: [(PictureKind, &str, Option<usize>); 5] = [
+    (PictureKind::Mouse, "Superlight 2", None),
+    (PictureKind::Keyboard, "K100", None),
+    // Too long with its number: the name ends with an ellipsis.
+    (PictureKind::Headset, "Stealth Pro II", Some(2)),
+    (PictureKind::Keyboard, "Apex Pro", None),
+    (PictureKind::Keyboard, "Onionite", None),
 ];
+
+/// Heights in which the bar with these devices just fits, roomy and tight.
+const ROOMY_BAR: f32 = 492.0;
+const TIGHT_BAR: f32 = 390.0;
 
 /// What the user changed on the gallery page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,10 +219,8 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         strings.gallery_title,
         strings.gallery_subtitle,
         vec![
-            section(
-                "Sidebar, NavItem",
-                Element::row(vec![devices(gallery, strings)]),
-            ),
+            section("Sidebar, NavItem", devices(gallery, strings)),
+            section("DevicePicture", device_pictures()),
             section(
                 "Tabs",
                 Tabs::new(
@@ -287,31 +286,53 @@ fn equal_row(children: Vec<Element<Msg>>) -> Element<Msg> {
         .align(Align::Stretch)
 }
 
+/// Shows the bar roomy and tight, as in a higher and a lower window, with every state of a
+/// device.
 fn devices(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
-    let mut items: Vec<Element<Msg>> = DEVICES
-        .iter()
-        .enumerate()
-        .map(|(index, (glyph, name, battery))| {
-            let detail = battery.map_or_else(|| strings.connection_cable.to_owned(), percent);
-            let item = NavItem::new(*glyph, *name).detail(detail);
-            let item = if index == 2 {
-                item.note(Glyph::MIC_OFF).note(Glyph::BATTERY_LOW)
-            } else {
-                item
+    let bars = [false, true].map(|is_tight| {
+        let states = [
+            BarState::new(percent(85)),
+            BarState::new(strings.connection_cable),
+            BarState::new(percent(15))
+                .tone(BarTone::Warning)
+                .sign(Glyph::BATTERY_LOW)
+                .warning_sign(Glyph::MIC_OFF),
+            BarState::new(percent(5)).tone(BarTone::Danger),
+            BarState::new(percent(40)).sign(Glyph::CHARGING),
+        ];
+        let items = DEVICES.iter().zip(states).enumerate();
+        let items = items.map(|(index, ((kind, name, number), state))| {
+            let item = NavItem::device(DevicePicture::new(*kind), *name);
+            let item = match number {
+                Some(number) => item.number(*number),
+                None => item,
             };
-            item.selected(index == gallery.device)
+            item.state(state)
+                .selected(index == gallery.device)
+                .hint(*name)
                 .on_click(gallery_msg(GalleryMsg::SelectDevice(index)))
                 .into()
-        })
-        .collect();
-    items.push(
-        NavItem::new(Glyph::SETTINGS, strings.settings)
-            .on_click(gallery_msg(GalleryMsg::DismissSample))
-            .into(),
-    );
-    Sidebar::new()
-        .child(Element::column(items).spacing(Space::Xs))
-        .into()
+        });
+        let settings = NavItem::glyph(Glyph::SETTINGS, strings.settings)
+            .on_click(gallery_msg(GalleryMsg::DismissSample));
+        Element::from(Sidebar::new(items.collect(), settings))
+            .height(Length::Fixed(if is_tight { TIGHT_BAR } else { ROOMY_BAR }))
+            // Both have the same items.
+            .key(is_tight)
+    });
+    Element::row(bars.into())
+        .spacing(Space::Xl)
+        .align(Align::Start)
+}
+
+fn device_pictures() -> Element<Msg> {
+    let kinds = [
+        PictureKind::Mouse,
+        PictureKind::Keyboard,
+        PictureKind::Headset,
+    ];
+    let pictures = kinds.map(|kind| DevicePicture::new(kind).into());
+    Element::row(pictures.into()).spacing(Space::L)
 }
 
 fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
@@ -945,25 +966,27 @@ mod tests {
     use crate::app::WINDOW_MIN_SIZE;
 
     #[test]
-    fn gallery_sidebar_sample_measures_and_lays_out_at_the_rail_width() {
+    fn gallery_shows_the_bar_in_both_densities_without_scrolling() {
         let theme = Theme::dark();
         let strings = Language::English.strings();
         let mut sample = devices(&Gallery::default(), strings);
-        let mut canvas = RecordingCanvas::new();
 
-        let measured = sample.measure(
-            mygearpanel_ui::Size::new(1000.0, 1000.0),
-            &mut canvas,
-            &theme,
-        );
         sample.layout(
-            Rect::new(0.0, 0.0, measured.width, measured.height),
-            &mut canvas,
+            Rect::new(0.0, 0.0, 600.0, 600.0),
+            &mut RecordingCanvas::new(),
             &theme,
         );
 
-        assert_eq!(measured.width, theme.metrics.sidebar_width);
-        assert_eq!(sample.rect().width, theme.metrics.sidebar_width);
+        let bars: Vec<_> = sample
+            .regions()
+            .iter()
+            .map(|list| {
+                let item = list.children()[0].rect();
+                (list.rect().width, item.height, list.scroll_limit())
+            })
+            .collect();
+        let width = theme.metrics.sidebar_width;
+        assert_eq!(bars, [(width, 78.0, Some(0.0)), (width, 64.0, Some(0.0))]);
     }
 
     #[test]
@@ -1070,7 +1093,8 @@ mod tests {
 
         let texts = canvas.texts();
         for expected in [
-            "PRO X SUPERLIGHT 2",
+            "Superlight 2",
+            "(2)",
             "Overview",
             "1600",
             "1000",

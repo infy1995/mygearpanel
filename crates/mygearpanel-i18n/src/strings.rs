@@ -11,8 +11,16 @@
 #[derive(Debug)]
 pub struct Strings {
     // Main page.
-    /// Caption above the list of connected devices: "Devices".
+    /// The item in the bar at the left while no device is connected, at most 76 DIP wide:
+    /// "Devices".
     pub devices: &'static str,
+    /// The same item while the devices are looked for at start: "Searching".
+    pub searching: &'static str,
+    /// A mouse in the bar at the left when its model has no short name, at most 76 DIP wide:
+    /// "Mouse".
+    pub mouse: &'static str,
+    /// The same for a keyboard: "Keyboard".
+    pub keyboard: &'static str,
     /// First line of the card shown when no device is connected: "No
     /// supported devices found."
     pub no_devices: &'static str,
@@ -34,16 +42,16 @@ pub struct Strings {
     /// "Language".
     pub language: &'static str,
     /// The page with the language, the update check and the app information,
-    /// and the item in the sidebar that opens it: "Settings".
+    /// and the item in the bar at the left that opens it, at most 76 DIP wide: "Settings".
     pub settings: &'static str,
     /// Title of the update check section of the settings page: "Updates".
     pub updates: &'static str,
 
     // Devices and the mouse settings on the main page.
-    /// Shown instead of the device list while the devices are looked for
+    /// Shown on the main page while the devices are looked for
     /// at start: "Searching for devices...".
     pub searching_devices: &'static str,
-    /// Detail of a device that is asleep, off or out of range, in the sidebar
+    /// Detail of a device that is asleep, off or out of range, in the bar at the left
     /// and under its title: "Not connected".
     pub not_connected: &'static str,
     /// In place of "Not connected" while a keyboard restarts after a change
@@ -56,7 +64,7 @@ pub struct Strings {
     /// device is asleep, off or out of range. These values are applied when
     /// it connects again."
     pub not_connected_hint: &'static str,
-    /// Battery level of a device, in the sidebar and under its title, with
+    /// Battery level of a device, in the bar at the left and under its title, with
     /// whether it charges: "85%" or "85%, charging".
     pub battery_level: fn(u8, bool) -> String,
     /// Battery line of a device that is not connected, in the widget's
@@ -725,7 +733,7 @@ pub struct Strings {
     pub connection_wireless: &'static str,
     /// Connection of a device over Bluetooth, under its name: "Bluetooth".
     pub connection_bluetooth: &'static str,
-    /// Connection of a device with a cable, in the sidebar and under its
+    /// Connection of a device with a cable, in the bar at the left and under its
     /// name: "Cable".
     pub connection_cable: &'static str,
     /// Mouse sensitivity, as a tile caption and a card title: "Sensitivity".
@@ -763,7 +771,8 @@ pub struct Strings {
     pub battery_time_left: fn(u32) -> String,
     /// A battery that is in use and not charging: "Discharging".
     pub discharging: &'static str,
-    /// The kind of device "headset", also before its firmware version: "Headset".
+    /// The kind of device "headset", before its firmware version and in the bar at the left
+    /// when its model has no short name (at most 76 DIP wide): "Headset".
     pub headset: &'static str,
     /// Title of the card about charging: "Charging".
     pub charging: &'static str,

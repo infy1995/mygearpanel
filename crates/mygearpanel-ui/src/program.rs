@@ -1263,7 +1263,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     fn bars(&self) -> Vec<ScrollBar> {
         let viewport = Rect::from_origin_size(Point::default(), self.viewport);
-        self.root.scroll_bars(viewport, &self.theme)
+        self.root.scroll_bars(viewport)
     }
 
     /// Returns the number of the region whose scroll bar is at `point`, unless a
@@ -1979,7 +1979,7 @@ fn paint_page<Msg>(
 ) {
     canvas.fill_rect(viewport, 0.0, Fill::Solid(theme.colors.background));
     root.paint(canvas, theme, interaction);
-    for (region, bar) in root.scroll_bars(viewport, theme).iter().enumerate() {
+    for (region, bar) in root.scroll_bars(viewport).iter().enumerate() {
         bar.paint(canvas, theme, active_bar == Some(region));
     }
 }
@@ -3030,29 +3030,6 @@ mod tests {
         assert!(!program.handle(InputEvent::PointerMoved(on_bar), &mut text));
         assert!(program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text));
         assert!(program.handle(InputEvent::PointerLeft, &mut text));
-    }
-
-    #[test]
-    fn program_scroll_bar_beside_a_region_lies_in_the_margin_around() {
-        let mut text = RecordingCanvas::new();
-        let view = |_: &u32| {
-            let tall = Element::leaf(Block).height(Length::Fixed(400.0));
-            let region = Element::column(vec![tall.on_click(Msg::Add(1))])
-                .height(Length::Fill)
-                .scrollable()
-                .scroll_beside(Space::M, |theme| theme.colors.sidebar);
-            Element::column(vec![region]).padding(Space::M, Space::None)
-        };
-        let mut program = Program::new(0, |_: &mut u32, _: Msg| {}, view, Theme::dark());
-        program.resize(Size::new(100.0, 100.0), &mut text);
-
-        let bar = program.bars()[0];
-        assert_eq!(bar.thumb(program.theme()).right(), 100.0);
-        assert_eq!(bar.thumb(program.theme()).x, 88.0, "right of the content");
-        assert_eq!(bar.backdrop, program.theme().colors.sidebar);
-        program.handle(InputEvent::PointerMoved(Point::new(95.0, 50.0)), &mut text);
-        program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text);
-        assert_eq!(program.scrolls(), [WHEEL_STEP]);
     }
 
     #[test]
@@ -5379,7 +5356,7 @@ mod tests {
         }
 
         #[test]
-        fn program_scroll_bar_at_the_edge_takes_the_mouse_where_others_do() {
+        fn program_scroll_bar_at_the_edge_takes_the_mouse_only_where_it_is_painted() {
             let (program, _) = bar(None, 520.0);
             let theme = program.theme();
             let [edge, usual] = program.bars()[..] else {
@@ -5387,9 +5364,9 @@ mod tests {
             };
 
             assert!(edge.is_at_edge && !usual.is_at_edge);
-            assert_eq!(edge.backdrop, theme.colors.background);
-            let thumb = edge.thumb(theme);
-            assert_eq!((thumb.x, thumb.right()), (76.0, 88.0));
+            let width = |bar: ScrollBar| bar.thumb(theme).width;
+            assert_eq!([width(edge), width(usual)], [8.0, 12.0]);
+            assert_eq!(edge.thumb(theme).right(), 88.0);
         }
     }
 }

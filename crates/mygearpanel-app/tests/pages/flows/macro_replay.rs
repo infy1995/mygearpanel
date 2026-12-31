@@ -36,11 +36,13 @@ fn let_keys_up(app: &mut TestApp) {
     app.program.advance(Duration::from_millis(150));
 }
 
-/// Tells whether the line of a replay stands on the time line.
+/// Tells whether the line of a replay stands on the time line. The pictures in the bar have
+/// lines too.
 fn is_replaying(app: &TestApp) -> bool {
     let painted = app.painted();
     let mut calls = painted.calls().iter();
-    calls.any(|call| matches!(call, DrawCall::Line { .. }))
+    let bar = app.program.theme().metrics.sidebar_width;
+    calls.any(|call| matches!(call, DrawCall::Line { from, .. } if from.x > bar))
 }
 
 /// Returns where the first `label` is painted, that of the key on the drawing.
