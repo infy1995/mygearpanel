@@ -43,10 +43,23 @@ impl<Msg> Button<Msg> {
         Self::new(label.into(), ButtonVariant::Link)
     }
 
+    /// Creates a secondary button that is square, with `glyph` in place of a label.
+    #[must_use]
+    pub fn square(glyph: Glyph) -> Self {
+        Self::secondary(String::new()).icon(glyph)
+    }
+
     /// Returns the button with `glyph` before its label.
     #[must_use]
     pub fn icon(mut self, glyph: Glyph) -> Self {
         self.face.icon = Some(glyph);
+        self
+    }
+
+    /// Returns the button with an arrow down after its label: it opens a list.
+    #[must_use]
+    pub const fn chevron(mut self) -> Self {
+        self.face.has_chevron = true;
         self
     }
 
@@ -58,11 +71,24 @@ impl<Msg> Button<Msg> {
         self
     }
 
+    /// Returns the text on the button.
+    pub(super) fn label(&self) -> &str {
+        &self.face.label
+    }
+
+    /// Returns the button with `msg` in place of its message; without one it is disabled.
+    pub(super) fn message(mut self, msg: Option<Msg>) -> Self {
+        self.face.enabled = msg.is_some();
+        self.on_click = msg;
+        self
+    }
+
     fn new(label: String, variant: ButtonVariant) -> Self {
         Self {
             face: ButtonFace {
                 label,
                 icon: None,
+                has_chevron: false,
                 variant,
                 enabled: false,
             },
@@ -93,6 +119,8 @@ fn link_face(rect: Rect, theme: &Theme) -> Rect {
 struct ButtonFace {
     label: String,
     icon: Option<Glyph>,
+    /// See [`Button::chevron`].
+    has_chevron: bool,
     variant: ButtonVariant,
     enabled: bool,
 }
@@ -146,16 +174,34 @@ impl ButtonFace {
 
     /// Returns the width of the icon and the gap after it.
     fn icon_width(&self, theme: &Theme) -> f32 {
-        self.icon
-            .map_or(0.0, |_| theme.metrics.icon_size + theme.spacing.s)
+        let gap = if self.label.is_empty() {
+            0.0
+        } else {
+            theme.spacing.s
+        };
+        self.icon.map_or(0.0, |_| theme.metrics.icon_size + gap)
+    }
+
+    /// Returns the width of the arrow and the gap before it.
+    const fn chevron_width(&self, theme: &Theme) -> f32 {
+        if self.has_chevron {
+            theme.spacing.s + theme.metrics.icon_size
+        } else {
+            0.0
+        }
     }
 }
 
 impl Draw for ButtonFace {
     fn measure(&self, _available: Size, text: &mut dyn TextMeasure, theme: &Theme) -> Size {
+        if self.label.is_empty() {
+            let side = theme.metrics.control_height;
+            return Size::new(side, side);
+        }
         let style = self.text_style(theme);
         let label = text.measure_text(&self.label, &style, f32::INFINITY);
-        let width = label.width + self.icon_width(theme) + 2.0 * self.padding(theme);
+        let signs = self.icon_width(theme) + self.chevron_width(theme);
+        let width = label.width + signs + 2.0 * self.padding(theme);
         let height = match self.variant {
             ButtonVariant::Link => label.height,
             ButtonVariant::Primary | ButtonVariant::Secondary => theme.metrics.control_height,
@@ -166,20 +212,28 @@ impl Draw for ButtonFace {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         self.paint_face(rect, canvas, theme, state);
 
-        // Icon and label are centred together as one block.
+        // Icon, label and arrow are centred together as one block.
         let style = self.text_style(theme);
         let label_width = canvas
             .measure_text(&self.label, &style, f32::INFINITY)
             .width;
-        let content_width = self.icon_width(theme) + label_width;
+        let content_width = self.icon_width(theme) + label_width + self.chevron_width(theme);
         let (_, content) = rect.split_left((rect.width - content_width) / 2.0);
         let (icon_area, label_area) = content.split_left(self.icon_width(theme));
         if let Some(glyph) = self.icon {
             let (icon_rect, _) = icon_area.split_left(theme.metrics.icon_size);
             canvas.icon(glyph, icon_rect, theme.metrics.icon_size, style.color);
         }
-        let (label_rect, _) = label_area.split_left(label_width);
-        canvas.text(&self.label, label_rect, &style.aligned(TextAlign::Center));
+        let (label_rect, after) = label_area.split_left(label_width);
+        if !self.label.is_empty() {
+            canvas.text(&self.label, label_rect, &style.aligned(TextAlign::Center));
+        }
+        if self.has_chevron {
+            let size = theme.metrics.icon_size;
+            let (_, arrow) = after.split_left(theme.spacing.s);
+            let (arrow, _) = arrow.split_left(size);
+            canvas.icon(Glyph::CHEVRON_DOWN, arrow, size, style.color);
+        }
     }
 
     fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
@@ -375,5 +429,42 @@ mod tests {
             icon_size.width - plain_size.width,
             theme.metrics.icon_size + theme.spacing.s
         );
+    }
+
+    #[test]
+    fn button_square_shows_only_its_glyph_in_the_middle() {
+        let element: Element<u8> = Button::square(Glyph::MORE).on_click(1).into();
+        let size = measure(&element);
+        assert_eq!((size.width, size.height), (32.0, 32.0));
+
+        let (_, canvas) = render(element, size, None);
+
+        assert_eq!(canvas.texts(), Vec::<&str>::new());
+        let icons = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::Icon {
+                glyph, rect, size, ..
+            } => Some((*glyph, rect.center(), *size)),
+            _ => None,
+        });
+        let middle = Point::new(16.0, 16.0);
+        assert_eq!(icons.collect::<Vec<_>>(), [(Glyph::MORE, middle, 16.0)]);
+    }
+
+    #[test]
+    fn button_chevron_stands_after_the_label_inside_the_padding() {
+        let theme = Theme::dark();
+        let element: Element<u8> = Button::secondary("Profile 4").chevron().on_click(1).into();
+        let size = measure(&element);
+
+        let (_, canvas) = render(element, size, None);
+
+        let mut places = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::Text { rect, .. } | DrawCall::Icon { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        let (label, arrow) = (places.next().unwrap(), places.next().unwrap());
+        assert_eq!(label.x, theme.metrics.control_padding);
+        assert_eq!(arrow.x, label.right() + theme.spacing.s);
+        assert_eq!(arrow.right(), size.width - theme.metrics.control_padding);
     }
 }

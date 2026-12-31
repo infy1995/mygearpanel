@@ -770,6 +770,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .interaction
             .pressed
             .and_then(|id| self.root.identity(id));
+        let left_menu = self.focused.and_then(|id| self.root.menu_owner_of(id));
+        let left_menu = left_menu.map(|owner| self.root.identity(owner.id()));
+        let was_in_menu = self.is_pressing_in_menu();
         let movements = self.root.movements();
         self.root = (self.view)(&self.model);
         self.longest_raw_keys = longest_raw_keys(&self.root);
@@ -791,14 +794,21 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         // the mouse, until `settle` knows better, or its preview would start anew.
         let before = self.focused;
         self.focused = focus.and_then(|identity| self.root.find_identity(identity));
+        if let Some(owner) = left_menu {
+            self.keep_focus_near_menu(owner);
+        }
         self.interaction.hovered = hovered.and_then(|identity| self.root.find_identity(identity));
         self.show_picture();
         // So does a press, or a drag would end when something appears before
         // it. `settle` checks an element without a key by its place.
+        let mut is_lost = false;
         if let Some(id) = pressed.and_then(|identity| self.root.find_identity(identity)) {
             self.interaction.pressed = Some(id);
             self.interaction.drag = self.interaction.drag.map(|(_, fraction)| (id, fraction));
             self.interaction.area = self.interaction.area.map(|(_, area)| (id, area));
+        } else {
+            // In a menu another item may have the place and the number of the one that went.
+            is_lost = was_in_menu || self.is_pressing_in_menu();
         }
         // Typed digits move with their field, which has the focus.
         self.interaction.draft = self
@@ -806,7 +816,26 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             .draft
             .filter(|&(id, _)| Some(id) == before)
             .and_then(|(_, draft)| Some((self.focused?, draft)));
+        if is_lost {
+            self.cancel_press(text);
+        }
         self.settle(text);
+    }
+
+    /// Returns whether the mouse button went down on something in the open menu.
+    fn is_pressing_in_menu(&self) -> bool {
+        let pressed = self.interaction.pressed;
+        pressed.is_some_and(|id| self.root.menu_owner_of(id).is_some())
+    }
+
+    /// Finds the focus, which was in the menu of `owner`, a place if it has none that can be
+    /// clicked: in the open menu, or else on the owner.
+    fn keep_focus_near_menu(&mut self, owner: Option<Identity>) {
+        let clickable = self.root.clickable_ids();
+        if self.focused.is_none_or(|id| !clickable.contains(&id)) {
+            let first = self.root.open_menu().and_then(Element::first_in_menu);
+            self.focused = first.or_else(|| self.root.find_identity(owner?));
+        }
     }
 
     /// Returns the element whose popup opens when the mouse has rested on it for
@@ -1095,8 +1124,15 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             &interaction,
             active,
         );
-        self.paint_focus(canvas);
-        self.root.paint_popup(canvas, &self.theme);
+        let focused = self.shown_focus().and_then(|id| self.root.find(id));
+        let is_in_menu = focused.is_some_and(|element| !self.root.has_inside(element.id()));
+        if !is_in_menu {
+            self.paint_focus(canvas);
+        }
+        self.root.paint_popup(canvas, &self.theme, &interaction);
+        if let Some(element) = focused.filter(|_| is_in_menu) {
+            element.paint_focus(canvas, &self.theme);
+        }
     }
 
     /// Shows the frame of the focus from now on, as the user presses keys; returns
@@ -1111,7 +1147,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.focused.filter(|_| !self.is_ring_hidden)
     }
 
-    /// Paints the ring around the focused element, unless the element is
+    /// Paints the ring around the focused element of the page, unless the element is
     /// scrolled out of its region.
     fn paint_focus(&self, canvas: &mut dyn Canvas) {
         let focused = self.shown_focus();
@@ -1121,7 +1157,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         let regions = self.root.regions();
         let view = regions
             .iter()
-            .find(|region| region.find(id).is_some())
+            .find(|region| region.has_inside(id))
             .and_then(|region| region.scroll_view());
         if view.is_some_and(|view| element.rect().intersection(view).is_none()) {
             return;
@@ -1147,11 +1183,22 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Closes the open popup; returns whether there was one.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, if the message of its element leaves it open.
     fn close_popup(&mut self, text: &mut dyn TextMeasure) -> bool {
         let Some(id) = self.root.popup_owner().map(Element::id) else {
             return false;
         };
+        let identity = self.root.identity(id);
         self.click(id, text);
+        let owner = self.root.popup_owner().map(Element::id);
+        let is_open = owner.is_some_and(|owner| self.root.identity(owner) == identity);
+        debug_assert!(
+            identity.is_none() || !is_open,
+            "the message of an element leaves its popup open"
+        );
         true
     }
 
@@ -1170,7 +1217,12 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         let element = self.root.find(id);
         if !element.is_some_and(Element::does_leave_focus_near) {
             let place = self.content_rect(id);
+            let had_menu = self.root.popup_owner().is_some_and(Element::has_menu);
             self.click(id, text);
+            if !had_menu && self.root.popup_owner().is_some_and(Element::has_menu) {
+                self.enter_menu(text);
+                return;
+            }
             // What was clicked may stand elsewhere now, below more or fewer things.
             let now = self.focused.and_then(|id| self.content_rect(id));
             if now.is_some() && now != place {
@@ -1193,6 +1245,15 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 .find(|id| clickable.contains(id));
             self.reveal_focus(text);
         }
+    }
+
+    /// Gives the focus to the menu that a key just opened.
+    fn enter_menu(&mut self, text: &mut dyn TextMeasure) {
+        // The button may be scrolled out of view, and the menu lies beside it.
+        self.focused = self.root.popup_owner().map(Element::id);
+        self.reveal_focus(text);
+        let first = self.root.open_menu().and_then(Element::first_in_menu);
+        self.focused = first.or(self.focused);
     }
 
     /// Returns where element `id` is in the content, ignoring scrolling.
@@ -1606,15 +1667,72 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         true
     }
 
-    /// Returns whether the focused element takes only the first press of `key`,
-    /// which changes its value. A part is never picked and dropped again by a held key.
+    /// Returns whether only the first press of `key` counts: for the focused element, whose
+    /// value it changes, or everywhere. A part is never picked and dropped again by a held key,
+    /// and one that is held since before a menu or a question came answers nothing there.
+    /// Escape goes one step back for each press, so one that closed a popup does not leave the
+    /// page too.
     fn ignores_repeat(&self, key: Key) -> bool {
+        if key == Key::Escape {
+            return true;
+        }
         let focused = self.focused.and_then(|id| self.root.find(id));
         let is_click = matches!(key, Key::Activate | Key::Space);
+        if self.root.open_menu().is_some() {
+            return is_click;
+        }
         let changes_value = key.adjust().is_some() || is_click;
         focused.is_some_and(|element| {
             changes_value && element.is_once_per_press() || is_click && element.has_parts()
         })
+    }
+
+    /// Handles a key while a menu is open ([`Element::popup_takes_input`]), which has all of
+    /// them; returns whether something changed. `None` without a menu, and for a click on its
+    /// button, which closes it as everywhere.
+    fn handle_menu_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> Option<bool> {
+        let menu = self.root.open_menu()?;
+        let owner = self.root.popup_owner();
+        let is_question = owner.is_some_and(Element::has_question);
+        let owner = owner.map(Element::id);
+        let ids = menu.clickable_ids();
+        let current = self.focused.filter(|id| ids.contains(id));
+        // The answers to a question stand side by side.
+        let key = match key {
+            Key::Left if is_question => Key::Up,
+            Key::Right if is_question => Key::Down,
+            _ => key,
+        };
+        let next = match key {
+            Key::Escape => {
+                self.close_popup(text);
+                return Some(true);
+            }
+            Key::Tab | Key::BackTab => {
+                self.focused = owner;
+                self.close_popup(text);
+                return Some(self.move_focus(key == Key::BackTab, text));
+            }
+            Key::Activate | Key::Space if current.is_none() && self.focused == owner => {
+                return None;
+            }
+            // Opened by the mouse, nothing has the focus and nothing is clicked.
+            Key::Activate | Key::Space => {
+                if let Some(id) = current {
+                    self.click_with_key(id, text);
+                }
+                return Some(current.is_some());
+            }
+            Key::Up | Key::Down if current.is_none() => menu.first_in_menu(),
+            Key::Up | Key::Down => next_focus(&ids, current, key == Key::Up),
+            Key::Home => ids.first().copied(),
+            Key::End => ids.last().copied(),
+            Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Backspace => {
+                return Some(false);
+            }
+        };
+        self.focused = next.or(self.focused);
+        Some(true)
     }
 
     fn handle_key(&mut self, key: Key, text: &mut dyn TextMeasure) -> bool {
@@ -1629,6 +1747,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             if key.adjust().is_some() || is_click || key == Key::Backspace {
                 return false;
             }
+        }
+        if let Some(is_changed) = self.handle_menu_key(key, text) {
+            return is_changed;
         }
         if matches!(key, Key::Escape | Key::Tab | Key::BackTab) {
             let had_popup = self.close_popup(text) | self.end_hint();
@@ -1711,13 +1832,16 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Returns the number of the scrolling region that element `id` moves
-    /// with, if any: its place in [`Program::scrolls`].
+    /// with, if any: its place in [`Program::scrolls`]. What is in a menu moves with none.
     fn region_of(&self, id: WidgetId) -> Option<usize> {
+        if self.root.menu_owner_of(id).is_some() {
+            return None;
+        }
         let regions = self.root.regions();
         if regions.is_empty() {
             return Some(0);
         }
-        regions.iter().position(|region| region.find(id).is_some())
+        regions.iter().position(|region| region.has_inside(id))
     }
 
     /// Returns the number of the scrolling region under the mouse, if any.
@@ -1830,6 +1954,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// after a layout, and finds the hovered element again.
     fn settle(&mut self, text: &mut dyn TextMeasure) {
         let clickable = self.root.clickable_ids();
+        let menu = self.focused.and_then(|id| self.root.menu_owner_of(id));
+        if let Some(owner) = menu.map(|owner| self.root.identity(owner.id())) {
+            // It is hidden while its button is out of view.
+            self.keep_focus_near_menu(owner);
+        }
         self.focused = self.focused.filter(|id| clickable.contains(id));
         // Typed digits stay only while their field keeps the focus.
         let kept = self
@@ -1964,7 +2093,7 @@ pub fn paint_root<Msg>(
     interaction: &Interaction,
 ) {
     paint_page(root, viewport, canvas, theme, interaction, None);
-    root.paint_popup(canvas, theme);
+    root.paint_popup(canvas, theme, interaction);
 }
 
 /// Paints the window background, the tree `root` and its scroll bars, without its
@@ -5367,6 +5496,892 @@ mod tests {
             let width = |bar: ScrollBar| bar.thumb(theme).width;
             assert_eq!([width(edge), width(usual)], [8.0, 12.0]);
             assert_eq!(edge.thumb(theme).right(), 88.0);
+        }
+    }
+
+    /// A menu whose items can be clicked ([`Element::popup_takes_input`]).
+    mod menu {
+        use super::*;
+        use crate::widget::{Button, Menu, MenuItem};
+
+        /// What the menu shows.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Shown {
+            Closed,
+            List,
+            Question,
+        }
+
+        /// What of the page scrolls.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum Scrolling {
+            /// All of it, without a region.
+            Page,
+            /// All of it, in a region.
+            Region,
+            /// Only what is below the button of the menu, in a region.
+            Below,
+        }
+
+        const EVERY_SCROLLING: [Scrolling; 3] =
+            [Scrolling::Page, Scrolling::Region, Scrolling::Below];
+
+        #[derive(Debug, Clone)]
+        struct Page {
+            shown: Shown,
+            is_enabled: bool,
+            items: Vec<(&'static str, bool)>,
+            chosen: &'static str,
+            scrolling: Scrolling,
+            /// What the question is about.
+            subject: u8,
+            /// Every message that did something.
+            sent: Vec<&'static str>,
+        }
+
+        impl Default for Page {
+            fn default() -> Self {
+                Self {
+                    shown: Shown::Closed,
+                    is_enabled: true,
+                    items: vec![
+                        ("one", true),
+                        ("two", false),
+                        ("three", true),
+                        ("add", true),
+                        ("delete", true),
+                    ],
+                    chosen: "three",
+                    scrolling: Scrolling::Page,
+                    subject: 2,
+                    sent: Vec::new(),
+                }
+            }
+        }
+
+        #[derive(Debug, Clone)]
+        enum Act {
+            Toggle,
+            Do(&'static str),
+            Escape,
+            /// The device worker tells something: the page is another one.
+            Report(Box<Page>),
+        }
+
+        type Menus = Program<Page, Act>;
+
+        const WINDOW: Size = Size::new(400.0, 400.0);
+
+        const NOTHING: [&str; 0] = [];
+
+        fn update(page: &mut Page, act: Act) {
+            match act {
+                Act::Toggle if page.shown == Shown::Closed => page.shown = Shown::List,
+                Act::Toggle => page.shown = Shown::Closed,
+                Act::Do("delete") => page.shown = Shown::Question,
+                Act::Do(name) => {
+                    page.sent.push(name);
+                    if name != "below" {
+                        page.shown = Shown::Closed;
+                    }
+                }
+                Act::Escape => page.sent.push("escape"),
+                Act::Report(new) => *page = *new,
+            }
+        }
+
+        fn block(name: &'static str) -> Element<Act> {
+            Element::leaf(Block).key(name).on_click(Act::Do(name))
+        }
+
+        /// The owner of the menu is at x 270 to 302, y 40 to 72, after "before". "below" lies
+        /// under the whole menu, and more of the page below that.
+        fn view(page: &Page) -> Element<Act> {
+            let gap = |height| Element::spacer().height(Length::Fixed(height));
+            let mut menu = Menu::new(
+                Button::square(crate::Glyph::MORE),
+                page.shown != Shown::Closed,
+                Act::Toggle,
+            )
+            .enabled(page.is_enabled);
+            for (index, &(name, is_on)) in page.items.iter().enumerate() {
+                if index == 3 {
+                    menu = menu.line();
+                }
+                let item = MenuItem::new(name, Act::Do(name)).enabled(is_on);
+                menu = menu.item(item.selected(name == page.chosen));
+            }
+            if page.shown == Shown::Question {
+                // "yes" lies on the end of the item "delete" and has the same label: the worst
+                // case.
+                let answer = |label, name| Button::secondary(label).on_click(Act::Do(name));
+                let (keep, act) = (answer("cancel", "no"), answer("delete", "yes"));
+                menu = menu.question(page.subject, gap(130.0), keep, act);
+            }
+            let spacer = Element::spacer().width(Length::Fixed(250.0));
+            let head = vec![
+                gap(40.0),
+                Element::row(vec![block("before"), spacer, menu.into()]),
+            ];
+            let rest = vec![
+                gap(4.0),
+                block("below").height(Length::Fixed(300.0)),
+                gap(600.0),
+            ];
+            let region = |children| {
+                let content = Element::column(children);
+                content.height(Length::Fill).scrollable()
+            };
+            let root = match page.scrolling {
+                Scrolling::Page => Element::column(head.into_iter().chain(rest).collect()),
+                Scrolling::Region => {
+                    Element::column(vec![region(head.into_iter().chain(rest).collect())])
+                }
+                Scrolling::Below => Element::column(vec![Element::column(head), region(rest)]),
+            };
+            root.on_escape(Act::Escape)
+        }
+
+        fn page_program(page: Page) -> (Menus, RecordingCanvas) {
+            let mut text = RecordingCanvas::new();
+            let mut program = Program::new(page, update, view, Theme::dark());
+            program.resize(WINDOW, &mut text);
+            (program, text)
+        }
+
+        const OWNER: Point = Point::new(286.0, 56.0);
+
+        fn mouse(program: &mut Menus, text: &mut RecordingCanvas, point: Point) {
+            // Not the second click of a double click.
+            program.last_press = None;
+            program.handle(InputEvent::PointerPressed(point), text);
+            program.handle(InputEvent::PointerReleased(point), text);
+        }
+
+        fn key(program: &mut Menus, text: &mut RecordingCanvas, key: Key) -> bool {
+            program.handle(InputEvent::Key(key), text)
+        }
+
+        fn by_mouse(page: Page) -> (Menus, RecordingCanvas) {
+            let (mut program, mut text) = page_program(page);
+            mouse(&mut program, &mut text, OWNER);
+            assert_eq!(program.model().shown, Shown::List);
+            (program, text)
+        }
+
+        fn by_key(page: Page) -> (Menus, RecordingCanvas) {
+            let (mut program, mut text) = page_program(page);
+            key(&mut program, &mut text, Key::Tab);
+            key(&mut program, &mut text, Key::Tab);
+            assert_eq!(focused(&program), Some("owner"));
+            key(&mut program, &mut text, Key::Activate);
+            assert_eq!(program.model().shown, Shown::List);
+            (program, text)
+        }
+
+        fn name_of(program: &Menus, id: WidgetId) -> &'static str {
+            match program.root().message(id) {
+                Some(Act::Do(name)) => name,
+                Some(Act::Toggle) => "owner",
+                other => panic!("{other:?}"),
+            }
+        }
+
+        fn focused(program: &Menus) -> Option<&'static str> {
+            program.focused.map(|id| name_of(program, id))
+        }
+
+        fn hit(program: &Menus, point: Point) -> Option<&'static str> {
+            let id = program.root().hit_test(point);
+            id.map(|id| name_of(program, id))
+        }
+
+        /// Returns the middle of the `index`th thing in the menu, also of the line.
+        fn entry(program: &Menus, index: usize) -> Point {
+            let menu = program.root().open_popup().expect("an open menu");
+            menu.children()[index].rect().center()
+        }
+
+        const ONE: usize = 0;
+        const TWO_IS_OFF: usize = 1;
+        const THREE: usize = 2;
+        const LINE: usize = 3;
+        const DELETE: usize = 5;
+
+        /// Is on the item "delete", and on "yes" once the question is there.
+        const DELETE_THEN_YES: Point = Point::new(290.0, 255.0);
+
+        /// Returns the page of `program` with `change`, as a report of the worker.
+        fn report(program: &mut Menus, text: &mut RecordingCanvas, change: impl FnOnce(&mut Page)) {
+            let mut page = program.model().clone();
+            change(&mut page);
+            program.dispatch(Act::Report(Box::new(page)), text);
+        }
+
+        #[test]
+        fn menu_press_on_an_item_leaves_it_open_and_the_release_sends_its_message() {
+            let (mut program, mut text) = by_mouse(Page::default());
+            let three = entry(&program, THREE);
+
+            program.last_press = None;
+            program.handle(InputEvent::PointerPressed(three), &mut text);
+            assert_eq!(program.model().shown, Shown::List);
+            assert_eq!(program.model().sent, NOTHING);
+
+            program.handle(InputEvent::PointerReleased(three), &mut text);
+            assert_eq!(program.model().sent, ["three"]);
+            assert_eq!(program.model().shown, Shown::Closed);
+            assert_eq!(focused(&program), None);
+        }
+
+        #[test]
+        fn menu_release_on_another_item_sends_nothing() {
+            let (mut program, mut text) = by_mouse(Page::default());
+            let (one, three) = (entry(&program, ONE), entry(&program, THREE));
+
+            program.handle(InputEvent::PointerPressed(three), &mut text);
+            program.handle(InputEvent::PointerMoved(one), &mut text);
+            program.handle(InputEvent::PointerReleased(one), &mut text);
+
+            assert_eq!(program.model().sent, NOTHING);
+            assert_eq!(program.model().shown, Shown::List);
+        }
+
+        #[test]
+        fn menu_padding_line_and_item_that_is_off_are_nothing_and_never_the_page_below() {
+            let (mut program, mut text) = by_mouse(Page::default());
+            let menu = program.root().open_popup().unwrap().rect();
+            let places = [
+                Point::new(menu.x + 1.0, menu.center().y),
+                Point::new(menu.center().x, menu.bottom() - 1.0),
+                entry(&program, LINE),
+                entry(&program, TWO_IS_OFF),
+            ];
+
+            for point in places {
+                assert_eq!(hit(&program, point), None, "{point:?}");
+                program.handle(InputEvent::PointerMoved(point), &mut text);
+                assert_eq!(program.cursor(), Cursor::Arrow);
+                mouse(&mut program, &mut text, point);
+                assert_eq!(program.model().shown, Shown::List, "{point:?}");
+            }
+
+            assert_eq!(program.model().sent, NOTHING);
+            mouse(&mut program, &mut text, OWNER);
+            for point in places {
+                assert_eq!(hit(&program, point), Some("below"), "a page is there");
+            }
+        }
+
+        #[test]
+        fn menu_item_shows_the_mouse_and_what_is_below_does_not() {
+            let (mut program, mut text) = by_mouse(Page::default());
+            let one = entry(&program, ONE);
+
+            assert_eq!(hit(&program, one), Some("one"));
+            program.handle(InputEvent::PointerMoved(one), &mut text);
+            assert_eq!(program.cursor(), Cursor::Hand);
+            let colors = program.theme().colors.clone();
+            let fills = |program: &Menus| {
+                let mut canvas = RecordingCanvas::new();
+                program.paint(&mut canvas);
+                canvas.fill_colors()
+            };
+            assert!(fills(&program).contains(&colors.control_hover));
+
+            program.handle(InputEvent::PointerPressed(one), &mut text);
+            assert!(fills(&program).contains(&colors.control_pressed));
+        }
+
+        #[test]
+        fn menu_ring_of_the_focus_is_painted_on_top_of_the_menu() {
+            let (program, _) = by_key(Page::default());
+            let mut canvas = RecordingCanvas::new();
+
+            program.paint(&mut canvas);
+
+            let Some(DrawCall::StrokeRect { rect, stroke, .. }) = canvas.calls().last() else {
+                panic!("the ring comes last");
+            };
+            assert_eq!(stroke.color, program.theme().colors.focus);
+            assert!(rect.contains(entry(&program, THREE)));
+            let white = canvas.calls().iter().filter(|call| {
+                matches!(call, DrawCall::StrokeRect { stroke: other, .. } if other == stroke)
+            });
+            assert_eq!(white.count(), 1);
+        }
+
+        #[test]
+        fn menu_items_are_clickable_controls_but_belong_to_no_region_and_no_other_control() {
+            for scrolling in EVERY_SCROLLING {
+                let (program, _) = by_mouse(Page {
+                    scrolling,
+                    ..Page::default()
+                });
+                let root = program.root();
+                let ids = root.clickable_ids();
+                let names: Vec<_> = ids.iter().map(|&id| name_of(&program, id)).collect();
+                assert_eq!(
+                    names,
+                    ["before", "owner", "below", "one", "three", "add", "delete"]
+                );
+
+                let owner = root.popup_owner().unwrap().id();
+                assert_eq!(root.control_inside(owner), None);
+                for &item in &ids[3..] {
+                    assert_eq!(program.region_of(item), None);
+                    assert_eq!(root.control_around(item), None);
+                    assert!(!root.is_tab_stop(item));
+                    let identity = root.identity(item).expect("a name");
+                    assert_eq!(root.find_identity(identity), Some(item));
+                }
+                assert_eq!(program.region_of(ids[2]), Some(0));
+            }
+        }
+
+        #[test]
+        fn menu_press_outside_closes_it_and_counts() {
+            let (mut program, mut text) = by_mouse(Page::default());
+
+            mouse(&mut program, &mut text, Point::new(50.0, 200.0));
+
+            assert_eq!(program.model().sent, ["below"]);
+            assert_eq!(program.model().shown, Shown::Closed);
+        }
+
+        #[test]
+        fn menu_click_on_its_button_closes_it() {
+            let (mut program, mut text) = by_mouse(Page::default());
+
+            mouse(&mut program, &mut text, OWNER);
+
+            assert_eq!(program.model().shown, Shown::Closed);
+        }
+
+        #[test]
+        fn menu_closes_with_the_wheel_only_if_something_scrolled() {
+            for scrolling in EVERY_SCROLLING {
+                let (mut program, mut text) = by_key(Page {
+                    scrolling,
+                    ..Page::default()
+                });
+                let below = Point::new(50.0, 200.0);
+                program.handle(InputEvent::PointerMoved(below), &mut text);
+
+                program.handle(InputEvent::Wheel { notches: 1.0 }, &mut text);
+                assert_eq!(program.model().shown, Shown::List);
+                assert_eq!(focused(&program), Some("three"));
+
+                // Far enough to take the button out of view, where it scrolls too.
+                program.handle(InputEvent::Wheel { notches: -3.0 }, &mut text);
+                assert_eq!(program.model().shown, Shown::Closed);
+                assert_eq!(focused(&program), Some("owner"));
+            }
+        }
+
+        #[test]
+        fn menu_opened_by_the_mouse_gives_nothing_the_focus() {
+            for confirm in [
+                Key::Activate,
+                Key::Space,
+                Key::Left,
+                Key::Right,
+                Key::PageDown,
+            ] {
+                let (mut program, mut text) = by_mouse(Page::default());
+                assert_eq!(focused(&program), None);
+
+                key(&mut program, &mut text, confirm);
+
+                assert_eq!(focused(&program), None);
+                assert_eq!(program.model().shown, Shown::List);
+                assert_eq!(program.model().sent, NOTHING);
+            }
+            for arrow in [Key::Up, Key::Down] {
+                let (mut program, mut text) = by_mouse(Page::default());
+
+                assert!(key(&mut program, &mut text, arrow));
+
+                assert_eq!(focused(&program), Some("three"), "the marked one");
+                assert!(program.shown_focus().is_some());
+            }
+        }
+
+        #[test]
+        fn menu_opened_by_a_key_gives_the_marked_item_the_focus_or_the_first_that_is_on() {
+            let (program, _) = by_key(Page::default());
+            assert_eq!(focused(&program), Some("three"));
+            assert!(program.shown_focus().is_some());
+
+            for chosen in ["nobody", "two"] {
+                let (program, _) = by_key(Page {
+                    chosen,
+                    ..Page::default()
+                });
+                assert_eq!(focused(&program), Some("one"));
+            }
+        }
+
+        #[test]
+        fn menu_opened_by_a_key_while_its_button_is_out_of_view_comes_into_view() {
+            for scrolling in EVERY_SCROLLING {
+                let (mut program, mut text) = page_program(Page {
+                    scrolling,
+                    ..Page::default()
+                });
+                key(&mut program, &mut text, Key::Tab);
+                key(&mut program, &mut text, Key::Tab);
+                program.scroll_to(0, 200.0, &mut text);
+
+                key(&mut program, &mut text, Key::Space);
+
+                assert_eq!(focused(&program), Some("three"));
+                let menu = program.root().open_popup().expect("an open menu").rect();
+                assert_eq!(
+                    menu.y,
+                    program.root().popup_owner().unwrap().rect().bottom() + 8.0
+                );
+                assert!(menu.y >= 0.0, "{scrolling:?}");
+            }
+        }
+
+        #[test]
+        fn menu_keys_walk_through_the_items_that_are_on() {
+            let (mut program, mut text) = by_key(Page::default());
+            let mut press = |pressed| {
+                assert!(key(&mut program, &mut text, pressed));
+                focused(&program).unwrap()
+            };
+
+            assert_eq!(press(Key::Up), "one", "past the one that is off");
+            assert_eq!(press(Key::Up), "delete", "round the end");
+            assert_eq!(press(Key::Down), "one");
+            assert_eq!(press(Key::Down), "three");
+            assert_eq!(press(Key::Down), "add", "over the line");
+            assert_eq!(press(Key::Home), "one");
+            assert_eq!(press(Key::End), "delete");
+            for other in [
+                Key::Left,
+                Key::Right,
+                Key::PageUp,
+                Key::PageDown,
+                Key::Backspace,
+            ] {
+                assert!(!key(&mut program, &mut text, other));
+                assert_eq!(focused(&program), Some("delete"));
+            }
+            assert_eq!(program.model().shown, Shown::List);
+            assert_eq!(program.scrolls(), [0.0]);
+        }
+
+        #[test]
+        fn menu_home_and_end_go_to_the_ends_also_without_a_focus() {
+            for (pressed, name) in [(Key::Home, "one"), (Key::End, "delete")] {
+                let (mut program, mut text) = by_mouse(Page::default());
+
+                key(&mut program, &mut text, pressed);
+
+                assert_eq!(focused(&program), Some(name));
+            }
+        }
+
+        #[test]
+        fn menu_enter_and_space_click_the_item_and_the_focus_goes_back_to_the_button() {
+            for confirm in [Key::Activate, Key::Space] {
+                let (mut program, mut text) = by_key(Page::default());
+
+                key(&mut program, &mut text, confirm);
+
+                assert_eq!(program.model().sent, ["three"]);
+                assert_eq!(focused(&program), Some("owner"));
+            }
+        }
+
+        #[test]
+        fn menu_escape_closes_it_and_does_nothing_else() {
+            let (mut program, mut text) = by_key(Page::default());
+            assert!(key(&mut program, &mut text, Key::Escape));
+            assert_eq!(program.model().shown, Shown::Closed);
+            assert_eq!(focused(&program), Some("owner"));
+
+            let (mut program, mut text) = by_mouse(Page::default());
+            assert!(key(&mut program, &mut text, Key::Escape));
+            assert_eq!(program.model().shown, Shown::Closed);
+            assert_eq!(focused(&program), None);
+            assert_eq!(program.model().sent, NOTHING, "the page stays");
+        }
+
+        #[test]
+        fn menu_tab_closes_it_and_goes_on_from_the_button() {
+            for (pressed, name) in [(Key::Tab, "below"), (Key::BackTab, "before")] {
+                for open in [by_key, by_mouse] {
+                    for shown in [Shown::List, Shown::Question] {
+                        let (mut program, mut text) = open(Page::default());
+                        report(&mut program, &mut text, |page| page.shown = shown);
+
+                        key(&mut program, &mut text, pressed);
+
+                        assert_eq!(program.model().shown, Shown::Closed);
+                        assert_eq!(focused(&program), Some(name));
+                        assert_eq!(program.model().sent, NOTHING);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn menu_whose_focused_item_goes_or_is_off_gives_the_focus_to_the_marked_one() {
+            let gone: fn(&mut Page) = |page| page.items.retain(|item| item.0 != "add");
+            let off: fn(&mut Page) = |page| page.items[3].1 = false;
+            let renamed: fn(&mut Page) = |page| page.items[3].0 = "add another";
+            for change in [gone, off, renamed] {
+                for (chosen, expected) in [("three", "three"), ("two", "one")] {
+                    let (mut program, mut text) = by_key(Page {
+                        chosen,
+                        ..Page::default()
+                    });
+                    key(&mut program, &mut text, Key::End);
+                    key(&mut program, &mut text, Key::Up);
+                    assert_eq!(focused(&program), Some("add"));
+
+                    report(&mut program, &mut text, change);
+
+                    assert_eq!(focused(&program), Some(expected));
+                }
+            }
+        }
+
+        #[test]
+        fn menu_keeps_the_focus_and_the_mouse_when_the_page_is_built_again() {
+            let (mut program, mut text) = by_key(Page::default());
+            key(&mut program, &mut text, Key::End);
+
+            report(&mut program, &mut text, |page| {
+                page.items.insert(0, ("zero", true));
+            });
+            assert_eq!(focused(&program), Some("delete"));
+
+            let (mut program, mut text) = by_mouse(Page::default());
+            report(&mut program, &mut text, |_| {});
+            assert_eq!(focused(&program), None, "it was not opened by a key");
+            assert_eq!(program.model().shown, Shown::List);
+        }
+
+        #[test]
+        fn menu_without_anything_on_leaves_the_focus_on_its_button() {
+            let nothing_on = || {
+                let mut page = Page::default();
+                page.items.iter_mut().for_each(|item| item.1 = false);
+                page
+            };
+            let (mut program, mut text) = by_key(nothing_on());
+            assert_eq!(focused(&program), Some("owner"));
+            key(&mut program, &mut text, Key::Down);
+            assert_eq!(focused(&program), Some("owner"));
+            key(&mut program, &mut text, Key::Activate);
+            assert_eq!(program.model().shown, Shown::Closed);
+
+            let (mut program, mut text) = by_key(Page::default());
+            report(&mut program, &mut text, |page| {
+                page.items = nothing_on().items;
+            });
+            assert_eq!(focused(&program), Some("owner"));
+        }
+
+        #[test]
+        fn menu_closed_by_the_model_gives_the_focus_back_to_its_button() {
+            for shown in [Shown::List, Shown::Question] {
+                let (mut program, mut text) = by_key(Page::default());
+                report(&mut program, &mut text, |page| page.shown = shown);
+
+                report(&mut program, &mut text, |page| page.shown = Shown::Closed);
+                assert_eq!(focused(&program), Some("owner"));
+            }
+
+            let (mut program, mut text) = by_key(Page::default());
+            report(&mut program, &mut text, |page| {
+                page.shown = Shown::Closed;
+                page.is_enabled = false;
+            });
+            assert_eq!(focused(&program), None, "nothing else gets it");
+        }
+
+        #[test]
+        fn menu_question_begins_with_the_answer_that_is_marked() {
+            let (mut program, mut text) = by_key(Page::default());
+            key(&mut program, &mut text, Key::End);
+            key(&mut program, &mut text, Key::Activate);
+            assert_eq!(program.model().shown, Shown::Question);
+            assert_eq!(focused(&program), Some("no"));
+            key(&mut program, &mut text, Key::Activate);
+            assert_eq!(program.model().sent, ["no"], "Enter twice deletes nothing");
+            assert_eq!(focused(&program), Some("owner"));
+
+            let (mut program, mut text) = by_mouse(Page::default());
+            let delete = entry(&program, DELETE);
+            mouse(&mut program, &mut text, delete);
+            assert_eq!(program.model().shown, Shown::Question);
+            assert_eq!(focused(&program), None);
+            key(&mut program, &mut text, Key::Activate);
+            assert_eq!(program.model().sent, NOTHING);
+            key(&mut program, &mut text, Key::Down);
+            assert_eq!(focused(&program), Some("no"));
+        }
+
+        #[test]
+        fn menu_held_enter_or_space_clicks_nothing_more() {
+            for confirm in [Key::Activate, Key::Space] {
+                let (mut program, mut text) = by_key(Page::default());
+                let mut hold = |program: &mut Menus| {
+                    for _ in 0..3 {
+                        program.handle(InputEvent::KeyRepeat(confirm), &mut text);
+                    }
+                };
+
+                hold(&mut program);
+                assert_eq!(program.model().shown, Shown::List);
+                assert_eq!(program.model().sent, NOTHING);
+
+                program.handle(InputEvent::Key(Key::End), &mut RecordingCanvas::new());
+                program.handle(InputEvent::Key(confirm), &mut RecordingCanvas::new());
+                hold(&mut program);
+                assert_eq!(program.model().shown, Shown::Question);
+
+                // Not even on the dangerous answer, and not on the button afterwards.
+                program.handle(InputEvent::Key(Key::End), &mut RecordingCanvas::new());
+                assert_eq!(focused(&program), Some("yes"));
+                hold(&mut program);
+                assert_eq!(program.model().sent, NOTHING);
+                program.handle(InputEvent::Key(confirm), &mut RecordingCanvas::new());
+                hold(&mut program);
+                assert_eq!(program.model().sent, ["yes"]);
+                assert_eq!(program.model().shown, Shown::Closed);
+            }
+        }
+
+        #[test]
+        fn menu_held_arrow_goes_on() {
+            let (mut program, mut text) = by_key(Page::default());
+
+            program.handle(InputEvent::KeyRepeat(Key::Down), &mut text);
+            program.handle(InputEvent::KeyRepeat(Key::Down), &mut text);
+
+            assert_eq!(focused(&program), Some("delete"));
+        }
+
+        #[test]
+        fn menu_second_click_of_a_double_click_does_not_answer_the_question() {
+            let (mut program, mut text) = by_mouse(Page::default());
+            let delete = DELETE_THEN_YES;
+            assert_eq!(hit(&program, delete), Some("delete"));
+            mouse(&mut program, &mut text, delete);
+            assert_eq!(hit(&program, delete), Some("yes"), "right under the mouse");
+
+            for _ in 0..3 {
+                click_quickly(&mut program, &mut text, delete);
+            }
+            assert_eq!(program.model().shown, Shown::Question);
+            assert_eq!(program.model().sent, NOTHING);
+
+            program.catch_up(Duration::from_secs(10));
+            click_quickly(&mut program, &mut text, delete);
+            assert_eq!(program.model().sent, ["yes"], "after a pause it is meant");
+        }
+
+        #[test]
+        fn menu_second_click_of_a_double_click_on_an_item_does_not_reach_the_page_below() {
+            let (mut program, mut text) = by_mouse(Page::default());
+            let three = entry(&program, THREE);
+
+            program.last_press = None;
+            click_quickly(&mut program, &mut text, three);
+            click_quickly(&mut program, &mut text, three);
+
+            assert_eq!(hit(&program, three), Some("below"));
+            assert_eq!(program.model().sent, ["three"]);
+        }
+
+        fn click_quickly(program: &mut Menus, text: &mut RecordingCanvas, point: Point) {
+            program.handle(InputEvent::PointerPressed(point), text);
+            program.handle(InputEvent::PointerReleased(point), text);
+        }
+
+        #[test]
+        fn menu_built_again_while_the_mouse_is_down_clicks_only_what_was_pressed() {
+            let same: fn(&mut Page) = |_| {};
+            let renamed: fn(&mut Page) = |page| page.items[4].0 = "delete another";
+            let off: fn(&mut Page) = |page| page.items[4].1 = false;
+            let moved: fn(&mut Page) = |page| page.items.insert(0, ("zero", true));
+            let question: fn(&mut Page) = |page| page.shown = Shown::Question;
+            let closed: fn(&mut Page) = |page| page.shown = Shown::Closed;
+            for (name, change, shown) in [
+                ("same", same, Shown::Question),
+                ("renamed", renamed, Shown::List),
+                ("off", off, Shown::List),
+                ("moved", moved, Shown::List),
+                ("question", question, Shown::Question),
+                ("closed", closed, Shown::Closed),
+            ] {
+                let (mut program, mut text) = by_mouse(Page::default());
+                let delete = DELETE_THEN_YES;
+                assert_eq!(hit(&program, delete), Some("delete"));
+                program.last_press = None;
+                program.handle(InputEvent::PointerPressed(delete), &mut text);
+
+                report(&mut program, &mut text, change);
+                program.handle(InputEvent::PointerReleased(delete), &mut text);
+
+                assert_eq!(program.model().shown, shown, "{name}");
+                assert_eq!(program.model().sent, NOTHING, "{name}");
+            }
+        }
+
+        #[test]
+        fn menu_question_about_something_else_takes_no_answer_to_the_one_before() {
+            let question = || Page {
+                shown: Shown::Question,
+                ..Page::default()
+            };
+            let (mut program, mut text) = page_program(question());
+            let yes = DELETE_THEN_YES;
+            assert_eq!(hit(&program, yes), Some("yes"));
+
+            program.handle(InputEvent::PointerPressed(yes), &mut text);
+            report(&mut program, &mut text, |page| page.subject = 3);
+            program.handle(InputEvent::PointerReleased(yes), &mut text);
+            assert_eq!(program.model().sent, NOTHING);
+
+            program.last_press = None;
+            program.handle(InputEvent::PointerPressed(yes), &mut text);
+            program.handle(InputEvent::PointerMoved(OWNER), &mut text);
+            program.handle(InputEvent::PointerReleased(OWNER), &mut text);
+            report(&mut program, &mut text, |page| page.subject = 4);
+            click_quickly(&mut program, &mut text, yes);
+            assert_eq!(program.model().sent, NOTHING, "a double click");
+
+            key(&mut program, &mut text, Key::End);
+            assert_eq!(focused(&program), Some("yes"));
+            report(&mut program, &mut text, |page| page.subject = 5);
+            assert_eq!(focused(&program), Some("no"));
+        }
+
+        #[test]
+        fn menu_question_takes_left_and_right_as_up_and_down() {
+            for (pressed, held) in [
+                (Key::Left, false),
+                (Key::Right, false),
+                (Key::Up, false),
+                (Key::Down, false),
+                (Key::Right, true),
+            ] {
+                let (mut program, mut text) = by_mouse(Page::default());
+                report(&mut program, &mut text, |page| page.shown = Shown::Question);
+                let event = if held {
+                    InputEvent::KeyRepeat(pressed)
+                } else {
+                    InputEvent::Key(pressed)
+                };
+
+                for name in ["no", "yes", "no"] {
+                    assert!(program.handle(event, &mut text));
+                    assert_eq!(focused(&program), Some(name), "{pressed:?}");
+                }
+                assert_eq!(program.model().sent, NOTHING);
+            }
+        }
+
+        #[test]
+        fn held_escape_closes_the_menu_and_then_nothing_of_the_page() {
+            let (mut program, mut text) = by_key(Page::default());
+
+            key(&mut program, &mut text, Key::Escape);
+            for _ in 0..3 {
+                program.handle(InputEvent::KeyRepeat(Key::Escape), &mut text);
+            }
+            assert_eq!(program.model().shown, Shown::Closed);
+            assert_eq!(program.model().sent, NOTHING);
+
+            key(&mut program, &mut text, Key::Escape);
+            program.handle(InputEvent::KeyRepeat(Key::Escape), &mut text);
+            assert_eq!(program.model().sent, ["escape"], "a new press counts once");
+        }
+
+        #[test]
+        #[cfg(debug_assertions)]
+        #[should_panic(expected = "leaves its popup open")]
+        fn popup_whose_message_does_not_close_it_panics() {
+            let mut text = RecordingCanvas::new();
+            let view = |_: &Page| block("below").popup(Element::leaf(Block));
+            let mut program = Program::new(Page::default(), update, view, Theme::dark());
+            program.resize(WINDOW, &mut text);
+
+            program.handle(InputEvent::Key(Key::Escape), &mut text);
+        }
+
+        #[test]
+        fn menu_opened_while_the_mouse_is_down_on_the_page_gets_no_click() {
+            let (mut program, mut text) = page_program(Page::default());
+            let point = Point::new(200.0, 200.0);
+            program.handle(InputEvent::PointerPressed(point), &mut text);
+            assert_eq!(hit(&program, point), Some("below"));
+
+            report(&mut program, &mut text, |page| page.shown = Shown::List);
+            program.handle(InputEvent::PointerReleased(point), &mut text);
+
+            assert_eq!(program.model().sent, NOTHING);
+        }
+
+        #[test]
+        fn menu_is_the_only_popup_while_the_mouse_rests_on_something_with_a_hint() {
+            let mut text = RecordingCanvas::new();
+            let view = |page: &Page| {
+                let hint = || Element::leaf(Block).width(Length::Fixed(77.0));
+                let sign = block("sign").popup_on_hover(hint, false);
+                Element::column(vec![Element::row(vec![sign]), view(page)])
+            };
+            let mut program = Program::new(Page::default(), update, view, Theme::dark());
+            program.resize(WINDOW, &mut text);
+            for _ in 0..3 {
+                key(&mut program, &mut text, Key::Tab);
+            }
+            key(&mut program, &mut text, Key::Activate);
+            let menu = program.root().open_popup().expect("the menu").rect();
+
+            program.handle(InputEvent::PointerMoved(Point::new(10.0, 10.0)), &mut text);
+            assert!(program.awaited_hint().is_some());
+            program.open_hint(&mut text);
+
+            assert_eq!(program.root().open_popup().unwrap().rect(), menu);
+            let mut canvas = RecordingCanvas::new();
+            program.paint(&mut canvas);
+            let is_hint = |call: &&DrawCall| matches!(call, DrawCall::FillRect { rect, .. } if (rect.width - 77.0).abs() < 0.5);
+            assert_eq!(canvas.calls().iter().filter(is_hint).count(), 0);
+        }
+
+        #[test]
+        fn menu_whose_button_goes_out_of_view_leaves_it_the_focus() {
+            let (mut program, mut text) = by_key(Page {
+                scrolling: Scrolling::Region,
+                ..Page::default()
+            });
+            let one = entry(&program, ONE);
+            assert_eq!(hit(&program, one), Some("one"));
+
+            program.scroll_to(0, 200.0, &mut text);
+
+            assert!(program.root().open_popup().is_none());
+            assert_eq!(hit(&program, one), Some("below"));
+            assert_eq!(focused(&program), Some("owner"));
+        }
+
+        #[test]
+        fn menu_lies_below_its_button_with_their_right_edges_in_line() {
+            let (program, _) = by_mouse(Page::default());
+
+            let menu = program.root().open_popup().unwrap().rect();
+
+            assert_eq!((menu.right(), menu.y), (302.0, 80.0));
+            assert_eq!(menu.width, 200.0);
         }
     }
 }

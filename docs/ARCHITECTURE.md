@@ -69,7 +69,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
     `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DevicePicture`, `GradientBar`, `HexField`, `Icon`, `KeyCaps`,
-    `Label`, `LevelChart`, `NavItem`, `NumberField`, `PairScene`, `PartMap`, `ProgressBar`,
+    `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
@@ -98,6 +98,21 @@ know nothing about devices, and the drivers know nothing about windows. Only
     rebuild; a picture without a `Program` (`render_to_png`) does not scroll to it.
     `Draw::show_pointed` tells an element whether the user points at its control, so the
     preview on a tile (`Tile::moving`) needs a timer only then.
+    A popup is no child of its element, so walks through `Element::children` do not see it. One
+    that takes input (`Element::popup_takes_input`, the widget `Menu`) is found by
+    `hit_test`, `find`, `find_identity` (its keys count inside that of its element) and
+    `clickable_ids`, but belongs to no region and no control around its element, and is no
+    stop for Tab. `Program` gives it the keys before anything else. After every
+    rebuild a focus that was in it and lost its item goes to the marked one, or to the first that
+    is on; if the menu is closed, to its element. A press on an item holds only while the
+    item with the same key is there, on and in the same place. So the key says what an item
+    or an answer does, and to what. The key of an item is its label (no two in one menu are
+    the same), and an answer often has the label of the item that asked ("Delete"). With
+    equal keys in one scope they would be one control: the focus would stay on it, and a
+    double click would count for both. `Menu::question` therefore gives the question a scope
+    of its own, with its subject in the key, and puts the focus on the harmless answer. Ask
+    only with it, never with a popup built by hand. A held Escape counts once
+    (`Program::ignores_repeat`), so it closes the menu and not the page too.
     A press of the mouse button that is the second one of a double click does nothing
     when another element is under the mouse than for the first one, because the page
     changed (`Program::set_double_click`, with the time and distance of Windows). So

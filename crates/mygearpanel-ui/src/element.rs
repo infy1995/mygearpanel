@@ -610,6 +610,17 @@ enum Density {
     Chosen,
 }
 
+/// What the element is for the keys that move the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// One like the others.
+    Usual,
+    /// See [`Element::skipped_by_tab`].
+    SkippedByTab,
+    /// See [`Element::first_focus`].
+    First,
+}
+
 /// A node of the UI tree; see the module docs.
 pub struct Element<Msg> {
     content: Content<Msg>,
@@ -633,8 +644,7 @@ pub struct Element<Msg> {
     on_escape: Option<Msg>,
     /// See [`Element::popup`].
     popup: Option<Popup<Msg>>,
-    /// See [`Element::skipped_by_tab`].
-    is_skipped_by_tab: bool,
+    stop: Stop,
     /// See [`Element::follow_pointer`].
     follows_pointer: bool,
     /// Width taken from the theme; replaces `width` (see
@@ -664,10 +674,32 @@ struct Popup<Msg> {
     is_open: bool,
     /// Builds the content for the mouse (see [`Element::popup_on_hover`]).
     on_hover: Option<Box<dyn Fn() -> Element<Msg>>>,
-    /// See [`Element::popup_beside`].
-    is_beside: bool,
+    place: PopupPlace,
+    input: PopupInput,
     /// Whether the element it belongs to is in view as of the last layout.
     shown: bool,
+}
+
+/// Which clicks and keys a popup takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PopupInput {
+    /// None: it only explains something.
+    None,
+    /// See [`Element::popup_takes_input`].
+    List,
+    /// See [`Element::popup_asks`].
+    Question,
+}
+
+/// Where a popup lies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PopupPlace {
+    /// Above its element, or below it without room there.
+    Above,
+    /// See [`Element::popup_beside`].
+    Beside,
+    /// Below its element with their right edges in line, or above it without room there.
+    Below,
 }
 
 /// The state of a scrolling region (see [`Element::scrollable`]).
@@ -909,7 +941,8 @@ impl<Msg> Element<Msg> {
 
     /// Returns the clickable element with `content` shown next to it, above
     /// everything else: it takes no room on the page. A page has one popup at
-    /// a time, and nothing in it can be clicked.
+    /// a time, and nothing in it can be clicked, unless it
+    /// [takes input](Self::popup_takes_input).
     ///
     /// Clicking the element again closes it, so its message must be the one
     /// that does. The [`Program`](crate::Program) sends the same message when
@@ -921,7 +954,8 @@ impl<Msg> Element<Msg> {
             content: Some(Box::new(content)),
             is_open: true,
             on_hover: None,
-            is_beside: false,
+            place: PopupPlace::Above,
+            input: PopupInput::None,
             shown: false,
         });
         self
@@ -938,7 +972,8 @@ impl<Msg> Element<Msg> {
             content: is_open.then(|| Box::new(content())),
             is_open,
             on_hover: Some(Box::new(content)),
-            is_beside: false,
+            place: PopupPlace::Above,
+            input: PopupInput::None,
             shown: false,
         });
         self
@@ -950,8 +985,46 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub const fn popup_beside(mut self) -> Self {
         if let Some(popup) = &mut self.popup {
-            popup.is_beside = true;
+            popup.place = PopupPlace::Beside;
         }
+        self
+    }
+
+    /// Returns the element with a popup whose controls can be clicked and reached with the
+    /// keyboard: a menu. It lies below the element, their right edges in line, or above it
+    /// without room there. Has no effect before [`Element::popup`]; use the widget
+    /// [`Menu`](crate::widget::Menu), which keeps the rules for the element and the controls.
+    ///
+    /// The [`Program`](crate::Program) gives such a popup the keys first: the arrow keys, Home
+    /// and End walk through its controls, Enter and Space click, Escape and Tab close it. The
+    /// focus begins there when a key opened it, and goes back to the element when it closes.
+    /// The controls take clicks alone: nothing in it is dragged, typed into or moves.
+    #[must_use]
+    pub const fn popup_takes_input(mut self) -> Self {
+        if let Some(popup) = &mut self.popup {
+            popup.place = PopupPlace::Below;
+            popup.input = PopupInput::List;
+        }
+        self
+    }
+
+    /// Returns the element with a popup that [takes input](Self::popup_takes_input) and whose
+    /// controls are answers side by side: the left and right arrow keys walk through them too.
+    #[must_use]
+    pub(crate) const fn popup_asks(mut self) -> Self {
+        self = self.popup_takes_input();
+        if let Some(popup) = &mut self.popup {
+            popup.input = PopupInput::Question;
+        }
+        self
+    }
+
+    /// Returns the clickable element getting the focus first in a popup that
+    /// [takes input](Self::popup_takes_input). Without one it is the first that can be
+    /// clicked. In a question mark the answer that changes nothing.
+    #[must_use]
+    pub const fn first_focus(mut self) -> Self {
+        self.stop = Stop::First;
         self
     }
 
@@ -960,7 +1033,7 @@ impl<Msg> Element<Msg> {
     /// from there to it, the left one back.
     #[must_use]
     pub fn skipped_by_tab(mut self) -> Self {
-        self.is_skipped_by_tab = true;
+        self.stop = Stop::SkippedByTab;
         self
     }
 
@@ -1486,7 +1559,7 @@ impl<Msg> Element<Msg> {
     /// Does it inside an element that the user points at if `is_pointed`.
     fn show_pointed_in(&mut self, pointed: Pointed, is_pointed: bool) {
         let is_here =
-            |id: &WidgetId| *id == self.id || self.on_click.is_some() && self.find(*id).is_some();
+            |id: &WidgetId| *id == self.id || self.on_click.is_some() && self.has_inside(*id);
         let is_pointed = is_pointed || pointed.iter().flatten().any(is_here);
         match &mut self.content {
             Content::Leaf(draw) => draw.show_pointed(is_pointed),
@@ -1677,7 +1750,7 @@ impl<Msg> Element<Msg> {
                 }
                 let shared = interaction
                     .drag
-                    .filter(|(id, _)| stack.shares_drag && self.find(*id).is_some())
+                    .filter(|(id, _)| stack.shares_drag && self.has_inside(*id))
                     .map(|(_, fraction)| Interaction {
                         shared_drag: Some(fraction),
                         ..*interaction
@@ -1694,9 +1767,12 @@ impl<Msg> Element<Msg> {
     }
 
     /// Paints the popup of the page, if one is open; call it after
-    /// [`Element::paint`] on the root.
-    pub fn paint_popup(&self, canvas: &mut dyn Canvas, theme: &Theme) {
-        if let Some(content) = self.open_popup() {
+    /// [`Element::paint`] on the root. Only one that
+    /// [takes input](Self::popup_takes_input) shows what the user does with it.
+    pub fn paint_popup(&self, canvas: &mut dyn Canvas, theme: &Theme, interaction: &Interaction) {
+        if let Some(menu) = self.open_menu() {
+            menu.paint(canvas, theme, interaction);
+        } else if let Some(content) = self.open_popup() {
             content.paint(canvas, theme, &Interaction::default());
         }
     }
@@ -1715,6 +1791,49 @@ impl<Msg> Element<Msg> {
         self.find_popup(|popup| popup.is_open)
     }
 
+    /// Returns what the open popup of the page shows if it
+    /// [takes input](Self::popup_takes_input) and its element is in view.
+    pub(crate) fn open_menu(&self) -> Option<&Self> {
+        self.popup_owner()?.shown_menu()
+    }
+
+    /// Returns the element whose open popup takes input and has element `id` in it, also
+    /// while neither is in view.
+    pub(crate) fn menu_owner_of(&self, id: WidgetId) -> Option<&Self> {
+        let owner = self.popup_owner()?;
+        let popup = owner
+            .popup
+            .as_ref()
+            .filter(|popup| popup.input != PopupInput::None)?;
+        let content = popup.content.as_deref()?;
+        content.has_inside(id).then_some(owner)
+    }
+
+    /// Returns whether the popup of this element takes input.
+    pub(crate) fn has_menu(&self) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|popup| popup.input != PopupInput::None)
+    }
+
+    /// Returns whether the popup of this element [asks](Self::popup_asks).
+    pub(crate) fn has_question(&self) -> bool {
+        let popup = self.popup.as_ref();
+        popup.is_some_and(|popup| popup.input == PopupInput::Question)
+    }
+
+    /// Returns the control that gets the focus first in this menu: the marked one, or else
+    /// the first that can be clicked.
+    pub(crate) fn first_in_menu(&self) -> Option<WidgetId> {
+        let ids = self.clickable_ids();
+        let is_marked = |id: &WidgetId| {
+            let element = self.find(*id);
+            element.is_some_and(|element| element.stop == Stop::First)
+        };
+        let marked = ids.iter().copied().find(is_marked);
+        marked.or_else(|| ids.first().copied())
+    }
+
     fn find_popup(&self, wanted: fn(&Popup<Msg>) -> bool) -> Option<&Self> {
         if self.popup.as_ref().is_some_and(wanted) {
             return Some(self);
@@ -1727,6 +1846,11 @@ impl<Msg> Element<Msg> {
     fn shown_popup(&self) -> Option<&Self> {
         let popup = self.popup.as_ref()?;
         popup.content.as_deref().filter(|_| popup.shown)
+    }
+
+    /// Returns what the popup of this element shows, if it is in view and takes input.
+    fn shown_menu(&self) -> Option<&Self> {
+        self.shown_popup().filter(|_| self.has_menu())
     }
 
     /// Opens the popup of the element `owner` for the mouse that rests on it, or
@@ -1759,13 +1883,14 @@ impl<Msg> Element<Msg> {
         popup.is_some_and(|popup| popup.on_hover.is_some())
     }
 
-    /// Returns the innermost clickable element at `point`; `None` on the open
-    /// popup, which covers what is below it. One that is only open for the
+    /// Returns the innermost clickable element at `point`. The open popup covers what is
+    /// below it: there it is one of the popup, if that
+    /// [takes input](Self::popup_takes_input), or `None`. A popup that is only open for the
     /// mouse covers nothing: the mouse is no longer on its element there.
     #[must_use]
     pub fn hit_test(&self, point: Point) -> Option<WidgetId> {
         if self.is_under_popup(point) {
-            return None;
+            return self.open_menu()?.hit_test_page(point);
         }
         self.hit_test_page(point)
     }
@@ -1805,13 +1930,26 @@ impl<Msg> Element<Msg> {
             .or_else(|| self.is_interactive().then_some(self.id))
     }
 
-    /// Returns the element numbered `id`.
+    /// Returns the element numbered `id`, also in the open popup if that
+    /// [takes input](Self::popup_takes_input).
     #[must_use]
     pub fn find(&self, id: WidgetId) -> Option<&Self> {
+        self.find_inside(id)
+            .or_else(|| self.open_menu()?.find_inside(id))
+    }
+
+    /// Does it without the popup, which lies in no element around its owner.
+    fn find_inside(&self, id: WidgetId) -> Option<&Self> {
         if self.id == id {
             return Some(self);
         }
-        self.children().iter().find_map(|child| child.find(id))
+        let mut children = self.children().iter();
+        children.find_map(|child| child.find_inside(id))
+    }
+
+    /// Returns whether element `id` is this one or lies in it, and not in a popup.
+    pub(crate) fn has_inside(&self, id: WidgetId) -> bool {
+        self.find_inside(id).is_some()
     }
 
     /// Returns the identity of element `id`; `None` without a key.
@@ -1843,9 +1981,11 @@ impl<Msg> Element<Msg> {
         {
             return Some((self.id, identity));
         }
+        let scope = own.or(scope);
         self.children()
             .iter()
-            .find_map(|child| child.find_keyed(own.or(scope), wanted))
+            .chain(self.shown_menu())
+            .find_map(|child| child.find_keyed(scope, wanted))
     }
 
     /// Returns the element to keep in view (see [`Element::kept_in_view`]) and its
@@ -2008,7 +2148,7 @@ impl<Msg> Element<Msg> {
         let mut children = self.children().iter();
         let inside = children.find_map(|child| child.text_field_around(id));
         inside.or_else(|| {
-            let is_field = self.typed.is_some() && self.find(id).is_some();
+            let is_field = self.typed.is_some() && self.has_inside(id);
             is_field.then_some(self.id)
         })
     }
@@ -2064,26 +2204,33 @@ impl<Msg> Element<Msg> {
     }
 
     /// Returns the numbers of all clickable, adjustable and editable
-    /// elements, in tree order (the order of keyboard focus).
+    /// elements, in tree order (the order of keyboard focus). Those in the open popup
+    /// come last, if it [takes input](Self::popup_takes_input).
     #[must_use]
     pub fn clickable_ids(&self) -> Vec<WidgetId> {
         let mut ids = Vec::new();
         self.collect_clickable(&mut ids);
+        if let Some(menu) = self.open_menu() {
+            menu.collect_clickable(&mut ids);
+        }
         ids
     }
 
     /// Returns whether Tab stops at element `id` (see
-    /// [`Element::skipped_by_tab`]).
+    /// [`Element::skipped_by_tab`]); never in a popup.
     #[must_use]
     pub fn is_tab_stop(&self, id: WidgetId) -> bool {
-        self.find(id)
-            .is_some_and(|element| !element.is_skipped_by_tab)
+        self.find_inside(id)
+            .is_some_and(|element| element.stop != Stop::SkippedByTab)
     }
 
     /// Returns the first control inside the clickable element `id`.
     pub(crate) fn control_inside(&self, id: WidgetId) -> Option<WidgetId> {
-        let element = self.find(id).filter(|element| element.on_click.is_some())?;
-        element.clickable_ids().get(1).copied()
+        let element = self.find_inside(id);
+        let element = element.filter(|element| element.on_click.is_some())?;
+        let mut ids = Vec::new();
+        element.collect_clickable(&mut ids);
+        ids.get(1).copied()
     }
 
     /// Returns the clickable element nearest around the clickable element `id`.
@@ -2093,7 +2240,7 @@ impl<Msg> Element<Msg> {
             return None;
         }
         let mut children = self.children().iter();
-        let child = children.find(|child| child.find(id).is_some())?;
+        let child = children.find(|child| child.has_inside(id))?;
         let around = child.control_around(id);
         around.or_else(|| self.on_click.is_some().then_some(self.id))
     }
@@ -2116,7 +2263,7 @@ impl<Msg> Element<Msg> {
             raw_keys: None,
             on_escape: None,
             popup: None,
-            is_skipped_by_tab: false,
+            stop: Stop::Usual,
             follows_pointer: false,
             width_from_theme: None,
             max_width: None,
@@ -2210,12 +2357,15 @@ impl<Msg> Element<Msg> {
             let margin = theme.spacing.s;
             let room = window.inset(margin, margin);
             let width = theme.metrics.popup_max_width.min(room.width);
-            let size = content.measure(Size::new(width, f32::INFINITY), text, theme);
+            let mut size = content.measure(Size::new(width, f32::INFINITY), text, theme);
             let gap = theme.spacing.xs;
-            let origin = if popup.is_beside {
-                popup_origin_beside(owner, size, window, room, gap)
-            } else {
-                popup_origin(owner, size, room, gap)
+            let origin = match popup.place {
+                PopupPlace::Above => popup_origin(owner, size, room, gap),
+                PopupPlace::Beside => popup_origin_beside(owner, size, window, room, gap),
+                PopupPlace::Below => {
+                    size.width = size.width.max(theme.metrics.menu_min_width).min(width);
+                    popup_origin_below(owner, size, room, theme.spacing.s)
+                }
             };
             let rect = Rect::from_origin_size(origin, size);
             content.layout_with_ids(rect, text, theme, next_id);
@@ -2669,6 +2819,24 @@ fn popup_origin_beside(owner: Rect, size: Size, window: Rect, room: Rect, gap: f
     Point::new(x.max(room.x), y.max(top))
 }
 
+/// Returns where a popup of `size` goes in `room`, `gap` away from its `owner`: below it
+/// with their right edges in line, or above it when there is room only there. Where neither
+/// has room it covers the owner rather than leave the window.
+fn popup_origin_below(owner: Rect, size: Size, room: Rect, gap: f32) -> Point {
+    let below = owner.bottom() + gap;
+    let above = owner.y - gap - size.height;
+    let lowest = room.bottom() - size.height;
+    let y = if below <= lowest {
+        below.max(room.y)
+    } else if above >= room.y {
+        above.min(lowest)
+    } else {
+        lowest.max(room.y)
+    };
+    let x = (owner.right() - size.width).min(room.right() - size.width);
+    Point::new(x.max(room.x), y)
+}
+
 /// An invisible leaf, used by [`Element::spacer`].
 struct Empty;
 
@@ -2839,6 +3007,41 @@ mod tests {
         let right = popup_at(180.0, 60.0).right();
 
         assert!((right - (200.0 - Theme::dark().spacing.s)).abs() < 0.01);
+    }
+
+    /// Returns where a menu with a content of 60 x `height` is in a window of 400 x 300, for
+    /// an owner of 10 x 10 at (`x`, `y`).
+    fn menu_at(x: f32, y: f32, height: f32) -> Rect {
+        let owner = block(10.0, 10.0).on_click(1);
+        let owner = owner.popup(block(60.0, height)).popup_takes_input();
+        let row = Element::row(vec![Element::spacer().width(Length::Fixed(x)), owner])
+            .align(Align::Start);
+        let root = Element::column(vec![Element::spacer().height(Length::Fixed(y)), row]);
+        let root = laid_out(root, Size::new(400.0, 300.0));
+        root.open_popup().expect("an open menu").rect()
+    }
+
+    #[test]
+    fn menu_is_below_its_owner_or_above_only_without_room_there() {
+        assert_eq!(menu_at(300.0, 100.0, 50.0).y, 118.0);
+        // The last place that is 8 away from the edge of the window.
+        assert_eq!(menu_at(300.0, 224.0, 50.0).y, 242.0);
+        assert_eq!(menu_at(300.0, 225.0, 50.0).y, 225.0 - 8.0 - 50.0);
+    }
+
+    #[test]
+    fn menu_has_its_right_edge_in_line_and_is_at_least_as_wide_as_it_should_be() {
+        let menu = menu_at(300.0, 100.0, 50.0);
+
+        assert_eq!((menu.right(), menu.width), (310.0, 200.0));
+    }
+
+    #[test]
+    fn menu_stays_inside_the_window() {
+        assert_eq!(menu_at(50.0, 100.0, 50.0).x, 8.0, "on the left");
+        assert_eq!(menu_at(389.0, 100.0, 50.0).right(), 392.0, "on the right");
+        let high = menu_at(300.0, 150.0, 250.0);
+        assert_eq!((high.y, high.bottom()), (42.0, 292.0), "room on no side");
     }
 
     #[test]

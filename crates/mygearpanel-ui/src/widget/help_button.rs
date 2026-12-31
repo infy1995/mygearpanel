@@ -122,6 +122,7 @@ impl Draw for HelpFace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::element::Interaction;
     use crate::geometry::Point;
     use crate::widget::test_support::{message_at, render};
 
@@ -142,7 +143,7 @@ mod tests {
         let shown = |is_open| {
             let button = HelpButton::new("Why", is_open, 1);
             let (element, mut canvas) = render(button, Size::new(24.0, 24.0), None);
-            element.paint_popup(&mut canvas, &theme);
+            element.paint_popup(&mut canvas, &theme, &Interaction::default());
             canvas.texts().join(", ")
         };
 
