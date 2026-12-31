@@ -31,7 +31,8 @@ pub struct Options {
     /// with `--screenshot`.
     pub tab: usize,
     /// The size of the page in DIPs (`--size <width>x<height>`), instead of
-    /// that of a new window; only with `--screenshot`.
+    /// that of a new window; a large one makes the content larger, as in a
+    /// window; only with `--screenshot`.
     pub size: Option<Size>,
     /// The scale of the screen (`--scale <percent>`), 1.0 for 100 %; only with
     /// `--screenshot`.

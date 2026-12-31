@@ -47,6 +47,7 @@ use mygearpanel_ui::{
     TextMeasure, Theme,
 };
 
+use crate::sizes::{LARGE_WINDOW, LARGEST_WINDOW, WINDOWS, room_in};
 use crate::states::{
     apex_pro, apex_pro_controlled, keyboard_never_read, keyboard_that_sleeps, keyboard_with_light,
     many_mice, mouse, pick_key, sleep_after, steelseries_keyboard,
@@ -69,21 +70,6 @@ mod programmed_keys;
 mod snap_tap;
 mod stored_keys;
 mod stored_macros;
-
-/// The windows in which a page is laid out differently: the smallest, a new one,
-/// one with more room, and a maximized one on a large screen.
-const WINDOWS: [Size; 6] = [
-    WINDOW_MIN_SIZE,
-    WINDOW_SIZE,
-    // Maximized at 125 % on 1920x1080 and at 150 % on 2560x1440.
-    Size::new(1536.0, 784.0),
-    Size::new(1707.0, 880.0),
-    Size::new(1600.0, 900.0),
-    LARGE_WINDOW,
-];
-
-/// A maximized window on a large screen.
-const LARGE_WINDOW: Size = Size::new(2560.0, 1400.0);
 
 /// A keyboard on which a program can run nothing but the lights.
 const LIGHTS_ALONE: ControlCapabilities = ControlCapabilities {
@@ -3584,9 +3570,9 @@ fn controls_of_a_mouse_and_a_headset_never_end_lower_because_the_page_is_wider()
 }
 
 #[test]
-fn keyboard_effects_have_more_columns_and_all_fits_in_a_maximized_window() {
+fn keyboard_effects_have_more_columns_and_fit_in_a_client_area_of_2560x1400() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
-    for (size, columns) in WINDOWS.into_iter().zip([4, 4, 6, 6, 6, 6]) {
+    for (size, columns) in WINDOWS.into_iter().zip([4, 4, 6, 6, 6, 6, 6, 6]) {
         let mut app = app_in(size, &keyboard, true);
         app.click(app.strings().effect);
         app.worker(effects_box::show_all(true));
@@ -3596,12 +3582,15 @@ fn keyboard_effects_have_more_columns_and_all_fits_in_a_maximized_window() {
         let first = signs.iter().filter(|sign| sign.y <= signs[0].y).count();
         assert_eq!(first, columns, "{size:?}");
     }
-    let mut app = app_in(LARGE_WINDOW, &keyboard, true);
-    app.click(app.strings().effect);
-    app.worker(effects_box::show_all(true));
-    let regions = app.program.root().regions();
-    let view = regions.last().unwrap().scroll_view().unwrap();
-    assert!(app.page_height() < view.height);
+    // The first rows; all of them need a client area of 3840x2100.
+    for (size, shows_all) in [(LARGE_WINDOW, false), (LARGEST_WINDOW, true)] {
+        let mut app = app_in(size, &keyboard, true);
+        app.click(app.strings().effect);
+        app.worker(effects_box::show_all(shows_all));
+        let regions = app.program.root().regions();
+        let view = regions.last().unwrap().scroll_view().unwrap();
+        assert!(app.page_height() < view.height, "{size:?}");
+    }
 }
 
 #[test]
@@ -3652,7 +3641,7 @@ fn keyboard_effect_controls_never_end_lower_because_the_page_is_wider() {
 
     for width in (1100..2600_u16).step_by(20) {
         for height in (520..1440_u16).step_by(40) {
-            let size = Size::new(f32::from(width), f32::from(height));
+            let size = room_in(Size::new(f32::from(width), f32::from(height)));
             app.program.resize(size, &mut app.canvas);
             let end = controls_end(&app);
             assert!(end <= normal, "{size:?}: {end} instead of {normal}");

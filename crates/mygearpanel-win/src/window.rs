@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use mygearpanel_ui::element::Identity;
+use mygearpanel_ui::growth::content_dpi;
 use mygearpanel_ui::program::{HINT_DELAY, SMOOTH_PICTURE};
 use mygearpanel_ui::shell::{SessionState, ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
@@ -749,8 +750,8 @@ struct WindowState<Model, Msg> {
     icons: Option<WindowIcons>,
     /// The scale of the screen: for the window itself, its frame and its icons.
     dpi: u32,
-    /// The scale of what the window shows: for the layout, the mouse and the paint. Only
-    /// [`WindowState::resize`] changes it.
+    /// The scale of what the window shows, which a large window makes larger ([`content_dpi`]):
+    /// for the layout, the mouse and the paint. Only [`WindowState::resize`] changes it.
     content_dpi: u32,
     tracking_mouse: bool,
     session: SessionPause,
@@ -1242,6 +1243,11 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         dpi_scale(self.content_dpi)
     }
 
+    /// Returns what counts as a double click on the content.
+    fn double_click(&self) -> DoubleClick {
+        double_click(self.dpi, self.scale())
+    }
+
     /// Converts the client coordinates in `lparam` from pixels to DIPs.
     fn point(&self, lparam: LPARAM) -> Point {
         let [x0, x1, y0, y1, ..] = lparam.0.to_le_bytes();
@@ -1274,8 +1280,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
         if let InputEvent::PointerPressed(_) = event {
             self.program.catch_up(self.started.elapsed());
-            self.program
-                .set_double_click(double_click(self.dpi, self.scale()));
+            self.program.set_double_click(self.double_click());
         }
         if self.program.handle(event, self.painter.text()) {
             invalidate(hwnd);
@@ -1325,12 +1330,32 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     /// `dpi`.
     fn fit(&mut self, hwnd: HWND, dpi: u32, (width, height): (u32, u32)) {
         self.dpi = dpi;
-        self.content_dpi = dpi;
+        // A minimized window has no size and comes back with the one it had.
+        if width > 0 && height > 0 {
+            let scale = dpi_scale(dpi);
+            let client = Size::new(pixels_to_dips(width, scale), pixels_to_dips(height, scale));
+            self.set_content_dpi(hwnd, content_dpi(dpi, client));
+        }
         // The render target follows the new size at the next paint.
         let scale = self.scale();
         let size = Size::new(pixels_to_dips(width, scale), pixels_to_dips(height, scale));
         self.program.resize(size, self.painter.text());
         invalidate(hwnd);
+    }
+
+    /// Takes a new scale of the content. What is under the mouse is another element then,
+    /// so a press ends without a click and nothing is pointed at until the mouse moves.
+    fn set_content_dpi(&mut self, hwnd: HWND, dpi: u32) {
+        if dpi == self.content_dpi {
+            return;
+        }
+        for event in [InputEvent::PointerCancelled, InputEvent::PointerLeft] {
+            self.program.handle(event, self.painter.text());
+        }
+        self.content_dpi = dpi;
+        // The end of a drag may have sent a message.
+        self.follow_raw_keys(hwnd);
+        self.update_shell_if_updated();
     }
 
     /// Moves the window to the rectangle Windows suggests for a new DPI.
@@ -2454,7 +2479,7 @@ mod tests {
         assert!((grown.height * 1.25 - plain.height).abs() < 0.01);
     }
 
-    /// Shows a page of 1000 DIPs in `state` with a button of 100 x 40 DIPs, 30 DIPs from
+    /// Shows a page of 3000 DIPs in `state` with a button of 100 x 40 DIPs, 30 DIPs from
     /// the left and from the top; returns how often it was clicked.
     fn show_button(state: &mut WindowState<(), u8>) -> Rc<Cell<u32>> {
         let clicks = Rc::new(Cell::new(0));
@@ -2473,7 +2498,7 @@ mod tests {
             Element::column(vec![
                 space(30.0),
                 Element::row(vec![space(30.0), button]),
-                space(930.0),
+                space(2930.0),
             ])
             .scrollable()
         };
@@ -2495,8 +2520,9 @@ mod tests {
             let mut state = state.borrow_mut();
             let state = &mut *state;
             let clicks = show_button(state);
-            for dpi in [96, 110, 123] {
-                state.fit(hwnd, dpi, (300, 200));
+            // A small, a large and a very large window on a screen at 100 %.
+            for (client, dpi) in [(SMALL, 96), (LARGE, 110), ((3840, 2100), 123)] {
+                state.fit(hwnd, 96, client);
                 state.paint(hwnd);
                 let scale = state.painter.target_dpi().unwrap() / 96.0;
                 assert_eq!(state.content_dpi, dpi);
@@ -2517,6 +2543,105 @@ mod tests {
                     assert_eq!(clicks.get(), u32::from(hits), "{dpi}, {at:?}");
                 }
             }
+        });
+    }
+
+    /// The client areas of a new window and of one large enough for larger content, in pixels.
+    const SMALL: (u32, u32) = (1100, 760);
+    const LARGE: (u32, u32) = (2560, 1400);
+
+    #[test]
+    fn content_grows_by_the_size_in_dips_of_the_screen_and_keeps_its_scale() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let cases = [
+                (96, LARGE, 110),
+                // Just over the border: smaller once it is divided by the growth.
+                (96, (2200, 1200), 110),
+                (96, (2199, 1200), 96),
+                (144, LARGE, 144),
+                (144, (3840, 2100), 165),
+                (192, (3840, 2100), 192),
+            ];
+            for (dpi, client, content_dpi) in cases {
+                for _ in 0..3 {
+                    state.fit(hwnd, dpi, client);
+                    assert_eq!(state.content_dpi, content_dpi, "{dpi}, {client:?}");
+                    assert_eq!(state.dpi, dpi, "the frame and the icons");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn double_click_has_the_same_area_on_the_screen_in_a_large_window() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            state.fit(hwnd, 96, SMALL);
+            let usual = state.double_click().area.width;
+
+            state.fit(hwnd, 96, LARGE);
+
+            let grown = state.double_click().area.width;
+            assert!(
+                (grown * 110.0 / 96.0 - usual).abs() < 0.01,
+                "{grown}, {usual}"
+            );
+        });
+    }
+
+    #[test]
+    fn window_that_gets_large_keeps_how_far_it_is_scrolled() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            show_button(&mut state);
+            state.fit(hwnd, 96, SMALL);
+            send_mouse(&mut state, hwnd, WM_MOUSEMOVE, (60, 60));
+            state.input(hwnd, InputEvent::Wheel { notches: -3.0 });
+            let scrolled = state.program.scrolls().to_vec();
+            assert!(scrolled[0] > 0.0);
+
+            for client in [LARGE, (3840, 2100), SMALL] {
+                state.fit(hwnd, 96, client);
+
+                assert_eq!(state.program.scrolls(), scrolled, "{client:?}");
+            }
+            assert_eq!(state.content_dpi, 96);
+        });
+    }
+
+    #[test]
+    fn press_ends_without_a_click_when_the_scale_of_the_content_changes() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            for (client, expected) in [((1200, 800), 1), (LARGE, 0)] {
+                let clicks = show_button(state);
+                state.fit(hwnd, 96, SMALL);
+                let on_button = (60, 60);
+                send_mouse(state, hwnd, WM_MOUSEMOVE, on_button);
+                send_mouse(state, hwnd, WM_LBUTTONDOWN, on_button);
+
+                state.fit(hwnd, 96, client);
+
+                let is_pointed_at = state.program.cursor() == Cursor::Hand;
+                assert_eq!(is_pointed_at, expected == 1, "{client:?}");
+                // The button is still there.
+                send_mouse(state, hwnd, WM_LBUTTONUP, on_button);
+                assert_eq!(clicks.get(), expected, "{client:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn minimized_window_keeps_the_scale_of_its_content() {
+        with_shown_window(|hwnd, state, _| {
+            state.borrow_mut().fit(hwnd, 96, LARGE);
+
+            show_as(hwnd, SW_SHOWMINNOACTIVE);
+
+            assert_eq!(client_pixels(hwnd), (0, 0));
+            assert_eq!(state.borrow().content_dpi, 110);
         });
     }
 

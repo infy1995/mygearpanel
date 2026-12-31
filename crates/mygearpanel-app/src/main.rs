@@ -25,7 +25,8 @@
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
 //!   counted from 0,
 //! - `--size <width>x<height>` and `--scale <percent>`: with `--screenshot`,
-//!   the size of the page in DIPs and the scale of the screen,
+//!   the size of the page in DIPs and the scale of the screen; a large size makes
+//!   the content larger, as in a window,
 //! - `--window`: with `--screenshot`, draw only what a window of that size
 //!   shows, with its scroll bars, instead of the whole page,
 //! - `--hidden`: start without a window (the taskbar widgets or the tray
