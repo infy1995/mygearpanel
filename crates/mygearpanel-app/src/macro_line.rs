@@ -2,6 +2,8 @@
 //! drawing of the keys while it is replayed.
 //!
 //! It knows nothing of where the macro is kept, so it is the same for every keyboard.
+//! Both show what was recorded, also of a macro that keeps its keys down until it is
+//! pressed again.
 
 use std::fmt;
 use std::ops::Range;

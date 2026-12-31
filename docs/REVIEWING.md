@@ -102,10 +102,12 @@ checks. Do not repeat them; check that CI ran and passed.
 - **Own code** ([Licensing and other projects](../CONTRIBUTING.md#licensing-and-other-projects)).
   Is there any sign of code copied or translated from another project?
 - **UI and texts** ([UI: reuse elements](../CONTRIBUTING.md#ui-reuse-elements),
-  [Translations](../CONTRIBUTING.md#translations), [DESIGN.md](DESIGN.md)).
+  [Translations](../CONTRIBUTING.md#translations), [DESIGN.md](DESIGN.md),
+  [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md)). Before a change of the UI is judged,
+  read the last two; go through the [checklist](BUILDING_A_PAGE.md#checklist).
   No literal colors, sizes or texts in the app; new widgets have tests and a
   gallery entry; a page of a new device uses the parts of the other devices
-  ([list](ADDING_A_DEVICE.md#11-build-its-pages-from-what-exists)); new states
+  ([list](BUILDING_A_PAGE.md#elements)); new states
   and flows are in `tests/pages`; every text is in every language.
 - **Commits and pull request** ([Commits](../CONTRIBUTING.md#commits),
   [Issues and milestones](../CONTRIBUTING.md#issues-and-milestones)). One

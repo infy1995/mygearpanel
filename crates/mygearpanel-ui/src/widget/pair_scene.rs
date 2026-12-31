@@ -77,7 +77,9 @@ enum Working {
 /// lies in the middle otherwise. A text says the same in words.
 ///
 /// It follows the keys that the user holds ([`PairScene::pressed_by`]), so it shows what
-/// arrives from the keyboard and not what the fingers do. During a replay (see
+/// arrives from the keyboard and not what the fingers do, and needs no message of
+/// the app. The key that works is filled with the accent color, held or in the
+/// example; one that is held in vain is only a little lighter. During a replay (see
 /// [`Element::replay`]) it shows its [example](PairScene::example) instead.
 ///
 /// Give it a key of its own for its pair ([`Element::key`]): the ball then goes on from

@@ -19,9 +19,10 @@ Start with the row that matches what you want to do.
 | learn how SteelSeries Apex keyboards and Arctis Nova 7 headsets work | [protocols/steelseries.md](protocols/steelseries.md) |
 | learn how the settings of a Turtle Beach headset are read and changed | [protocols/turtle-beach.md](protocols/turtle-beach.md) |
 | use the `mygearpanel-cli` command | [CLI.md](CLI.md) |
-| look and layout rules of the UI (colors, text, widgets) | [DESIGN.md](DESIGN.md) |
+| look and layout rules of the UI (colors, text, sizes) | [DESIGN.md](DESIGN.md) |
+| build or change a page, a tab or a setting; find the widget for a need | [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md) |
 | check the running app by hand before a release | [RELEASING.md](RELEASING.md#checks-by-hand) |
-| change the UI | [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements), then [ARCHITECTURE.md](ARCHITECTURE.md) |
+| change the UI | [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md) and [DESIGN.md](DESIGN.md), then [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements) and [ARCHITECTURE.md](ARCHITECTURE.md) |
 | add a translation or a text | [CONTRIBUTING.md](../CONTRIBUTING.md#translations) |
 | write code that fits the project | [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | review a pull request or my own branch | [REVIEWING.md](REVIEWING.md) |

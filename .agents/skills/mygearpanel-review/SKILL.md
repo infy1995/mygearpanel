@@ -11,7 +11,8 @@ against `origin/main`.
 1. Read `docs/REVIEWING.md` (path from the repository root) in full. It holds
    the procedure, the checklist and the form of the report.
 2. Follow it step by step. Open the rule sections it links to for every area
-   the change touches; do not review from memory.
+   the change touches; do not review from memory. For a change of the UI read
+   `docs/BUILDING_A_PAGE.md` and `docs/DESIGN.md`.
 3. Report in the chat in the language the owner uses; everything that goes to
    GitHub is in English. The report has one line for every area of the
    checklist.

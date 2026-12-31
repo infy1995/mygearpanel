@@ -64,6 +64,10 @@ pub struct Readout {
 type ReadAt = Rc<dyn Fn(f32) -> Readout>;
 
 /// A chart of a level over time that takes the full width of its parent.
+///
+/// The line in use has the accent color and an area below it, and is red below the
+/// low level. A charge is green with a bolt. A time without use is thin, grey and
+/// without an area. What is expected is a dashed grey line.
 /// Between two lines nothing is drawn: nobody knows the level there.
 #[derive(Clone)]
 pub struct LevelChart {

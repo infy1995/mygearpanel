@@ -254,12 +254,14 @@ crates/mygearpanel-<vendor>/
   place and a `u16` in another. Convert to wire format only in `encode_*`.
 - **Every device is built like the others.** What devices share goes into shared
   code; what only one has, only that one shows. The parts that exist, for every
-  kind of device: [docs/ADDING_A_DEVICE.md](docs/ADDING_A_DEVICE.md#11-build-its-pages-from-what-exists).
+  kind of device: [docs/BUILDING_A_PAGE.md](docs/BUILDING_A_PAGE.md#elements).
 
 ## UI: reuse elements
 
 Every visual element is built once and reused everywhere. Nothing is drawn
-ad hoc in the app.
+ad hoc in the app. Before a change of the UI read
+[docs/BUILDING_A_PAGE.md](docs/BUILDING_A_PAGE.md) and
+[docs/DESIGN.md](docs/DESIGN.md).
 
 - **Every visual element is a widget in `mygearpanel-ui`** (`src/widget/`, one
   file per widget). A widget is a small builder that turns into an
@@ -289,13 +291,16 @@ ad hoc in the app.
 - **A new element is a new widget file** with tests (at least one paint test
   with `RecordingCanvas` and one hit test, see the existing widgets) **and an
   entry in the `--gallery` page** (`mygearpanel-app/src/gallery.rs`), the living
-  catalogue of all widgets. Check the look with
+  catalogue of all widgets. It also gets a row in the table of
+  [docs/BUILDING_A_PAGE.md](docs/BUILDING_A_PAGE.md#elements), which a test
+  (`mygearpanel-ui/tests/page_guide.rs`) checks. Check the look with
   `cargo run -p mygearpanel-app -- --screenshot target\screenshots\gallery.png --gallery`.
 - **Rule of two applies to widgets**: when a second widget needs the same
   drawing (e.g. the card background `Surface`), it moves into its own
   widget that both use.
-- **The design rules** (what each color, text role and widget is for) are in
-  [docs/DESIGN.md](docs/DESIGN.md).
+- **The design rules** (what each color and text role is for) are in
+  [docs/DESIGN.md](docs/DESIGN.md); which widget to take is in
+  [docs/BUILDING_A_PAGE.md](docs/BUILDING_A_PAGE.md#elements).
 
 ## Icon
 

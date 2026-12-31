@@ -1,6 +1,6 @@
 # Design system
 
-> For: people and agents who add or change UI. Contains: the look and layout rules, what each color, text role and widget is for, states, sizes, accessibility, wording and the values of the tokens.
+> For: people and agents who add or change UI. Contains: the look and layout rules, what each color and text role is for, states, sizes, accessibility, wording and the values of the tokens. Which widget to take and how to build a page: [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md).
 
 The tokens are defined in `crates/mygearpanel-ui/src/theme.rs`. The rules
 below name them; their values are in the table [Values](#values) alone, which a
@@ -229,11 +229,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   either the list scrolls, while Settings stays in place; the chosen device is kept in view.
   Without devices the list has the item "Devices" ("Searching" at the start), which
   leads back to the main page.
-- **Device page**: the device name (`PageTitle`), a muted line with the level
-  of the battery, or with the connection where there is no battery ("not
-  connected · last 85%" while the device is away); then the tabs, then the
-  sections. A low battery stands there as a badge in place of the level, and a
-  muted microphone as a badge beside it. The tab row
+- **Device page**: the head, then the tabs, then the sections
+  ([parts](BUILDING_A_PAGE.md#frame-of-a-page)). The state beside the name is the
+  level of the battery, or the connection where there is no battery ("not
+  connected · last 85%" while the device is away). A low battery stands there as a
+  badge in place of the level, and a muted microphone as a badge beside it. The tab row
   appears only when the device has two or more tabs; a page with one tab has
   no row. A tab stands for the part of the device whose behaviour is changed there.
   "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
@@ -365,51 +365,6 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   widgets do not grow.
 - The window has a minimum size; a page must stay readable at it in both
   languages (check with screenshots, Polish texts are longer).
-
-## Which widget for which input
-
-| Need | Widget |
-| ---- | ------ |
-| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`: the values joined into one control, side by side in a shared trough that does not wrap, so all labels must fit the smallest window in every language. Icons (`Choices::icons`) make them separate buttons, in one line. A choice whose values need more than one line is made of separate `ChoiceButton`s, never of several troughs, which would look like several settings. `Choices::samples` puts a small smooth picture of colors before each label, for ready colors, the direction of a blend and which color of an effect is changed; those wrap. More than one row of them, such as the functions of a keyboard: `Choices::columns`, all equally wide. In a row that a page puts together by itself (keys held together with another one, pairs of keys): `ChoiceButton`, never a `Button` that is primary while chosen |
-| parts that are often picked together, such as the digits of a keyboard | a row of `Button`s that goes on in a next line where the room ends (`Element::wrapping_row`). What stands at its right end keeps its place, so no button moves when it comes |
-| several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label; `Switch` stays for a setting of its own |
-| what kind of thing something is, where a picture helps to find it | `Tiles`: equally wide, the glyph or a small drawing (`Tile::map`) over a short name. The drawing of a lighting effect is the whole keyboard in the colors of the effect, not a strip of colors; it moves only while the user points at its tile. Colors that pass into each other are one shape (`Canvas::fill_blend`), never single squares. `Tile::spans` draws rows of spans along one time instead, for choices that differ in what happens one thing after another: the rows of what is held are quiet, the result stands apart in the accent color. Still, never moving. `Tile::help` puts a small sign in the upper right corner that explains the tile without choosing it: an "i", or another glyph that also tells what some tiles have in common (a keyboard: answers the keys; a note: follows the sound). All tiles of a group have one or none. `Tiles::widens` puts half as many again in a row where they stay readable |
-| a color of a device | the shared card `ColorCard` in `color_card.rs`: the field with the strip, a big sample, the color as numbers, for keys "From a key" (the next click on the drawing takes the color of a key; Escape gives up), then ready colors and, once there are any, the colors used last in rows of their own. That last row comes with the first color, so nothing stands below it: a brightness goes between the numbers and the ready colors |
-| a ready color | `ColorSwatch`. One without a color to see has a sign and a name (`ColorSwatch::sign`: black is "Off"); `ColorSwatch::sample` only shows a color. A picked one gets smaller. A row of them stands `Space::Xs` apart, so nine fit in one half of a wide card |
-| any color | `ColorField` (hue across, white at the top) with `ColorStrip` (full color to black) beside it; the field marks the color with a white ring with a dark edge, the strip with a handle across it, both filled with the color they point at. The device gets one change per drag |
-| several colors that pass into each other | `GradientBar`: the blend itself, with an upright handle for each color, a little taller than the bar: a handle is for one direction, a ring for a field. A handle is dragged, a click between them adds a color there, and the card for one color below the bar changes it. For keys use the shared card `KeysCard` in `blend_card.rs`, which has the choice between one color and a blend, ready themes and directions. A theme or a direction is marked only while the keys show it |
-| an exact color as its code, `#rrggbb` | `HexField` |
-| more tiles than three rows | the first three rows and a button below them that shows all, with a filter by the sign on the tiles and a search by the name in one row above, as for the effects of a keyboard (`EffectsBox` in `effects_box.rs`). Only the page scrolls, never a box inside it: such a box catches the wheel. The chosen tile is always among the first rows. While only they are shown the filter moves nothing below, and all of it starts anew when the page, tab or device changes |
-| a short text to search for | `TextField` with a sign before the text and a hint while it is empty. It works with every letter; Escape or its cross empties it |
-| picking parts of a drawing, such as the keys of a keyboard | `PartMap`; a click, a dragged frame or the arrow keys pick. A part under the mouse shows it; it is painted again only when another part gets there. `PartTone` and `MapSign` make it a map of what the parts do |
-| what a small screen of dots on a device shows | `PixelScreen` |
-| a value from a range | `Slider` plus `NumberField` for the exact value. Its thumb is a dot in a ring; between them the card is seen, because the track ends at the ring |
-| an exact time in milliseconds, for which a slider is too coarse | `NumberField` alone with the unit in it, beside its name |
-| one of a few levels whose number says nothing to the user, such as how fast an effect moves | `Steps`: rising bars, filled up to the chosen one; none is filled while the level is not known (`Steps::chosen`) |
-| the bands of an equalizer | `Equalizer`; its values are in the unit of the card title |
-| on or off | `Switch` |
-| an action | `Button` (one filled primary per card at most; others secondary) |
-| a problem that concerns the whole app (another program is running, a file was not saved), or a device | `Banner`, below the tabs (below the head where there are none), with a way to dismiss it: the tabs never move. Also above the cards of a device that is not connected. `Banner::note` is the calm one, without a warning sign, for what is usual: a wireless keyboard that sleeps, or one that does not tell its color. `Banner::button` gives it the one thing to do about it as a filled button, e.g. "Turn on". A failure of a device (see [Layout and spacing](#layout-and-spacing)) shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices and on the page without devices |
-| actions that are seldom needed, or a choice that has no room as joined values | `Menu` with a `MenuItem` for each, on `Button::square` with `MORE`, or on a button that names what is in force, with an arrow (`Button::chevron`) |
-| pages of one device | `Tabs`, hidden below two |
-| moving between devices and Settings | `NavItem` in the `Sidebar`, the bar at the left |
-| what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::under_head` |
-| a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text |
-| a group of related controls | `Card` with a title |
-| a level over time, such as that of a battery | `LevelChart`: the line in use has the accent color, a charge is green with a bolt, a time without use thin, grey and without an area below it, and below the low level it is red; nothing is drawn where nobody knows. What is expected after "Now" is a dashed grey line. The mouse shows the time and the level; dragging moves the chart in time, Ctrl and the wheel (or plus and minus) zoom it. Once it shows another time than the usual one, the period and a "Now" button stand beside the ranges |
-| what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which turns white and gets a ring (only above and below while another bar of the row is so near that the ring would hide it); what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it. Both show what was recorded, also of a macro that keeps its keys down until it is pressed again |
-| which of two keys works, now and in an example | `PairScene`: two big keys and a ball on a line below them, which rolls to the one that works; one line says the same in words. It shows what arrives from the keyboard, so it needs no message of the app. The key that works is filled with the accent color, held or in the example; one that is held in vain is only a little lighter |
-| one measured value | `StatTile`, `ProgressBar`, `RingGauge`. A bar that shows how much room is taken has the warning color (`ProgressBar::warning`) while something does not fit, and a line beside it says what helps |
-| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or beside the name of the device with `PageHead::badge`: `Badge::warning`, filled with `warning`, without a sign, for a low battery; `Badge::quiet`, a sign in `warning` on `control`, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) |
-| a state that only the device can change (Snap Tap is on or off) | `Icon` and `Label` at the end of the row of the title, without a background, so that nobody takes it for a switch; the line below says which key changes it |
-| the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
-| a glyph next to text | `Icon` |
-| a key named in a line, or keys pressed together | `KeyCaps` |
-| one device's battery level on the taskbar | `BatteryBadge` |
-
-If nothing fits, make a new widget with a gallery entry (see CONTRIBUTING),
-not a one-off drawing in the app. A device that is not connected still shows
-its page, with the controls disabled and a note why.
 
 ## Accessibility
 

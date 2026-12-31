@@ -256,7 +256,7 @@ fn chart_row(state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
 }
 
 /// Returns the chart, which the user can move and zoom once there is something to
-/// see.
+/// see: dragging moves it in time, Ctrl and the wheel (or plus and minus) zoom it.
 fn chart(state: BatteryState<'_>, low_at: u8, strings: &Strings) -> Element<Msg> {
     let view = state.view;
     let chart = Element::from(battery_chart(state.past, view, low_at, strings));
