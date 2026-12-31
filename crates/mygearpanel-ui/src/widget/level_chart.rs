@@ -138,7 +138,7 @@ impl LevelChart {
         let colors = &theme.colors;
         for level in [0.0, 50.0, 100.0] {
             let y = y_of(level, plot);
-            let stroke = Stroke::solid(colors.border, theme.metrics.border_width);
+            let stroke = Stroke::solid(colors.line, theme.metrics.border_width);
             canvas.line(Point::new(plot.x, y), Point::new(plot.right(), y), stroke);
         }
         // No name for 0: the low level is close to it and says more.
@@ -191,7 +191,7 @@ impl LevelChart {
             taken.push((left - TIMES_GAP, right + TIMES_GAP));
             let y = plot.bottom() + TIMES_HEIGHT - size.height;
             canvas.text(name, Rect::new(left, y, size.width, size.height), &style);
-            let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
+            let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
             let end = Point::new(x, plot.bottom() + 4.0);
             canvas.line(Point::new(x, plot.bottom()), end, stroke);
         }
@@ -222,7 +222,7 @@ impl LevelChart {
         let (color, width) = match line {
             LevelLine::Used => (colors.accent, LINE_WIDTH),
             LevelLine::Charged => (colors.success, LINE_WIDTH),
-            LevelLine::Rested => (colors.text_muted, theme.metrics.border_width),
+            LevelLine::Rested => (colors.chart_rested, theme.metrics.border_width),
         };
         let low = self.low.as_ref().map(|(level, _)| *level);
         let low = low.filter(|_| line == LevelLine::Used);

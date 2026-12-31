@@ -87,7 +87,7 @@ impl BatteryBadge {
         } else if is_low(self.percent, self.charging, self.low_at) {
             theme.colors.danger
         } else {
-            theme.colors.accent
+            theme.colors.taskbar_level
         }
     }
 }
@@ -350,7 +350,7 @@ mod tests {
 
         assert_eq!(
             color(21, false),
-            Some(colors.accent.with_alpha(LEVEL_ALPHA))
+            Some(colors.taskbar_level.with_alpha(LEVEL_ALPHA))
         );
         assert_eq!(
             color(20, false),

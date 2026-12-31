@@ -179,7 +179,7 @@ impl MapPart {
         self.tone == PartTone::Dim && self.light.is_none() && !self.selected
     }
 
-    /// Returns whether the face of the part has the tint of the accent.
+    /// Returns whether the face of the part has the color of a key with a function.
     fn is_tinted(&self) -> bool {
         self.light.is_none() && !self.selected && self.tone == PartTone::Tinted
     }
@@ -599,7 +599,12 @@ impl PartMap {
         let (face, sign) = self.key_colors(part, touch, theme);
         canvas.fill_rect(rect, radius, Fill::Solid(face));
         if self.enabled && part.is_tinted() && !touch.is_pressed {
-            canvas.fill_rect(rect, radius, Fill::Solid(theme.colors.accent_subtle));
+            let tint = if touch.is_framed {
+                theme.colors.key_assigned_hover
+            } else {
+                theme.colors.key_assigned
+            };
+            canvas.fill_rect(rect, radius, Fill::Solid(tint));
         }
         if part.selected && !(self.enabled && part.is_filled()) {
             let color = if self.enabled {
@@ -829,13 +834,13 @@ impl Draw for PartMap {
             .filter(|area| area.from != area.to)
             .map(|area| frame(area, self.size));
         for shape in &self.scenery {
-            let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
+            let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
             canvas.stroke_rect(place(*shape).inset(GAP, GAP), theme.radii.small, stroke);
         }
         if let Some(screen) = &self.screen {
             let (face, radius) = (place(screen.rect).inset(GAP, GAP), theme.radii.small);
             canvas.fill_rect(face, radius, Fill::Solid(theme.colors.sidebar));
-            let stroke = Stroke::solid(theme.colors.border, theme.metrics.border_width);
+            let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
             canvas.stroke_rect(face, radius, stroke);
             screen.paint_sign((face, scale), theme.colors.text_muted, canvas, theme);
         }
@@ -1307,7 +1312,7 @@ mod tests {
         let tinted = key().tone(PartTone::Tinted);
 
         let canvas = painted(tinted.clone(), true);
-        assert_eq!(canvas.fill_colors(), [colors.control, colors.accent_subtle]);
+        assert_eq!(canvas.fill_colors(), [colors.control, colors.key_assigned]);
         assert_eq!(label_colors(&canvas), [colors.text]);
 
         for part in [tinted, key(), key().tone(PartTone::Dim)] {

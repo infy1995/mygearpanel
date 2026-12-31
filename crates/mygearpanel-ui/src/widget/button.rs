@@ -152,10 +152,15 @@ impl Draw for ButtonFace {
             canvas.fill_rect(rect, radius, Fill::Solid(color));
             if self.variant == ButtonVariant::Secondary {
                 let border = theme.metrics.border_width;
+                let outline = if self.enabled {
+                    theme.colors.control_outline
+                } else {
+                    theme.colors.line
+                };
                 canvas.stroke_rect(
                     rect.inset(border / 2.0, border / 2.0),
                     radius,
-                    Stroke::solid(theme.colors.border, border),
+                    Stroke::solid(outline, border),
                 );
             }
         }

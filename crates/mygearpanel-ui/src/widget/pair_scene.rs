@@ -234,7 +234,7 @@ impl PairScene {
         };
         canvas.fill_rect(rect, radius, Fill::Solid(face));
         if held[index] && !does_work {
-            canvas.fill_rect(rect, radius, Fill::Solid(colors.accent_subtle));
+            canvas.fill_rect(rect, radius, Fill::Solid(colors.key_assigned));
         }
         let color = if does_work {
             colors.text_on_accent

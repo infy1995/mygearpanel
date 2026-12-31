@@ -215,8 +215,10 @@ pub(super) fn paint_box(
     canvas.fill_rect(rect, radius, Fill::Solid(background));
     let border = if is_typed {
         colors.accent
+    } else if enabled {
+        colors.control_outline
     } else {
-        colors.border
+        colors.line
     };
     let width = theme.metrics.border_width;
     canvas.stroke_rect(

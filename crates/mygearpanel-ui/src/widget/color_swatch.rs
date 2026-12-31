@@ -136,7 +136,7 @@ impl SwatchFace {
         let color = if hidden {
             theme.colors.text_muted
         } else {
-            theme.colors.border
+            theme.colors.line
         };
         (color, theme.metrics.border_width)
     }
@@ -312,7 +312,7 @@ mod tests {
         }
         for bright in [0xff_00_00, 0x00_55_ff, 0xff_ff_ff] {
             let swatch = ColorSwatch::new(Color::from_hex(bright)).on_click(1);
-            assert_eq!(outline(swatch), Some(theme.colors.border), "{bright:06x}");
+            assert_eq!(outline(swatch), Some(theme.colors.line), "{bright:06x}");
         }
     }
 

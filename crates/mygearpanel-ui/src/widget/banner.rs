@@ -132,7 +132,7 @@ mod tests {
 
         let (_, canvas) = render(Banner::<u8>::danger("Failed"), Size::new(400.0, 40.0), None);
 
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.danger_subtle]);
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.failure_surface]);
     }
 
     #[test]

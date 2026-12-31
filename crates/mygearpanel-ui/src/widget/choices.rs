@@ -223,7 +223,7 @@ impl Choice {
     const fn background(&self, theme: &Theme, state: State) -> Color {
         let colors = &theme.colors;
         match (self.selected, self.enabled) {
-            (true, false) => colors.accent_subtle,
+            (true, false) => colors.selected_disabled,
             (true, true) if state.pressed => colors.accent_pressed,
             (true, true) if state.hovered => colors.accent_hover,
             (true, true) => colors.accent,
@@ -369,7 +369,7 @@ mod tests {
         let last = element.children()[3].rect().center();
 
         assert_eq!(message_at(&element, last), None);
-        assert_eq!(canvas.fill_colors()[3], colors.accent_subtle);
+        assert_eq!(canvas.fill_colors()[3], colors.selected_disabled);
     }
 
     #[test]
