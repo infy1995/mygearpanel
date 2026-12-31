@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use mygearpanel_core::{
-    AutoShutOff, Band, ButtonFunction, Equalizer, Gain, GamePreset, HeadsetSetting,
+    AutoShutOff, Band, ButtonFunction, Equalizer, FirmwarePart, Gain, GamePreset, HeadsetSetting,
     HeadsetSettingKind, HearingBoostMode, HubLight, Level, MicPreset, SpareBattery, WheelFunction,
 };
 use serde_json::{Map, Value};
@@ -28,6 +28,13 @@ const NO_SPARE_BATTERY: i16 = 255;
 
 /// Key of the transmitter that answers, whose value is a list.
 const KEY_HUB: &str = "400";
+/// Name of the record that tells what the headset itself is. It holds a number that identifies
+/// the device, so nothing but the version is taken from it.
+const INFO: [u8; 3] = *b"Inf";
+/// Key of the version of the headset's firmware, in [`INFO`].
+const KEY_FIRMWARE: &str = "130";
+/// Position of the version of a transmitter in its "info".
+const PLACE_FIRMWARE: usize = 7;
 /// Keys that write the brightness of the lights of the charging hub.
 pub(crate) const KEYS_HUB_LIGHT: [u16; 2] = [0x401, 0x402];
 /// Keys of the equalizer presets.
@@ -115,6 +122,8 @@ pub(crate) enum Record {
     Place2,
     Place3,
     Place4,
+    /// What the headset itself is, read only for its firmware version.
+    Info,
 }
 
 impl Record {
@@ -147,6 +156,7 @@ impl Record {
             Self::Place2 => *b"TX2",
             Self::Place3 => *b"TX3",
             Self::Place4 => *b"TX4",
+            Self::Info => INFO,
         }
     }
 }
@@ -383,10 +393,14 @@ fn value_of<V: Copy>(values: &[V], number: i16) -> Option<V> {
 /// Returns the numbers in the content of an answer or a notification, by
 /// their key; empty if the content is broken.
 ///
-/// Texts are left out: the headset uses them for names, also its own.
+/// Texts are left out: the headset uses them for names, also its own. So is the record
+/// that identifies the headset.
 // {"OR":"Mic","KVP":{"600":"0","610":"100"}}, or "UP" with changed keys only
 pub(crate) fn decode_values(content: &[u8]) -> Vec<(u16, i16)> {
-    let pairs = pairs_in(content);
+    let (record, pairs) = record_in(content);
+    if record.as_bytes() == INFO {
+        return Vec::new();
+    }
     let mut values: Vec<(u16, i16)> = pairs
         .iter()
         .filter_map(|(key, value)| Some((u16::from_str_radix(key, 16).ok()?, number_in(value)?)))
@@ -416,7 +430,7 @@ pub(crate) enum Place {
 /// Returns what the content of an answer or a notification tells of the transmitters, by the
 /// key of their place. Nothing else of them is taken: they have addresses.
 pub(crate) fn decode_places(content: &[u8]) -> Vec<(u16, Place)> {
-    let pairs = pairs_in(content);
+    let (_, pairs) = record_in(content);
     let places = KEYS_PLACE.into_iter().filter_map(|key| {
         let place = pairs.get(&format!("{key:x}"))?;
         Some((key, place_in(place)?))
@@ -424,14 +438,50 @@ pub(crate) fn decode_places(content: &[u8]) -> Vec<(u16, Place)> {
     places.collect()
 }
 
-/// Returns the keys and their values in the content of a message.
-fn pairs_in(content: &[u8]) -> Map<String, Value> {
-    match serde_json::from_slice(content) {
-        Ok(Value::Object(mut content)) => match content.remove("KVP") {
-            Some(Value::Object(pairs)) => pairs,
-            _ => Map::new(),
-        },
-        _ => Map::new(),
+/// Returns the firmware version in the content of an answer or a notification, and the part
+/// that it runs in: `None` if the content is about something else, and no version if the
+/// text is none. Nothing else is taken from it: both records identify the device.
+// {"OR":"Inf","KVP":{"130":"4.107.703.0"}}, or the eighth value of "info" in
+// {"OR":"TX1","KVP":{"400":{"info":[...]}}}
+pub(crate) fn decode_firmware(content: &[u8]) -> Option<(FirmwarePart, Option<String>)> {
+    let (record, pairs) = record_in(content);
+    let (part, version) = if record.as_bytes() == INFO {
+        (FirmwarePart::Device, Some(pairs.get(KEY_FIRMWARE)?))
+    } else {
+        let info = pairs.get(KEY_HUB)?.get("info")?;
+        (FirmwarePart::Receiver, info.get(PLACE_FIRMWARE))
+    };
+    Some((part, version.and_then(Value::as_str).and_then(version_in)))
+}
+
+/// Returns the version in `text` as the vendor application shows it, without a fourth number
+/// that is 0; `None` if the text is anything but one to four numbers up to 65535, so that a
+/// serial number is never taken for one.
+fn version_in(text: &str) -> Option<String> {
+    let is_number = |number: &&str| {
+        number.bytes().all(|digit| digit.is_ascii_digit()) && number.parse::<u16>().is_ok()
+    };
+    let mut numbers: Vec<&str> = text.split('.').collect();
+    if numbers.len() > 4 || !numbers.iter().all(is_number) {
+        return None;
+    }
+    if numbers.get(3) == Some(&"0") {
+        numbers.pop();
+    }
+    Some(numbers.join("."))
+}
+
+/// Returns the name of the record in the content of a message, and its keys with their
+/// values; both are empty if the content is broken.
+fn record_in(content: &[u8]) -> (String, Map<String, Value>) {
+    let Ok(Value::Object(mut content)) = serde_json::from_slice(content) else {
+        return (String::new(), Map::new());
+    };
+    let name = ["OR", "UP"].iter().find_map(|&key| content.get(key));
+    let name = name.and_then(Value::as_str).unwrap_or_default().to_owned();
+    match content.remove("KVP") {
+        Some(Value::Object(pairs)) => (name, pairs),
+        _ => (name, Map::new()),
     }
 }
 
@@ -578,6 +628,70 @@ mod tests {
         let empty = br#"{"OR":"TX2","KVP":{"420":{"info":["0","17","","100","1","","2287"]}}}"#;
         assert_eq!(decode_places(empty), [(0x420, Place::Other)]);
         assert_eq!(decode_places(b"{"), []);
+    }
+
+    #[test]
+    fn decode_values_takes_nothing_of_the_record_that_identifies_the_headset() {
+        for kind in ["OR", "UP"] {
+            // docs/protocols/turtle-beach.md, "Firmware versions", with a made-up `120`.
+            let content = format!(
+                r#"{{"{kind}":"Inf","KVP":{{"100":"1","110":"2289","120":"1234","130":"4","140":"1","150":"1","160":"2"}}}}"#
+            );
+
+            assert_eq!(decode_values(content.as_bytes()), []);
+        }
+    }
+
+    #[test]
+    fn decode_firmware_leaves_out_only_a_fourth_number_that_is_zero() {
+        for (text, expected) in [
+            ("4.107.703.0", Some("4.107.703")),
+            ("4.107.0", Some("4.107.0")),
+            ("5.0", Some("5.0")),
+            ("4.107.703.1", Some("4.107.703.1")),
+            ("4.107.703.10", Some("4.107.703.10")),
+            ("7", Some("7")),
+            ("", None),
+            ("1.2.3.4.0", None),
+            ("4..703", None),
+            ("4.107.", None),
+            (".107", None),
+            ("4.107b", None),
+            ("+4.107", None),
+            ("4 .107", None),
+            ("V4.107", None),
+            // As long as a serial number.
+            ("123456789012", None),
+        ] {
+            let version = expected.map(str::to_owned);
+            let own = format!(r#"{{"OR":"Inf","KVP":{{"120":"9.9","130":"{text}"}}}}"#);
+            let hub = format!(
+                r#"{{"UP":"TX1","KVP":{{"400":{{"info":["1","2","3","4","5","6","7","{text}","9"]}}}}}}"#
+            );
+
+            let own = decode_firmware(own.as_bytes());
+            let receiver = decode_firmware(hub.as_bytes());
+
+            assert_eq!(own, Some((FirmwarePart::Device, version.clone())), "{text}");
+            assert_eq!(receiver, Some((FirmwarePart::Receiver, version)), "{text}");
+        }
+    }
+
+    #[test]
+    fn decode_firmware_of_content_that_says_nothing_of_it_is_none() {
+        for content in [
+            &br#"{"UP":"Inf","KVP":{"140":"1"}}"#[..],
+            br#"{"OR":"Mic","KVP":{"130":"1.2"}}"#,
+            br#"{"UP":"TX1","KVP":{"400":{"control":["0","1","2"]}}}"#,
+            br#"{"OR":"TX2","KVP":{"420":{"info":["1","2","3","4","5","6","7","1.2"]}}}"#,
+            b"{",
+        ] {
+            assert_eq!(decode_firmware(content), None, "{content:?}");
+        }
+        let short = br#"{"OR":"TX1","KVP":{"400":{"info":["1"]}}}"#;
+        let number = br#"{"OR":"Inf","KVP":{"130":4}}"#;
+        assert_eq!(decode_firmware(short), Some((FirmwarePart::Receiver, None)));
+        assert_eq!(decode_firmware(number), Some((FirmwarePart::Device, None)));
     }
 
     #[test]

@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mygearpanel_core::{
     Backup, BackupContents, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo,
-    Equalizer, EqualizerPresets, EqualizerSpec, Error, GamePreset, MicPreset, Result, Setting,
-    SettingKind, SpareBattery, Transport, WaitHandle, backup_text,
+    Equalizer, EqualizerPresets, EqualizerSpec, Error, FirmwareVersion, GamePreset, MicPreset,
+    Result, Setting, SettingKind, SpareBattery, Transport, WaitHandle, backup_text,
 };
 
 use crate::backup::{blocks_of, decode_backup, is_of_equalizer, missing_in};
@@ -18,9 +18,9 @@ use crate::protocol::{
 };
 use crate::records::{
     BAND_COUNT, KEY_ANSWERING_PLACE, KEY_BATTERY, KEY_CHARGING, KEYS_HUB_LIGHT, Place, Record,
-    address, band_keys, curve_text, decode_places, decode_value, decode_values, encode_value,
-    equalizer_in, equalizer_record, is_key_of, is_own_preset, parse_curve, preset_key,
-    rounded_gain, setting_kinds,
+    address, band_keys, curve_text, decode_firmware, decode_places, decode_value, decode_values,
+    encode_value, equalizer_in, equalizer_record, is_key_of, is_own_preset, parse_curve,
+    preset_key, rounded_gain, setting_kinds,
 };
 
 /// The first preset of the headset, the same number for both equalizers.
@@ -72,6 +72,8 @@ pub struct TurtleBeachHeadset<T: Transport> {
     places: BTreeMap<u16, Place>,
     /// Whether the places of the transmitters that do not answer were read too.
     knows_other_places: bool,
+    /// The firmware versions told since the last question for them.
+    versions: Vec<FirmwareVersion>,
     /// Whether every record was read, so a missing value does not exist.
     refreshed: bool,
     /// Whether the last request got no answer.
@@ -109,6 +111,7 @@ impl<T: Transport> TurtleBeachHeadset<T> {
             values: BTreeMap::new(),
             places: BTreeMap::new(),
             knows_other_places: false,
+            versions: Vec::new(),
             refreshed: false,
             silent: false,
             outdated: false,
@@ -318,6 +321,11 @@ impl<T: Transport> TurtleBeachHeadset<T> {
                 }
             }
             self.values.extend(decode_values(&message.payload));
+            if let Some((part, version)) = decode_firmware(&message.payload) {
+                self.versions.retain(|known| known.part != part);
+                let told = version.map(|version| FirmwareVersion { part, version });
+                self.versions.extend(told);
+            }
         }
         Ok(Some(messages))
     }
@@ -452,6 +460,32 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
             })?;
         let charging = self.values.get(&KEY_CHARGING) == Some(&1);
         Battery::new(percent, charging).map(Some)
+    }
+
+    fn tells_firmware(&self) -> bool {
+        true
+    }
+
+    fn firmware(&mut self) -> Result<Vec<FirmwareVersion>> {
+        // What still waits may tell a version too, but it is no answer.
+        self.take_waiting_reports()?;
+        self.versions.clear();
+        let was_silent = self.silent;
+        let result = self.fetch(&[Record::Info, Record::Hub]);
+        let versions = std::mem::take(&mut self.versions);
+        match result {
+            Ok(_) => Ok(versions),
+            Err(error) => {
+                // The next question needs the whole time again: only it tells that the
+                // headset is off.
+                self.silent = was_silent && versions.is_empty();
+                // One of the two records was answered.
+                if matches!(error, Error::Timeout) && !versions.is_empty() {
+                    return Ok(versions);
+                }
+                Err(error)
+            }
+        }
     }
 
     fn keeps_settings(&self) -> bool {
