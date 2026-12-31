@@ -68,8 +68,8 @@ impl Draw for KeyCaps {
             let cap = Rect::new(x, rect.y, width, HEIGHT);
             let face = Rect::new(x, rect.y, width, HEIGHT - EDGE);
             let radius = theme.radii.small;
-            canvas.fill_rect(cap, radius, Fill::Solid(colors.background));
-            canvas.fill_rect(face, radius, Fill::Solid(colors.control_hover));
+            canvas.fill_rect(cap, radius, Fill::Solid(colors.line));
+            canvas.fill_rect(face, radius, Fill::Solid(colors.control));
             canvas.text(name, face, &style);
             x += width;
         }
@@ -100,6 +100,14 @@ mod tests {
 
         assert_eq!(texts(&["G"]), "G");
         assert_eq!(texts(&["Fn", "G"]), "Fn + G");
+    }
+
+    #[test]
+    fn key_caps_have_the_face_of_a_control_and_a_lighter_edge_below() {
+        let colors = Theme::dark().colors;
+        let (_, canvas) = render::<()>(caps(&["G"]), Size::new(400.0, 40.0), None);
+
+        assert_eq!(canvas.fill_colors(), [colors.line, colors.control]);
     }
 
     #[test]

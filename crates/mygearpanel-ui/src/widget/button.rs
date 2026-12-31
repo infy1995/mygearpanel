@@ -232,6 +232,25 @@ mod tests {
     }
 
     #[test]
+    fn button_secondary_has_a_quieter_outline_while_it_is_disabled() {
+        let colors = Theme::dark().colors;
+        let outline = |button: Button<u8>| {
+            let (_, canvas) = render(button, Size::new(80.0, 32.0), None);
+            canvas.calls().iter().find_map(|call| match call {
+                DrawCall::StrokeRect { stroke, .. } => Some(stroke.color),
+                _ => None,
+            })
+        };
+
+        let enabled = outline(Button::secondary("Go").on_click(3));
+        let disabled = outline(Button::secondary("Go"));
+
+        assert_eq!(enabled, Some(colors.control_outline));
+        assert_eq!(disabled, Some(colors.line));
+        assert_ne!(enabled, disabled);
+    }
+
+    #[test]
     fn button_link_has_no_background() {
         let theme = Theme::dark();
 

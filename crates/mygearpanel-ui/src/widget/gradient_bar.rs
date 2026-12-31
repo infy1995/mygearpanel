@@ -2,11 +2,12 @@
 
 use std::rc::Rc;
 
-use crate::canvas::{Canvas, Fill, LinearGradient, Stroke, TextMeasure};
+use crate::canvas::{Canvas, Fill, LinearGradient, TextMeasure};
 use crate::element::{Area, Drag, Draw, Element, Length, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::{Color, Theme};
 use crate::widget::color_field::{Picking, STEP, dim, paint_mark};
+use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
 
 /// How far apart two colors stay, in percent of the bar.
 const GAP: u8 = 2;
@@ -24,7 +25,7 @@ const STILL: f32 = 1.0;
 /// How far a handle reaches over the bar at the top and at the bottom, in DIPs.
 const HANDLE_REACH: f32 = 6.0;
 
-/// How wide a handle is without its outline, in DIPs.
+/// How wide a handle is without its ring, in DIPs.
 const HANDLE_WIDTH: f32 = 22.0;
 
 /// A color of a gradient and its place.
@@ -52,7 +53,7 @@ pub enum BarChange {
 type OnChange<Msg> = Rc<dyn Fn(BarChange, Picking) -> Msg>;
 
 /// A bar that shows a gradient, with a handle on each of its colors. The chosen one
-/// has the accent color around it.
+/// has a ring around it.
 ///
 /// It takes the full width of its place. A click on a color chooses it and dragging
 /// moves it, up to two percent before its neighbors. A click on a free place adds a
@@ -145,6 +146,7 @@ impl<Msg: Clone + 'static> From<GradientBar<Msg>> for Element<Msg> {
         let cancelled = on_change(BarChange::Choose(chosen), Picking::Cancelled);
         let (preview, before) = (Rc::clone(&on_change), Rc::clone(&places));
         let element = element
+            .follow_pointer()
             .on_pick(move |pick| match pick {
                 Pick::Area(area) => dragged(&places, chosen, can_add, area)
                     .map(|change| on_change(change, Picking::Released)),
@@ -255,7 +257,7 @@ impl Draw for Face {
         Size::new(height, height + 8.0)
     }
 
-    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let (Some(first), Some(last)) = (self.stops.first(), self.stops.last()) else {
             return;
         };
@@ -300,34 +302,34 @@ impl Draw for Face {
             dim(rect, radius, canvas, theme);
         }
         let corner = theme.radii.small;
-        let line = chosen_line(theme);
+        let reach = ring_reach(theme);
         let handle = |stop: &GradientStop| {
             let width = HANDLE_WIDTH;
-            let height = whole.height - 2.0 * line;
-            Rect::new(place(stop.at) - width / 2.0, whole.y + line, width, height)
+            let height = whole.height - 2.0 * reach;
+            Rect::new(place(stop.at) - width / 2.0, whole.y + reach, width, height)
         };
         let handles = self.stops.iter().enumerate();
+        let paint_handle = |stop: &GradientStop, ring: Option<Color>, canvas: &mut dyn Canvas| {
+            let place = handle(stop);
+            if let Some(ring) = ring {
+                paint_gap(place, corner, theme.colors.background, canvas, theme);
+                paint_outer_ring(place, corner, ring, canvas, theme);
+            }
+            paint_mark(place, corner, stop.color, self.enabled, canvas, theme);
+        };
         // The chosen one last, so its neighbors do not cover it.
         for (_, stop) in handles.filter(|&(index, _)| index != self.chosen) {
-            paint_mark(
-                handle(stop),
-                corner,
-                stop.color,
-                self.enabled,
-                canvas,
-                theme,
-            );
+            let is_hovered = state.pointer.is_some_and(|at| handle(stop).contains(at));
+            let ring = is_hovered.then_some(theme.colors.text_muted);
+            paint_handle(stop, ring, canvas);
         }
         if let Some(stop) = self.stops.get(self.chosen) {
-            let handle = handle(stop);
-            paint_mark(handle, corner, stop.color, self.enabled, canvas, theme);
-            let color = if self.enabled {
-                theme.colors.accent
+            let ring = if self.enabled {
+                theme.colors.focus
             } else {
                 theme.colors.text_muted
             };
-            let around = handle.inset(-line / 2.0, -line / 2.0);
-            canvas.stroke_rect(around, corner + line / 2.0, Stroke::solid(color, line));
+            paint_handle(stop, Some(ring), canvas);
         }
     }
 
@@ -337,14 +339,9 @@ impl Draw for Face {
     }
 }
 
-/// Returns how wide a color is with the outline that marks it as chosen.
+/// Returns how wide a color is with the ring that marks it as chosen.
 fn handle_width(theme: &Theme) -> f32 {
-    HANDLE_WIDTH + 2.0 * chosen_line(theme)
-}
-
-/// Returns how thick that outline is: more than the one that every color has.
-fn chosen_line(theme: &Theme) -> f32 {
-    theme.metrics.focus_width + theme.metrics.border_width
+    HANDLE_WIDTH + 2.0 * ring_reach(theme)
 }
 
 #[cfg(test)]
@@ -358,7 +355,7 @@ mod tests {
     const BLUE: Color = Color::from_hex(0x00_00_ff);
 
     /// The width at which a percent of the bar is five DIPs.
-    const WIDTH: f32 = 528.0;
+    const WIDTH: f32 = 530.0;
 
     struct Model {
         stops: Vec<GradientStop>,
@@ -606,6 +603,60 @@ mod tests {
         }
     }
 
+    /// Returns the middles and the colors of what lies around the handles.
+    fn rings(canvas: &RecordingCanvas) -> Vec<(f32, Color)> {
+        let calls = canvas.calls().iter();
+        let rings = calls.filter_map(|call| match call {
+            DrawCall::StrokeRect { rect, stroke, .. } if rect.width > HANDLE_WIDTH => {
+                Some((rect.center().x, stroke.color))
+            }
+            _ => None,
+        });
+        rings.collect()
+    }
+
+    #[test]
+    fn gradient_bar_puts_a_ring_with_a_dark_gap_round_the_chosen_handle() {
+        let white = Color::from_hex(0xff_ff_ff);
+        let colors = Theme::dark().colors;
+        let painted = |enabled| {
+            let stops = vec![stop(0, RED), stop(100, white)];
+            let bar = GradientBar::<()>::new(stops, 1).enabled(enabled);
+            crate::widget::test_support::render(bar, Size::new(WIDTH, 40.0), None).1
+        };
+
+        let (gap, ring) = (colors.background, colors.focus);
+        assert_eq!(rings(&painted(true)), [(515.0, gap), (515.0, ring)]);
+        assert_eq!(
+            rings(&painted(false)),
+            [(515.0, gap), (515.0, colors.text_muted)]
+        );
+    }
+
+    #[test]
+    fn gradient_bar_shows_which_handle_is_under_the_mouse() {
+        let colors = Theme::dark().colors;
+        let shown = |x: f32| {
+            let stops = vec![stop(0, RED), stop(50, GREEN), stop(100, BLUE)];
+            let bar = GradientBar::new(stops, 0).on_change(|change, picking| (change, picking));
+            let size = Size::new(WIDTH, 40.0);
+            let point = Point::new(x, 20.0);
+            let (_, canvas) = crate::widget::test_support::render_pointed(bar, size, point);
+            // The chosen one comes last.
+            let mut rings = rings(&canvas);
+            rings.truncate(rings.len() - 2);
+            rings
+        };
+        let (middle, gap) = (WIDTH / 2.0, colors.background);
+
+        assert_eq!(
+            shown(middle + 5.0),
+            [(middle, gap), (middle, colors.text_muted)]
+        );
+        assert_eq!(shown(middle + 40.0), [], "beside it");
+        assert_eq!(shown(15.0), [], "the chosen one has its ring");
+    }
+
     #[test]
     fn gradient_bar_paints_a_part_between_each_two_colors() {
         let stops = vec![stop(0, RED), stop(50, GREEN), stop(100, BLUE)];
@@ -625,7 +676,7 @@ mod tests {
         let middle = WIDTH / 2.0;
         assert_eq!(
             parts,
-            [(RED, 14.0, GREEN, middle), (GREEN, middle, BLUE, 514.0)]
+            [(RED, 15.0, GREEN, middle), (GREEN, middle, BLUE, 515.0)]
         );
     }
 }

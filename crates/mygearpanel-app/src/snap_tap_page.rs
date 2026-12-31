@@ -284,7 +284,7 @@ impl PairsPage<'_> {
         let (glyph, tone, text) = match self.view.pairs_on {
             // The word is what it told; what arrives says something else.
             Some(true) if self.both_arrive => return Label::new(strings.snap_tap_on).into(),
-            Some(true) => (Glyph::CHECK, IconTone::Accent, strings.snap_tap_on),
+            Some(true) => (Glyph::CHECK, IconTone::Success, strings.snap_tap_on),
             Some(false) => (Glyph::WARNING, IconTone::Warning, strings.snap_tap_off),
             None => return muted(strings.snap_tap_not_known),
         };

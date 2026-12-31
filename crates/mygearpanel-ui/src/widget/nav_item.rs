@@ -4,7 +4,7 @@
 use crate::canvas::{Canvas, Fill, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
-use crate::theme::{Glyph, TextRole, Theme};
+use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// A sidebar navigation item with an icon, a label and an optional muted
 /// detail (e.g. battery level or status) stacked below the label.
@@ -87,7 +87,20 @@ impl NavItemFace {
         } else {
             TextRole::Control
         };
-        theme.text_style(role)
+        let style = theme.text_style(role);
+        TextStyle {
+            color: self.color(theme),
+            ..style
+        }
+    }
+
+    /// Returns the color of the glyph and the label.
+    const fn color(&self, theme: &Theme) -> Color {
+        if self.selected {
+            theme.colors.text
+        } else {
+            theme.colors.text_muted
+        }
     }
 
     fn detail_style(theme: &Theme) -> TextStyle {
@@ -161,34 +174,19 @@ impl Draw for NavItemFace {
         let colors = &theme.colors;
         let background = match (self.selected, state.pressed, state.hovered) {
             (true, _, _) => Some(colors.control),
-            (false, true, _) => Some(colors.background),
+            (false, true, _) => Some(colors.control_pressed),
             (false, false, true) => Some(colors.surface),
             (false, false, false) => None,
         };
         if let Some(color) = background {
             canvas.fill_rect(rect, theme.radii.medium, Fill::Solid(color));
         }
-        if self.selected {
-            let bar_height = rect.height * 0.5;
-            let bar = Rect::new(
-                rect.x,
-                rect.y + (rect.height - bar_height) / 2.0,
-                theme.metrics.nav_bar_width,
-                bar_height,
-            );
-            canvas.fill_rect(bar, theme.radii.full, Fill::Solid(colors.accent));
-        }
 
         let pad_x = theme.spacing.m;
         let gap = theme.spacing.m;
         let icon_size = theme.metrics.icon_size;
-        let icon_color = if self.selected {
-            colors.accent
-        } else {
-            colors.text
-        };
         let icon_rect = Rect::new(rect.x + pad_x, rect.y, icon_size, rect.height);
-        canvas.icon(self.glyph, icon_rect, icon_size, icon_color);
+        canvas.icon(self.glyph, icon_rect, icon_size, self.color(theme));
 
         let mut x = rect.right() - pad_x - self.notes_width(theme);
         for glyph in &self.notes {
@@ -220,6 +218,16 @@ mod tests {
     use crate::geometry::Point;
     use crate::widget::test_support::{measure, message_at, render};
 
+    /// Returns the colors of all texts of `canvas`.
+    fn text_colors(canvas: &RecordingCanvas) -> Vec<Color> {
+        let calls = canvas.calls().iter();
+        let colors = calls.filter_map(|call| match call {
+            DrawCall::Text { style, .. } => Some(style.color),
+            _ => None,
+        });
+        colors.collect()
+    }
+
     #[test]
     fn nav_item_unselected_is_transparent_and_paints_icon_label_and_detail() {
         let theme = Theme::dark();
@@ -242,8 +250,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(icons, vec![(Glyph::MOUSE, theme.colors.text)]);
+        assert_eq!(icons, vec![(Glyph::MOUSE, theme.colors.text_muted)]);
         assert_eq!(canvas.texts(), vec!["PRO X", "85%"]);
+        assert_eq!(text_colors(&canvas), [theme.colors.text_muted; 2]);
 
         let text_rects: Vec<_> = canvas
             .calls()
@@ -258,67 +267,18 @@ mod tests {
     }
 
     #[test]
-    fn nav_item_selected_paints_control_fill_and_accent_icon() {
+    fn nav_item_selected_is_filled_and_has_bright_text_without_a_stripe() {
         let theme = Theme::dark();
         let item = NavItem::<u8>::new(Glyph::MOUSE, "PRO X").selected(true);
 
         let (_, canvas) = render(item, Size::new(200.0, 40.0), None);
 
-        let fills: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::FillRect { radius, fill, .. } => Some((*radius, *fill)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            fills[0],
-            (theme.radii.medium, Fill::Solid(theme.colors.control))
-        );
+        assert_eq!(canvas.fill_colors(), [theme.colors.control]);
+        assert_eq!(text_colors(&canvas), [theme.colors.text]);
         assert!(canvas.calls().iter().any(|call| matches!(
             call,
-            DrawCall::Icon { color, .. } if *color == theme.colors.accent
+            DrawCall::Icon { color, .. } if *color == theme.colors.text
         )));
-    }
-
-    #[test]
-    fn nav_item_selected_paints_accent_bar_on_left_edge() {
-        let theme = Theme::dark();
-        let item = NavItem::<u8>::new(Glyph::MOUSE, "PRO X").selected(true);
-
-        let (_, canvas) = render(item, Size::new(200.0, 40.0), None);
-
-        let bars: Vec<_> = canvas
-            .calls()
-            .iter()
-            .filter_map(|call| match call {
-                DrawCall::FillRect { rect, radius, fill }
-                    if *fill == Fill::Solid(theme.colors.accent) =>
-                {
-                    Some((*rect, *radius))
-                }
-                _ => None,
-            })
-            .collect();
-        let [(bar, radius)] = bars.as_slice() else {
-            panic!("expected one accent bar, got {bars:?}");
-        };
-        assert_eq!(bar.x, 0.0);
-        assert_eq!(bar.width, theme.metrics.nav_bar_width);
-        assert_eq!(bar.height, 20.0);
-        assert_eq!(bar.y, 10.0);
-        assert_eq!(*radius, theme.radii.full);
-    }
-
-    #[test]
-    fn nav_item_unselected_paints_no_accent_bar() {
-        let theme = Theme::dark();
-        let item = NavItem::new(Glyph::MOUSE, "PRO X").on_click(1_u8);
-
-        let (_, canvas) = render(item, Size::new(200.0, 40.0), Some(Point::new(100.0, 20.0)));
-
-        assert!(!canvas.fill_colors().contains(&theme.colors.accent));
     }
 
     #[test]
@@ -332,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn nav_item_pressed_paints_a_darker_tint_than_hover() {
+    fn nav_item_pressed_is_told_from_the_sidebar_and_from_hover() {
         let theme = Theme::dark();
         let mut canvas = RecordingCanvas::new();
         let mut element: Element<u8> = NavItem::new(Glyph::MOUSE, "PRO X").on_click(1).into();
@@ -344,7 +304,7 @@ mod tests {
 
         element.paint(&mut canvas, &theme, &interaction);
 
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.background]);
+        assert_eq!(canvas.fill_colors(), vec![theme.colors.control_pressed]);
     }
 
     #[test]

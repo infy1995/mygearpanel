@@ -33,7 +33,7 @@ const FADE: f32 = 0.5;
 /// A rounded badge that fills up like a battery, with a device glyph and the
 /// level as text, e.g. "88%".
 ///
-/// The fill is in the accent color, in the danger color (like the percent)
+/// The fill is in the color of the taskbar level, in the danger color (like the percent)
 /// when the battery is low, and in the success color while charging, when a
 /// bolt also precedes the percent. A device that is not connected has no fill
 /// and no bolt, and its glyph and last percent are muted, never red. It always
@@ -177,6 +177,9 @@ mod tests {
     use super::*;
     use crate::canvas::DrawCall;
     use crate::widget::test_support::{measure, message_at, render};
+
+    /// The highest level that the app lets the user choose as low.
+    const HIGHEST_LOW: u8 = 30;
 
     /// Returns where the level fill ends and its color.
     fn level_fill(percent: u8, charging: bool) -> Option<(f32, Color)> {
@@ -360,6 +363,43 @@ mod tests {
             color(20, true),
             Some(colors.success.with_alpha(LEVEL_ALPHA))
         );
+    }
+
+    /// The glyph and the text of a high level lie on the fill.
+    #[test]
+    fn battery_badge_can_be_read_on_every_fill() {
+        let colors = Theme::dark().colors;
+        for (percent, charging) in [(80, false), (80, true), (20, true), (20, false)] {
+            let (_, fill) = level_fill(percent, charging).unwrap();
+            let share = f32::from(fill.a) / 255.0;
+            let face = colors.surface.mix(fill.with_alpha(255), share);
+
+            let ratio = colors.text.contrast(face);
+
+            assert!(ratio >= 4.5, "{ratio:.2} at {percent}, {charging}");
+        }
+    }
+
+    /// Its percent is red, which is hard to read on a red fill.
+    #[test]
+    fn battery_badge_fill_of_a_low_battery_ends_before_the_percent() {
+        for low in 1..=HIGHEST_LOW {
+            let badge = BatteryBadge::new(Glyph::MOUSE, low, false).low_at(low);
+            let (_, canvas) = render::<u8>(badge, BATTERY_BADGE_SIZE, None);
+            let end = canvas.calls().iter().find_map(|call| match call {
+                DrawCall::FillRect {
+                    fill: Fill::Gradient(gradient),
+                    ..
+                } => Some(gradient.end.x),
+                _ => None,
+            });
+            let text = canvas.calls().iter().find_map(|call| match call {
+                DrawCall::Text { rect, .. } => Some(rect.x),
+                _ => None,
+            });
+
+            assert!(end.unwrap() < text.unwrap(), "{low}: {end:?} {text:?}");
+        }
     }
 
     #[test]

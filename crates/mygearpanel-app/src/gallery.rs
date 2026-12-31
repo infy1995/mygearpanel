@@ -652,7 +652,10 @@ fn part_maps() -> Element<Msg> {
                 .round()
                 .light(light),
             MapPart::ring(Rect::new(400.0, -5.0, 130.0, 130.0), 18.0).light(light),
-            MapPart::strip(Rect::new(0.0, 100.0, 395.0, 20.0)).light(light),
+            MapPart::strip(Rect::new(0.0, 100.0, 195.0, 20.0)).light(light),
+            MapPart::strip(Rect::new(200.0, 100.0, 195.0, 20.0))
+                .light(light)
+                .selected(true),
             MapPart::new(Rect::new(540.0, 0.0, 95.0, 90.0), "R"),
             MapPart::strip(Rect::new(640.0, 0.0, 145.0, 90.0))
                 .named("Logo")

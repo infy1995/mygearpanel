@@ -512,9 +512,13 @@ fn battery_tab_tells_the_day_and_the_charges_that_were_measured() -> Result<()> 
     let bars = painted.calls().iter().filter_map(|call| match call {
         DrawCall::FillRect {
             rect,
-            fill: Fill::Gradient(_),
+            fill: Fill::Solid(color),
             ..
-        } if (rect.height - theme.metrics.progress_height).abs() < 0.01 => Some(rect.width),
+        } if *color == theme.colors.text_muted
+            && (rect.height - theme.metrics.progress_height).abs() < 0.01 =>
+        {
+            Some(rect.width)
+        }
         _ => None,
     });
     let bars: Vec<f32> = bars.collect();

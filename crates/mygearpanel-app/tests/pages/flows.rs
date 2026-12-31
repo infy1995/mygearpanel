@@ -311,12 +311,13 @@ impl TestApp {
 
     /// Returns whether the focus ring is drawn around element `id`.
     fn has_focus(&self, id: WidgetId) -> bool {
-        let gap = self.program.theme().metrics.focus_width;
+        // The gap, and half of the ring behind it.
+        let away = 1.5 * self.program.theme().metrics.focus_width;
         let wanted = self
             .program
             .root()
             .find(id)
-            .map(|element| element.rect().inset(-gap, -gap));
+            .map(|element| element.rect().inset(-away, -away));
         let ring = self
             .painted()
             .calls()
@@ -3424,7 +3425,7 @@ fn indicator_lights(app: &TestApp) -> [Color; 2] {
 fn keyboard_drawing_shows_what_the_indicators_show_with_every_choice() {
     let white = Color::rgba(255, 255, 255, 255);
     // The drawing lightens the red until it can be read.
-    let red = Color::rgba(250, 91, 91, 255);
+    let red = Color::rgba(250, 91, 92, 255);
     for view in [
         LightsView::Colors,
         LightsView::Effect,

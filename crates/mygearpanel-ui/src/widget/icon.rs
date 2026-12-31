@@ -13,8 +13,8 @@ pub enum IconTone {
     Normal,
     /// Like secondary text.
     Muted,
-    /// The accent color.
-    Accent,
+    /// The color of a good state, e.g. something that is on.
+    Success,
     /// The warning color.
     Warning,
     /// The danger color, for failures.
@@ -28,7 +28,7 @@ impl IconTone {
         match self {
             Self::Normal => theme.colors.text,
             Self::Muted => theme.colors.text_muted,
-            Self::Accent => theme.colors.accent,
+            Self::Success => theme.colors.success,
             Self::Warning => theme.colors.warning,
             Self::Danger => theme.colors.danger,
         }
@@ -106,7 +106,7 @@ mod tests {
         let theme = Theme::dark();
 
         let (_, canvas) = render::<u8>(
-            Icon::new(Glyph::MOUSE).tone(IconTone::Accent),
+            Icon::new(Glyph::MOUSE).tone(IconTone::Success),
             Size::new(16.0, 16.0),
             None,
         );
@@ -117,7 +117,7 @@ mod tests {
                 glyph: Glyph::MOUSE,
                 rect: Rect::new(0.0, 0.0, 16.0, 16.0),
                 size: theme.metrics.icon_size,
-                color: theme.colors.accent,
+                color: theme.colors.success,
             }]
         );
     }

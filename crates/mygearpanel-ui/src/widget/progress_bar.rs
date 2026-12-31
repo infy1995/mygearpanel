@@ -1,12 +1,12 @@
 //! A horizontal bar showing how far something has got.
 
-use crate::canvas::{Canvas, Fill, LinearGradient, TextMeasure};
+use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{Draw, Element, Length, State};
-use crate::geometry::{Point, Rect, Size};
+use crate::geometry::{Rect, Size};
 use crate::theme::Theme;
 
-/// A rounded bar, filled with the accent color from the left up to its
-/// value. It takes the full width of its parent.
+/// A rounded bar, filled from the left up to its value. It takes the full width of
+/// its parent. It is not in the accent color, because nobody chose the value.
 ///
 /// The color of a [warning](Self::warning) alone tells nothing: say beside it what is wrong.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,22 +44,17 @@ impl Draw for ProgressBar {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         let colors = &theme.colors;
         let radius = theme.radii.full.min(rect.height / 2.0);
-        canvas.fill_rect(rect, radius, Fill::Solid(colors.track));
+        canvas.fill_rect(rect, radius, Fill::Solid(colors.control_pressed));
         if self.value > 0.0 {
             // Never narrower than it is high, so the rounded ends stay round.
             let width = (rect.width * self.value).max(rect.height).min(rect.width);
             let (filled, _) = rect.split_left(width);
             let fill = if self.is_warning {
-                Fill::Solid(colors.warning)
+                colors.warning
             } else {
-                Fill::Gradient(LinearGradient {
-                    start: Point::new(filled.x, filled.y),
-                    end: Point::new(filled.right(), filled.y),
-                    from: colors.accent_pressed,
-                    to: colors.accent,
-                })
+                colors.text_muted
             };
-            canvas.fill_rect(filled, radius, fill);
+            canvas.fill_rect(filled, radius, Fill::Solid(fill));
         }
     }
 }
@@ -83,6 +78,7 @@ pub(crate) fn clamp_fraction(value: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::canvas::DrawCall;
+    use crate::geometry::Point;
     use crate::widget::test_support::{message_at, render};
 
     #[test]
@@ -91,12 +87,12 @@ mod tests {
 
         let (_, canvas) = render::<u8>(ProgressBar::new(0.25), Size::new(200.0, 6.0), None);
 
-        assert_eq!(canvas.fill_colors(), vec![theme.colors.track]);
-        let Some(DrawCall::FillRect { rect, fill, .. }) = canvas.calls().last() else {
+        let colors = [theme.colors.control_pressed, theme.colors.text_muted];
+        assert_eq!(canvas.fill_colors(), colors);
+        let Some(DrawCall::FillRect { rect, .. }) = canvas.calls().last() else {
             panic!("unexpected calls: {:?}", canvas.calls());
         };
         assert_eq!(rect.width, 50.0);
-        assert!(matches!(fill, Fill::Gradient(_)));
     }
 
     #[test]
@@ -106,7 +102,7 @@ mod tests {
         let bar = ProgressBar::new(1.0).warning(true);
         let (_, canvas) = render::<u8>(bar, Size::new(200.0, 6.0), None);
 
-        let colors = [theme.colors.track, theme.colors.warning];
+        let colors = [theme.colors.control_pressed, theme.colors.warning];
         assert_eq!(canvas.fill_colors(), colors);
     }
 

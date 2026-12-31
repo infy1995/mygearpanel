@@ -280,7 +280,7 @@ pub enum TextRole {
 /// All colors of the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Colors {
-    /// Sidebar navigation background.
+    /// Sidebar navigation background; a [`Colors::line`] tells it from the page.
     pub sidebar: Color,
     /// Window background.
     pub background: Color,
@@ -305,7 +305,7 @@ pub struct Colors {
     pub text_muted: Color,
     /// Text and icons drawn on the accent color.
     pub text_on_accent: Color,
-    /// The brand color: active state, selection and progress.
+    /// Nearly white: chosen values, actions and the value of a gauge.
     ///
     /// It carries no meaning such as "good" or "charging"; states with a
     /// meaning use [`Colors::success`], [`Colors::warning`] and
@@ -313,13 +313,17 @@ pub struct Colors {
     pub accent: Color,
     /// Accent under the mouse.
     pub accent_hover: Color,
-    /// Accent being pressed; also the start of accent gradients.
+    /// Accent being pressed.
     pub accent_pressed: Color,
     /// A chosen value that cannot be changed now.
     pub selected_disabled: Color,
-    /// A key of a drawing that has a function, over the face of the key.
+    /// What is in use without being chosen: a key of a drawing that has a function, one
+    /// that is held but does not work, a stretch of time in which a key is held.
+    ///
+    /// It is close to [`Colors::control`], so a sign or bright text on it, or its shape,
+    /// carries the meaning.
     pub key_assigned: Color,
-    /// Such a key under the mouse.
+    /// A key with a function under the mouse.
     pub key_assigned_hover: Color,
     /// A good state: charging, fully charged, a setting applied.
     pub success: Color,
@@ -329,15 +333,13 @@ pub struct Colors {
     pub danger: Color,
     /// A faint warning tint behind a message that needs attention.
     pub warning_subtle: Color,
-    /// A faint danger tint behind a message about a failure.
-    pub danger_subtle: Color,
     /// Clickable text.
     pub link: Color,
     /// Clickable text under the mouse.
     pub link_hover: Color,
     /// Behind a message about a failure.
     pub failure_surface: Color,
-    /// Unfilled part of progress bars and gauges.
+    /// Unfilled part of sliders and gauges.
     pub track: Color,
     /// The scroll bar while the mouse is elsewhere.
     pub scroll_bar: Color,
@@ -451,8 +453,6 @@ pub struct Metrics {
     pub sidebar_width: f32,
     /// Height of navigation items in the sidebar.
     pub nav_item_height: f32,
-    /// Width of the accent bar on the left edge of the selected item.
-    pub nav_bar_width: f32,
     /// Thickness of progress bars.
     pub progress_height: f32,
     /// Height of a field to choose a color on, and of the strip beside it.
@@ -527,41 +527,39 @@ impl Theme {
     pub const fn dark() -> Self {
         Self {
             colors: Colors {
-                sidebar: Color::from_hex(0x0e_14_15),
-                background: Color::from_hex(0x14_1b_1c),
-                surface: Color::from_hex(0x1d_26_27),
-                surface_hover: Color::from_hex(0x25_30_31),
-                control: Color::from_hex(0x29_36_37),
-                control_hover: Color::from_hex(0x2e_3c_3d),
-                control_pressed: Color::from_hex(0x22_2e_2f),
-                control_outline: Color::rgba(255, 255, 255, 0x17),
-                line: Color::rgba(255, 255, 255, 0x17),
-                text: Color::from_hex(0xf2_f2_f2),
-                text_muted: Color::from_hex(0x9c_a7_a7),
-                // Dark teal text: about 7.6:1 on the accent, well above the
-                // 4.5:1 that WCAG asks for (white text would reach only 2:1).
-                text_on_accent: Color::from_hex(0x06_24_24),
-                // Teal, MyGearPanel's own brand color. Hover is lighter and
-                // pressed darker, both with the same hue.
-                accent: Color::from_hex(0x2b_c4_c4),
-                accent_hover: Color::from_hex(0x4f_d3_d3),
-                accent_pressed: Color::from_hex(0x22_a7_a7),
-                selected_disabled: Color::rgba(0x2b, 0xc4, 0xc4, 0x2a),
-                key_assigned: Color::rgba(0x2b, 0xc4, 0xc4, 0x2a),
-                key_assigned_hover: Color::rgba(0x2b, 0xc4, 0xc4, 0x2a),
-                success: Color::from_hex(0x6c_c2_4a),
-                warning: Color::from_hex(0xe8_b3_39),
-                danger: Color::from_hex(0xef_64_61),
-                warning_subtle: Color::rgba(0xe8, 0xb3, 0x39, 0x24),
-                danger_subtle: Color::rgba(0xef, 0x64, 0x61, 0x24),
-                failure_surface: Color::rgba(0xef, 0x64, 0x61, 0x24),
+                // Greys with a little blue: strong color belongs to the lights of the
+                // devices and to states with a meaning.
+                sidebar: Color::from_hex(0x18_1b_1f),
+                background: Color::from_hex(0x18_1b_1f),
+                surface: Color::from_hex(0x25_29_2e),
+                surface_hover: Color::from_hex(0x2d_32_38),
+                control: Color::from_hex(0x34_3a_41),
+                control_hover: Color::from_hex(0x3e_45_4d),
+                control_pressed: Color::from_hex(0x2b_30_36),
+                control_outline: Color::from_hex(0x83_8d_98),
+                line: Color::from_hex(0x4a_52_5b),
+                text: Color::from_hex(0xf1_f3_f5),
+                text_muted: Color::from_hex(0xb4_bc_c5),
+                text_on_accent: Color::from_hex(0x1a_1d_21),
+                accent: Color::from_hex(0xe3_e7_eb),
+                accent_hover: Color::from_hex(0xf4_f6_f8),
+                accent_pressed: Color::from_hex(0xc3_ca_d1),
+                selected_disabled: Color::from_hex(0x4a_52_5b),
+                key_assigned: Color::from_hex(0x4a_52_5b),
+                key_assigned_hover: Color::from_hex(0x5c_65_6f),
+                success: Color::from_hex(0x7c_cb_5c),
+                warning: Color::from_hex(0xf0_b8_40),
+                danger: Color::from_hex(0xff_80_78),
+                warning_subtle: Color::rgba(0xf0, 0xb8, 0x40, 0x24),
                 link: Color::from_hex(0x5e_b1_ff),
                 link_hover: Color::from_hex(0x8c_c8_ff),
-                track: Color::from_hex(0x2f_3d_3e),
-                // About 3.4:1 on the window: seen, but quieter than a text.
-                scroll_bar: Color::from_hex(0x65_73_74),
+                failure_surface: Color::from_hex(0x48_36_39),
+                track: Color::from_hex(0x4a_52_5b),
+                // About 4.9:1 on the window: seen, but quieter than a text.
+                scroll_bar: Color::from_hex(0x7f_89_94),
                 focus: Color::from_hex(0xff_ff_ff),
-                chart_rested: Color::from_hex(0x9c_a7_a7),
+                chart_rested: Color::from_hex(0x83_8d_98),
+                // Teal: with a neutral level the percent on it could not be read.
                 taskbar_level: Color::from_hex(0x2b_c4_c4),
             },
             spacing: Spacing {
@@ -602,7 +600,6 @@ impl Theme {
                 key_sample_width: 52.0,
                 sidebar_width: 232.0,
                 nav_item_height: 40.0,
-                nav_bar_width: 3.0,
                 progress_height: 6.0,
                 color_field_height: 160.0,
                 color_strip_width: 24.0,
@@ -746,54 +743,256 @@ mod tests {
     }
 
     #[test]
-    fn theme_surfaces_step_from_sidebar_to_controls() {
+    fn theme_surfaces_step_from_the_window_to_controls() {
         let colors = Theme::dark().colors;
-        let level = |color: Color| u32::from(color.r) + u32::from(color.g) + u32::from(color.b);
+        let steps = [
+            colors.background,
+            colors.surface,
+            colors.surface_hover,
+            colors.control,
+            colors.control_hover,
+            colors.key_assigned,
+            colors.key_assigned_hover,
+        ];
 
-        assert!(level(colors.sidebar) < level(colors.background));
-        assert!(level(colors.background) < level(colors.surface));
-        assert!(level(colors.surface) < level(colors.control));
-        assert!(colors.background.g > colors.background.r + 6, "teal tint");
+        assert_eq!(colors.sidebar, colors.background);
+        for pair in steps.windows(2) {
+            assert!(pair[0].luminance() < pair[1].luminance(), "{pair:?}");
+        }
     }
 
     #[test]
-    fn theme_muted_text_has_enough_contrast() {
+    fn theme_has_strong_colors_only_for_states_with_a_meaning() {
         let colors = Theme::dark().colors;
+        let strength = |color: Color| {
+            let channels = [color.r, color.g, color.b];
+            channels.iter().max().unwrap() - channels.iter().min().unwrap()
+        };
 
-        for background in [
+        for neutral in [
             colors.sidebar,
             colors.background,
             colors.surface,
             colors.surface_hover,
-            // Also the detail line of a selected sidebar item.
             colors.control,
             colors.control_hover,
             colors.control_pressed,
+            colors.control_outline,
+            colors.line,
+            colors.text,
+            colors.text_muted,
+            colors.text_on_accent,
+            colors.accent,
+            colors.accent_hover,
+            colors.accent_pressed,
+            colors.selected_disabled,
+            colors.key_assigned,
+            colors.key_assigned_hover,
+            colors.track,
+            colors.scroll_bar,
+            colors.focus,
+            colors.chart_rested,
         ] {
-            let ratio = colors.text_muted.contrast(background);
+            assert!(strength(neutral) <= 24, "{neutral:?}");
+        }
+        for strong in [colors.success, colors.warning, colors.danger] {
+            assert!(strength(strong) >= 96, "{strong:?}");
+        }
+    }
 
-            assert!(ratio >= 4.5, "contrast {ratio:.2} on {background:?}");
+    /// What lies over something else must hide it, and Windows takes no opacity for the
+    /// frame of the window.
+    #[test]
+    fn theme_lines_and_faces_are_opaque() {
+        let colors = Theme::dark().colors;
+
+        for color in [
+            colors.control_outline,
+            colors.line,
+            colors.selected_disabled,
+            colors.key_assigned,
+            colors.key_assigned_hover,
+            colors.failure_surface,
+        ] {
+            assert_eq!(color.a, 255, "{color:?}");
         }
     }
 
     #[test]
-    fn theme_text_on_accent_has_enough_contrast() {
+    fn theme_text_has_enough_contrast_where_it_occurs() {
         let colors = Theme::dark().colors;
+        let warning_surface = blend(colors.warning_subtle, colors.background);
+        let badge = blend(colors.warning_subtle, colors.surface);
+        let page = [
+            colors.background,
+            colors.surface,
+            colors.surface_hover,
+            colors.control,
+            colors.control_hover,
+            colors.control_pressed,
+        ];
+        let filled = [
+            colors.selected_disabled,
+            colors.key_assigned,
+            colors.key_assigned_hover,
+            colors.failure_surface,
+            warning_surface,
+            badge,
+        ];
+        let accents = [
+            colors.accent,
+            colors.accent_hover,
+            colors.accent_pressed,
+            // The result of a disabled row of spans.
+            colors.text_muted,
+        ];
+        let messages = [colors.failure_surface, warning_surface, badge];
+        // A sign beside its text, never on a control under the mouse.
+        let still = [colors.background, colors.surface, colors.control];
 
-        for background in [colors.accent, colors.accent_hover, colors.accent_pressed] {
-            let ratio = colors.text_on_accent.contrast(background);
+        for (name, color, surfaces) in [
+            ("text", colors.text, &page[..]),
+            ("text", colors.text, &filled[..]),
+            ("text_muted", colors.text_muted, &page[..]),
+            ("text_muted", colors.text_muted, &messages[..]),
+            ("text_on_accent", colors.text_on_accent, &accents[..]),
+            ("success", colors.success, &still[..]),
+            ("warning", colors.warning, &still[..]),
+            ("warning", colors.warning, &messages[1..]),
+            ("danger", colors.danger, &still[..]),
+            ("danger", colors.danger, &messages[..1]),
+        ] {
+            for surface in surfaces {
+                let ratio = color.contrast(*surface);
 
-            assert!(ratio >= 4.5, "contrast {ratio:.2} on {background:?}");
+                assert!(ratio >= 4.5, "{name}: {ratio:.2} on {surface:?}");
+            }
         }
     }
 
+    /// WCAG asks for 3:1 where a control or its state is told from what is round it. Not
+    /// asked for: `control_outline` on `control_hover` (2.9:1), where the face already
+    /// shows the state.
     #[test]
-    fn theme_warning_text_on_a_card_has_enough_contrast() {
+    fn theme_outlines_and_marks_are_seen_where_they_lie() {
+        let colors = Theme::dark().colors;
+        let faces = [
+            colors.background,
+            colors.surface,
+            colors.control,
+            colors.control_pressed,
+        ];
+
+        for (name, color, surfaces) in [
+            ("control_outline", colors.control_outline, &faces[..]),
+            (
+                "control_outline",
+                colors.control_outline,
+                &[colors.failure_surface][..],
+            ),
+            ("accent", colors.accent, &faces[..]),
+            (
+                "accent",
+                colors.accent,
+                &[colors.control_hover, colors.track][..],
+            ),
+            ("focus", colors.focus, &faces[..]),
+            ("chart_rested", colors.chart_rested, &[colors.surface][..]),
+            (
+                "scroll_bar",
+                colors.scroll_bar,
+                &[colors.background, colors.sidebar][..],
+            ),
+            (
+                "text_muted",
+                colors.text_muted,
+                &[
+                    colors.surface,
+                    colors.control,
+                    colors.control_pressed,
+                    colors.track,
+                ][..],
+            ),
+            ("warning", colors.warning, &[colors.control_pressed][..]),
+        ] {
+            for surface in surfaces {
+                let ratio = color.contrast(*surface);
+
+                assert!(ratio >= 3.0, "{name}: {ratio:.2} on {surface:?}");
+            }
+        }
+        assert!(Theme::dark().metrics.scroll_bar_area <= Theme::dark().spacing.m);
+    }
+
+    #[test]
+    fn theme_neighboring_states_differ() {
+        /// The two nearest, a card and the trough in it, have 1.0997.
+        const LEAST: f32 = 1.09;
         let colors = Theme::dark().colors;
 
-        let ratio = colors.warning.contrast(colors.surface);
+        for (name, states) in [
+            (
+                "control",
+                &[
+                    colors.control,
+                    colors.control_hover,
+                    colors.control_pressed,
+                    colors.surface,
+                ][..],
+            ),
+            (
+                "accent",
+                &[colors.accent, colors.accent_hover, colors.accent_pressed],
+            ),
+            (
+                "key",
+                &[
+                    colors.control,
+                    colors.key_assigned,
+                    colors.key_assigned_hover,
+                    colors.background,
+                    colors.accent,
+                ],
+            ),
+            (
+                "choice",
+                &[colors.accent, colors.selected_disabled, colors.control],
+            ),
+            ("outline", &[colors.control_outline, colors.line]),
+            (
+                "sidebar item",
+                &[
+                    colors.sidebar,
+                    colors.surface,
+                    colors.control_pressed,
+                    colors.control,
+                ],
+            ),
+            (
+                "bar of a time line",
+                &[
+                    colors.control_pressed,
+                    colors.text_muted,
+                    colors.text,
+                    colors.focus,
+                ],
+            ),
+            (
+                "progress bar on a card",
+                &[colors.surface, colors.control_pressed, colors.text_muted],
+            ),
+        ] {
+            for (index, state) in states.iter().enumerate() {
+                for other in &states[..index] {
+                    let ratio = state.contrast(*other);
 
-        assert!(ratio >= 4.5, "contrast {ratio:.2}");
+                    assert!(
+                        ratio >= LEAST,
+                        "{name}: {ratio:.3} between {other:?} and {state:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -815,27 +1014,6 @@ mod tests {
 
         assert_eq!(theme.columns_width(1, 100.0, Space::S), 100.0);
         assert_eq!(theme.columns_width(3, 100.0, Space::S), 316.0);
-    }
-
-    /// WCAG asks for 3:1 where a control is told from what is round it.
-    #[test]
-    fn theme_scroll_bar_is_seen_where_it_lies() {
-        let colors = Theme::dark().colors;
-        for behind in [colors.background, colors.sidebar] {
-            let ratio = colors.scroll_bar.contrast(behind);
-            assert!(ratio >= 3.0, "contrast {ratio:.2}");
-        }
-        assert!(Theme::dark().metrics.scroll_bar_area <= Theme::dark().spacing.m);
-    }
-
-    #[test]
-    fn theme_text_of_a_badge_on_a_card_has_enough_contrast() {
-        let colors = Theme::dark().colors;
-        let background = blend(colors.warning_subtle, colors.surface);
-
-        let ratio = colors.text.contrast(background);
-
-        assert!(ratio >= 4.5, "contrast {ratio:.2}");
     }
 
     #[test]

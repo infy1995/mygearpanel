@@ -5920,9 +5920,8 @@ mod tests {
         assert_eq!(model.device_views[0].info.product_id, 2);
     }
 
-    /// Returns the vertical places of the accent bars painted for selected
-    /// sidebar items.
-    fn selection_bars(model: &Model) -> Vec<f32> {
+    /// Returns the vertical places of the selected sidebar items, which alone are filled.
+    fn selected_items(model: &Model) -> Vec<f32> {
         use mygearpanel_ui::canvas::{DrawCall, Fill};
 
         let theme = Theme::dark();
@@ -5943,8 +5942,8 @@ mod tests {
             .iter()
             .filter_map(|call| match call {
                 DrawCall::FillRect { rect, fill, .. }
-                    if *fill == Fill::Solid(theme.colors.accent)
-                        && (rect.width - theme.metrics.nav_bar_width).abs() < 0.01 =>
+                    if *fill == Fill::Solid(theme.colors.control)
+                        && rect.right() < theme.metrics.sidebar_width =>
                 {
                     Some(rect.y)
                 }
@@ -5973,8 +5972,8 @@ mod tests {
         let main = Model::default();
         let settings = settings_model();
 
-        let on_main = selection_bars(&main);
-        let on_settings = selection_bars(&settings);
+        let on_main = selected_items(&main);
+        let on_settings = selected_items(&settings);
 
         // The empty-state item is at the top of the sidebar, Settings at the
         // bottom.

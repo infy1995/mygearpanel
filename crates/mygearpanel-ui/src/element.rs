@@ -124,6 +124,9 @@ pub struct State {
     pub draft: Option<Draft>,
     /// The frame being drawn across the element (see [`Element::on_pick`]).
     pub area: Option<Area>,
+    /// The part of the element under the mouse, for a drawing whose parts are clicked
+    /// (see [`Draw::clicked_part`]).
+    pub part: Option<usize>,
     /// The element has the keyboard focus. Its ring is painted for it; this
     /// is for what the arrow keys do inside the element.
     pub focused: bool,
@@ -150,6 +153,8 @@ pub struct Interaction {
     pub draft: Option<(WidgetId, Draft)>,
     /// The element whose parts are being picked, with the frame so far.
     pub area: Option<(WidgetId, Area)>,
+    /// The part under the mouse and its element (see [`State::part`]).
+    pub part: Option<(WidgetId, usize)>,
     /// The element with the keyboard focus.
     pub focused: Option<WidgetId>,
     /// Where the mouse is, while it is over an element that follows it.
@@ -176,6 +181,10 @@ impl Interaction {
                 .area
                 .filter(|(framed, _)| *framed == id)
                 .map(|(_, area)| area),
+            part: self
+                .part
+                .filter(|(parted, _)| *parted == id)
+                .map(|(_, part)| part),
             focused: self.focused == Some(id),
             // The element knows whether it follows the mouse.
             pointer: None,
@@ -505,7 +514,8 @@ pub trait Draw {
     }
 
     /// Returns the part that `pick` takes with a click or a key, for a drawing whose
-    /// parts go down when that happens.
+    /// parts go down when that happens. The one that a click would take is
+    /// [`State::part`] while the mouse is on it.
     fn clicked_part(&self, pick: Pick) -> Option<usize> {
         let _ = pick;
         None

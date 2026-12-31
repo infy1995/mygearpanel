@@ -260,7 +260,7 @@ pub(super) fn paint_typed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::RecordingCanvas;
+    use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::geometry::Point;
     use crate::program::{InputEvent, Key, Program};
     use crate::widget::test_support::{measure, render};
@@ -578,6 +578,24 @@ mod tests {
 
         assert!(!repaint);
         assert_eq!(*program.model(), 800);
+    }
+
+    #[test]
+    fn number_field_has_a_quieter_outline_while_it_is_disabled() {
+        let colors = Theme::dark().colors;
+        let outline = |field: NumberField<u32>| {
+            let (_, canvas) = render(field, Size::new(120.0, 32.0), None);
+            canvas.calls().iter().find_map(|call| match call {
+                DrawCall::StrokeRect { stroke, .. } => Some(stroke.color),
+                _ => None,
+            })
+        };
+
+        let (enabled, disabled) = (outline(field(800)), outline(field(800).enabled(false)));
+
+        assert_eq!(enabled, Some(colors.control_outline));
+        assert_eq!(disabled, Some(colors.line));
+        assert_ne!(enabled, disabled);
     }
 
     #[test]

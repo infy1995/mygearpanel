@@ -73,8 +73,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
-    with every move over it, and not otherwise. `Element::on_zoom` takes Ctrl and the
-    wheel over an element; where nothing can be zoomed they scroll the page.
+    with every move over it, and not otherwise. What only has parts to click
+    (`Draw::clicked_part`) gets the one under the mouse as `State::part`, and is
+    painted again only when that is another one. `Element::on_zoom` takes Ctrl and
+    the wheel over an element; where nothing can be zoomed they scroll the page.
     What moves (`Draw::advance`, e.g. `PartMap::moving`) is told the time by
     `Program::advance` and answers when its next picture is due; without an
     answer no timer runs. The window keeps to that answer: lights ask for at most 20
@@ -141,11 +143,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
   - `mygearpanel-app`: the desktop app users install. Its model, messages,
     `update` and `view` live in the crate's library part and are unit
     tested; `main.rs` hands them to `mygearpanel_win::run_app`. A device
-    sidebar lists connected devices (the selected one has an accent bar on
-    its left edge; long names end with an ellipsis) with Settings pinned at
-    the bottom. A device page has the name, a muted line with the connection
-    and battery ("Wireless receiver · 85%"), per-device tabs (shown from two
-    tabs on; `device_tabs.rs` alone decides which there are, from what the device
+    sidebar lists connected devices (the selected one is filled; long names
+    end with an ellipsis) with Settings pinned at the bottom. A device page has
+    the name, a muted line with the connection and battery ("Wireless receiver · 85%"),
+    per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which
+    there are, from what the device
     declares) and one column of cards; `device_tab.rs` (the tab "Device", the same for every
     device), `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),

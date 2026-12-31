@@ -489,7 +489,7 @@ impl KeysPage<'_> {
             Icon::new(sign).tone(if is_warning {
                 IconTone::Warning
             } else {
-                IconTone::Accent
+                IconTone::Normal
             })
         });
         row.extend(sign.map(Element::from));
