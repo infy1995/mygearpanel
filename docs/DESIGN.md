@@ -18,7 +18,8 @@ look comes from the layout and the palette, not from decoration:
 - a narrow bar with the devices on the left, Settings pinned at its bottom;
 - the name of the device and its tabs, which stay, and one panel on a slightly lighter
   surface with one column of groups, each under its semibold title; only the panel scrolls;
-- Settings and the page without a device: one column of borderless cards on that surface;
+- Settings: one column of groups on that surface; the page without a device: one column of
+  borderless cards;
 - the values of a choice joined into one control; tabs glued to the panel whose content
   they switch;
 - neutral surfaces and controls, with a nearly white accent for what is chosen.
@@ -169,12 +170,12 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
   line `head_height` high that stays in view while the page scrolls below it.
   On the page of a device it is a part of the workbench (see below); on another one it
-  begins and ends in line with the cards (`Element::under_head`). The wheel over it moves
-  the page. After the name, `spacing.m` apart, stand the state in `Muted` and the
-  badges; what belongs to the whole device (the profiles) stands at the right end. Where
-  the room ends, the state gets an ellipsis first and then the name; the number of an equal
-  name, the badges and the controls stay whole. A message never changes the head and never
-  moves the tabs.
+  begins in line with the content below it and ends with it (`Element::under_head`; in the
+  settings `spacing.m` after it). The wheel over it moves the page. After the name,
+  `spacing.m` apart, stand the state in `Muted` and the badges; what belongs to the
+  whole device (the profiles) stands at the right end. Where the room ends, the state gets
+  an ellipsis first and then the name; the number of an equal name, the badges and the
+  controls stay whole. A message never changes the head and never moves the tabs.
 - **Two densities**: a part of the window whose height counts
   (`Element::tightens`) is roomy where all of it fits, and tight where it would be
   higher than its place; only below that it scrolls. Both have the same elements in
@@ -301,10 +302,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   is at most `content_max_width` wide. Its action stands beside the text; where the text
   would get narrower than 180, below it, `spacing.s` apart.
 - **Wide windows**: the content stops growing and stands in the middle of the room beside the
-  bar; what is beside it stays empty. The settings and a page without a device stop at
-  `content_max_width` (`Element::content_width`), a device by the rules of its workbench.
-- **Cards** (`Card`): in the settings and on a page without a device, one column, all as wide
-  as the content.
+  bar; what is beside it stays empty. A page without a device stops at `content_max_width`
+  (`Element::content_width`), a device by the rules of its workbench.
+- **Settings**: groups (`Group` in `Groups`) on `background`, without a panel, in a column
+  `settings_width` wide with `spacing.m` before them and `spacing.xl` after, so 564 inside;
+  `spacing.xs` above them and `spacing.xl` below. The head and the groups stand at the left
+  while the room beside the bar is at most `settings_start_up_to` wide, and in the middle of a
+  wider one (`Element::content_at_start`).
+- **Cards** (`Card`): on a page without a device, one column, all as wide as the content.
 - **Inside a group or a card**: the title (with the unit, "Polling rate (Hz)"), the
   controls. A choice goes *below* its name, or beside it (`named_row`) in a group with
   several of them. A `Switch` has its
@@ -574,6 +579,8 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.drawing_height_share` | `0.36` |
 | `metrics.drawing_gap_beside` | `28` |
 | `metrics.drawing_gap_below` | `10` |
+| `metrics.settings_width` | `600` |
+| `metrics.settings_start_up_to` | `1900` |
 | `metrics.menu_min_width` | `200` |
 | `metrics.sidebar_width` | `88` |
 | `metrics.nav_margin_tight` | `6` |

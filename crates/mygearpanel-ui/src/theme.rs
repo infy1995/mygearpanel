@@ -130,6 +130,8 @@ const METRICS: Metrics = Metrics {
     drawing_gap_beside: 28.0,
     drawing_gap_below: 10.0,
     content_max_width: 760.0,
+    settings_width: 600.0,
+    settings_start_up_to: 1900.0,
     popup_max_width: 360.0,
     menu_min_width: 200.0,
     row_label_width: 152.0,
@@ -548,6 +550,12 @@ pub struct Metrics {
     /// Largest width of the content of a page, so a switch stays near its
     /// label in a wide window.
     pub content_max_width: f32,
+    /// Width of the column of the settings, with `spacing.m` before its content and
+    /// `spacing.xl` after it.
+    pub settings_width: f32,
+    /// The settings stand at the left while the room beside the bar is at most this wide,
+    /// and in the middle of a wider one.
+    pub settings_start_up_to: f32,
     /// Largest width of a popup.
     pub popup_max_width: f32,
     /// Smallest width of a menu.

@@ -1,5 +1,5 @@
-//! The groups on the panel with the options of a device: a title and the controls below it,
-//! without a surface of their own.
+//! The groups on the panel with the options of a device and on the settings: a title and the
+//! controls below it, without a surface of their own.
 
 use crate::canvas::{Canvas, TextMeasure};
 use crate::element::{Align, Draw, Element, Length, State};

@@ -175,7 +175,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     time and there are no dependencies. Plural forms come from
     `Language::plural`. The app picks the language from `--lang`, then
     the Windows display language, then English, and keeps it in its
-    `Model`, so switching it in the "Language" card of the Settings page
+    `Model`, so switching it in the "Language" group of the Settings page
     redraws every text at once.
 - **frontends**: they find devices, ask the user what to change, call
   `Device::apply`, and show results or errors. No protocol logic.
