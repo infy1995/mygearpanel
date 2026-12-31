@@ -76,6 +76,16 @@ impl PaintTarget {
         self.graphics.is_some()
     }
 
+    /// Returns the DPI that Direct2D paints with; `None` without a target.
+    #[cfg(test)]
+    pub(crate) fn target_dpi(&self) -> Option<f32> {
+        let (mut across, mut down) = (0.0, 0.0);
+        let target = &self.graphics.as_ref()?.target;
+        // SAFETY: both are valid places for the result.
+        unsafe { target.GetDpi(&raw mut across, &raw mut down) };
+        Some(across)
+    }
+
     /// Gives back all that is held on the graphics card, for a window that
     /// nobody sees. The next paint makes it again, which takes a moment, and
     /// the NVIDIA driver keeps about 0.2 MiB and two handles of each round.
