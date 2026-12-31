@@ -39,7 +39,10 @@ use crate::oled::{MAX_ACTIVE_METRICS, OledConfig, OledInterval, OledMetric, Oled
 use crate::part_colors::{Picking, common_color, views_head};
 use crate::scan_codes::scan_code_of;
 use crate::selection::Selection;
-use crate::setting_rows::{HeldKey, named_row, percent_row, short_rows, titled_row, with_help};
+use crate::setting_rows::{
+    HeldKey, PercentSteps, brightness_element, named_row, percent_row, short_percent_slider,
+    short_rows, titled_row, with_help,
+};
 use crate::settings_store::DeviceKey;
 
 /// How much of its width the ring of a wheel is thick.
@@ -674,18 +677,16 @@ fn lights_group(
             Element::from(button).key("indicators help")
         }
     };
-    let end = picking.buttons(strings).into_iter().chain([help]);
-    let head = views_head(views, shown, end.collect(), strings);
+    let brightness = has_brightness(view).then(|| head_brightness(view, brightness));
+    let head = views_head(views, shown, brightness, Some(help), strings);
     let group = Group::new().child(head);
     match shown {
         LightsView::Colors => {
             let keys = keys_picker(view, layout, lights, state);
             let is_mixed = keys.one_color.current.selected.is_none() && !keys.shown.in_keys;
             group
-                .child(picking.groups(&keys.purpose(layout, is_mixed, strings), strings))
-                .child(picked_color_rows(
-                    view, layout, lights, brightness, state, strings,
-                ))
+                .child(picking.groups(is_mixed, strings))
+                .child(keys.view(strings))
         }
         LightsView::Effect => group.child(effect_rows(
             view,
@@ -789,25 +790,32 @@ fn keys_picker<'a>(
     }
 }
 
-/// Returns the rows that choose the colors of what is picked, and the
-/// brightness of all lights.
-fn picked_color_rows(
-    view: &DeviceView,
-    layout: &KeyboardLayout,
-    lights: ControlledLights<'_>,
-    shown: Brightness,
-    tab: TabState<'_>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let enabled = view.can_change();
-    let has_brightness = brightness(view).is_some()
+/// Tells whether the keyboard `view`, which MyGearPanel controls, has a brightness.
+fn has_brightness(view: &DeviceView) -> bool {
+    brightness(view).is_some()
         || (view
             .capabilities
             .lighting
             .is_some_and(|caps| caps.brightness == BrightnessControl::StaticColorOnly)
-            && view.supported.contains(&SettingKind::Brightness));
-    let brightness = has_brightness.then(|| brightness_control(view.key, shown, enabled, strings));
-    keys_picker(view, layout, lights, tab).view(brightness, strings)
+            && view.supported.contains(&SettingKind::Brightness))
+}
+
+/// Returns the brightness for the first row of the options.
+fn head_brightness(view: &DeviceView, value: Brightness) -> Element<Msg> {
+    let steps = PercentSteps {
+        last: 100,
+        zero_is_off: false,
+    };
+    let key = view.key;
+    let set = set_brightness(key, value);
+    let enabled = view.can_change();
+    brightness_element(short_percent_slider(
+        value.get(),
+        steps,
+        enabled,
+        HeldKey::Repeats,
+        set,
+    ))
 }
 
 /// Returns the RGB lighting and brightness group when the keyboard supports it.
@@ -860,7 +868,10 @@ fn lighting_group(
         caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness);
     let modes = Choices::new(modes, selected_mode).enabled(enabled);
     if view.layout.is_some() && caps.static_color {
-        let mut head = vec![modes.into(), Element::spacer()];
+        let brightness =
+            (is_static && has_brightness).then(|| head_brightness(view, state.brightness));
+        let brightness = brightness.unwrap_or_else(Element::spacer);
+        let mut head = vec![modes.into(), brightness];
         if !is_static && view.control.is_none() {
             let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
             head.push(text.into());
@@ -876,9 +887,7 @@ fn lighting_group(
         );
         let mut group = Group::new().child(titled_row(head));
         if is_static {
-            let brightness = has_brightness
-                .then(|| brightness_control(key, state.brightness, colors.enabled, strings));
-            group = group.child(colors.groups(brightness, strings));
+            group = group.child(colors.groups(strings));
         }
         return Some(group.into());
     }
@@ -1186,11 +1195,17 @@ fn brightness_control(
         strings.lighting_brightness,
         value.get(),
         enabled,
-        move |percent| {
-            let brightness = Brightness::new(percent).unwrap_or(value);
-            Msg::ApplySetting(key, Setting::Brightness(brightness))
-        },
+        set_brightness(key, value),
     )
+}
+
+/// Returns what makes the message for a brightness in percent; `value` is kept for one
+/// that is none.
+fn set_brightness(key: DeviceKey, value: Brightness) -> impl Fn(u8) -> Msg + Copy {
+    move |percent| {
+        let brightness = Brightness::new(percent).unwrap_or(value);
+        Msg::ApplySetting(key, Setting::Brightness(brightness))
+    }
 }
 
 /// Returns the OLED live display group: master on/off switch, metric toggles

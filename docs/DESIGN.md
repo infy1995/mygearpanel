@@ -395,10 +395,14 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   is off shows its color. One color at brightness 0 looks as at the least one. While the device is away the drawing
   shows the last values.
 - **The first group of the lights of a keyboard** begins with the switch between the
-  colors, the effect and the indicators, so it is in view in the smallest window. At the
-  right end of that row stand "Deselect", "Undo" and the help, each at its own place also while
-  another one is not shown. With the colors the groups of keys follow, and last in their
-  row what a color is for, in at most two or three words, so it needs no line of its own.
+  colors, the effect and the indicators, so it is in view in the smallest window. Behind
+  them in that row stands the brightness of the lights, if the keyboard has one: a sun, a
+  slider no longer than `head_slider_width` and its field. The help is at the right end.
+  With the colors the groups of keys follow; the one whose keys are exactly the picked ones
+  is marked, and drops them. At the right end of their row stand what is picked
+  ("Selected: 4 ✕", which drops it) and a square "Undo", each at its own place also while
+  it is not shown. With nothing picked, the place of the first says what a color is for, in
+  two words, and never holds another button.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the options belong to the
   picked part: names in a column on the left, controls beside them. A part with
@@ -622,6 +626,8 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.settings_width` | `600` |
 | `metrics.settings_start_up_to` | `1900` |
 | `metrics.row_label_width_narrow` | `96` |
+| `metrics.head_slider_width` | `160` |
+| `metrics.pick_button_width` | `134` |
 | `metrics.kind_tile_width` | `73` |
 | `metrics.pair_tile_width` | `128` |
 | `metrics.menu_min_width` | `200` |

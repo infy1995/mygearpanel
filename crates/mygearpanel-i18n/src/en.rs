@@ -671,6 +671,7 @@ pub(crate) const EN: Strings = Strings {
     key_colors_hint: "Click keys on the drawing, or drag a frame over them, and choose a color. \
         Click a key again to drop it; a frame that starts on a selected key drops too. The arrow keys, Space and Esc work as well. When nothing is selected, the color is for the whole \
         keyboard and replaces the colors of single keys. \
+        A group selects only its own keys; for several groups, drag a frame or click keys. \
         Under \"Colors\" the drawing always shows your own colors; the effect plays under \"Effect\".",
     whole_keyboard: "Whole keyboard",
     parts_selected,
@@ -873,7 +874,7 @@ fn backup_lost_macros(count: usize) -> String {
 }
 
 fn parts_selected(count: usize) -> String {
-    format!("Selected: {count}")
+    format!("Selected: {count} ✕")
 }
 
 fn tray_more(count: usize) -> String {

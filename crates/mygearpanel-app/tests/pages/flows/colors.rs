@@ -666,7 +666,6 @@ fn color_changes_once_while_a_key_is_held_where_each_change_blinks() {
 #[test]
 fn held_arrow_is_taken_back_at_once() {
     let mut app = Place::Keys.app();
-    let undo = app.strings().undo;
     // Not all preferences: a color taken back stays among those used last.
     let choices = |app: &TestApp| app.model().preferences.control_configs();
     let start = choices(&app);
@@ -679,14 +678,14 @@ fn held_arrow_is_taken_back_at_once() {
     app.key(Key::Down);
     assert_ne!(choices(&app), start);
 
-    app.click(undo);
+    app.click_undo();
     assert_eq!(choices(&app), start);
 
     // Two colors chosen with the mouse are two changes, however close they are.
     app.click_at(hue(&app, 100.0));
     let first = choices(&app);
     app.click_at(hue(&app, 102.0));
-    app.click(undo);
+    app.click_undo();
     assert_eq!(choices(&app), first);
 }
 
@@ -1010,8 +1009,7 @@ fn color_used_last_is_offered_on_every_page_and_saved() {
             (color, brightness(app), swatch(app, RED))
         };
         let above = others(&app);
-        let has_brightness = !matches!(place, Place::Effect(_));
-        assert_eq!(above.1.is_some(), has_brightness, "{place:?}");
+        assert!(above.1.is_some(), "{place:?}");
         let blue = hue(&app, 240.0);
         press_hue(&mut app, 120.0);
         drag_to(&mut app, blue);

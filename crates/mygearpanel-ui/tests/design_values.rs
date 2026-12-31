@@ -172,6 +172,8 @@ fn size_values(
             settings_width,
             settings_start_up_to,
             row_label_width_narrow,
+            head_slider_width,
+            pick_button_width,
             kind_tile_width,
             pair_tile_width,
         ],

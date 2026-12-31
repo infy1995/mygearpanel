@@ -1,22 +1,23 @@
 //! What the pages of keyboards with colors of single keys share: the drawing to pick keys on,
-//! the first line of the options, and the row with the groups of keys, which says what a color
-//! is for.
+//! the first line of the options, and the row with the groups of keys, which ends with what is
+//! picked.
 //!
 //! Nothing here knows who keeps the colors. A page passes what it shows as plain
 //! values and draws the lights itself.
 
 use std::collections::BTreeSet;
 
-use mygearpanel_core::{KeyboardLayout, PartId, PartKind, RgbColor};
+use mygearpanel_core::{KeyboardLayout, PartId, RgbColor};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Choices, MapPick, PartMap};
-use mygearpanel_ui::{Element, Space};
+use mygearpanel_ui::theme::Glyph;
+use mygearpanel_ui::widget::{Button, ChoiceButton, Choices, MapPick, PartMap};
+use mygearpanel_ui::{Align, Element, Length, Space};
 
 use crate::app::Msg;
 use crate::color_picker::CurrentColor;
-use crate::keyboard_page::{Drawing, LightsView, PickingMap, button_when, part_label};
+use crate::keyboard_page::{Drawing, LightsView, PickingMap};
 use crate::selection::{DrawingMsg, PartGroup, Selection};
-use crate::setting_rows::{muted, titled_row};
+use crate::setting_rows::{centered, muted, titled_row};
 
 /// What is picked on the drawing of the lights, and what helps to pick.
 #[derive(Debug, Clone, Copy)]
@@ -46,54 +47,64 @@ impl Picking<'_> {
         map.view("keyboard", |pick| Msg::Drawing(DrawingMsg::Pick(pick)))
     }
 
-    /// Returns the buttons that drop what is picked and take back the last color, for the end
-    /// of [`views_head`]. Both keep their place, so nothing goes to another line when one
-    /// comes.
-    pub fn buttons(self, strings: &Strings) -> [Element<Msg>; 2] {
-        let button = |is_shown: bool, name, msg| {
-            let button = button_when(self.enabled, name, Msg::Drawing(msg));
-            if is_shown {
-                button
-            } else {
-                button.only_place()
-            }
-        };
-        let has_picked = !self.selection.parts().is_empty();
-        let clear = DrawingMsg::Pick(MapPick::Clear);
-        [
-            button(has_picked, strings.deselect, clear),
-            button(self.shows_undo, strings.undo, DrawingMsg::UndoColor),
-        ]
+    /// Returns the row with the parts that are often picked together, and at its end what is
+    /// picked and the button that takes back the last color. With nothing picked, the place
+    /// of the first says what a color is for. Both keep their places, so nothing moves with a
+    /// pick.
+    pub fn groups(self, has_several_colors: bool, strings: &Strings) -> Element<Msg> {
+        let picked = self.selection.parts();
+        let mut row = group_buttons(self.layout, picked, self.enabled, strings);
+        row.push(self.end(has_several_colors, strings));
+        Element::wrapping_row(row).spacing(Space::Xs)
     }
 
-    /// Returns the row with the parts that are often picked together, and after them the
-    /// `purpose` of a color ([`purpose_text`]). It has room for every other one, so nothing
-    /// below it moves with a pick.
-    pub fn groups(self, purpose: &str, strings: &Strings) -> Element<Msg> {
-        let row = |text: &str| {
-            let mut row = group_buttons(self.layout, self.enabled, strings);
-            row.push(muted(text));
-            Element::wrapping_row(row).spacing(Space::S)
+    /// Returns the end of the row of [`Self::groups`].
+    fn end(self, has_several_colors: bool, strings: &Strings) -> Element<Msg> {
+        let count = self.selection.parts().len();
+        let pick = if count == 0 {
+            centered(vec![muted(purpose_text(has_several_colors, strings))])
+        } else {
+            let button = Button::secondary((strings.parts_selected)(count)).hint(strings.deselect);
+            let clear = Msg::Drawing(DrawingMsg::Pick(MapPick::Clear));
+            let button = if self.enabled {
+                button.on_click(clear)
+            } else {
+                button
+            };
+            // One key for every number, so the keyboard focus stays on it.
+            Element::from(button).key("deselect")
         };
-        let all = self.layout.parts().map(|part| part.id).collect();
-        let several = |parts| purpose_text(self.layout, parts, true, strings);
-        let names = self
-            .layout
-            .parts()
-            .map(|part| part_label(part.label, strings));
-        let longest = [
-            strings.take_color_hint.to_owned(),
-            several(&BTreeSet::new()),
-            several(&all),
-            names.max_by_key(|name| name.len()).unwrap_or("").to_owned(),
-        ];
-        row(purpose).room_for(longest.iter().map(|text| row(text)).collect())
+        let undo = Button::square(Glyph::UNDO).hint(strings.undo);
+        let undo = if self.enabled {
+            undo.on_click(Msg::Drawing(DrawingMsg::UndoColor))
+        } else {
+            undo
+        };
+        let undo = Element::from(undo).key("undo");
+        let undo = if self.shows_undo {
+            undo
+        } else {
+            undo.only_place()
+        };
+        let pick = pick.width_from_theme(|theme| theme.metrics.pick_button_width);
+        let both = Element::row(vec![pick, undo])
+            .spacing(Space::S)
+            .align(Align::Center);
+        // The spacer brings them to the right end, without a gap of its own.
+        Element::row(vec![Element::spacer(), both])
+            .spacing(Space::None)
+            .width(Length::Fill)
     }
 }
 
 /// Returns a button for each group of parts of `layout` that are often picked
-/// together.
-fn group_buttons(layout: &KeyboardLayout, enabled: bool, strings: &Strings) -> Vec<Element<Msg>> {
+/// together. The one whose parts are exactly the `picked` ones is marked, and drops them.
+fn group_buttons(
+    layout: &KeyboardLayout,
+    picked: &BTreeSet<PartId>,
+    enabled: bool,
+    strings: &Strings,
+) -> Vec<Element<Msg>> {
     let button = |group| {
         let name = match group {
             PartGroup::Wasd => "WASD",
@@ -104,7 +115,19 @@ fn group_buttons(layout: &KeyboardLayout, enabled: bool, strings: &Strings) -> V
             PartGroup::GKeys => strings.g_keys,
             PartGroup::Edge => strings.group_edge,
         };
-        button_when(enabled, name, Msg::Drawing(DrawingMsg::PickGroup(group)))
+        let is_marked = group.parts(layout) == *picked;
+        let msg = if is_marked {
+            DrawingMsg::Pick(MapPick::Clear)
+        } else {
+            DrawingMsg::PickGroup(group)
+        };
+        let button = ChoiceButton::new(name, is_marked);
+        if enabled {
+            // The next click takes the pick back, so a repeat must not.
+            Element::from(button.on_click(Msg::Drawing(msg))).once_per_press()
+        } else {
+            button.into()
+        }
     };
     PartGroup::of(layout).map(button).collect()
 }
@@ -136,12 +159,14 @@ pub(crate) fn color_spread(colors: impl Iterator<Item = RgbColor>) -> usize {
         .len()
 }
 
-/// Returns the first line of the options: the choice between `views`,
-/// with `shown` chosen, and `end` at its right edge.
+/// Returns the first line of the options: the choice between `views`, with `shown` chosen,
+/// the `brightness` ([`brightness_element`](crate::setting_rows::brightness_element)), if the
+/// keyboard has one, and `help` at its right edge.
 pub(crate) fn views_head(
     views: impl IntoIterator<Item = LightsView>,
     shown: LightsView,
-    end: Vec<Element<Msg>>,
+    brightness: Option<Element<Msg>>,
+    help: Option<Element<Msg>>,
     strings: &Strings,
 ) -> Element<Msg> {
     let views: Vec<_> = views.into_iter().collect();
@@ -155,32 +180,18 @@ pub(crate) fn views_head(
         (name.to_owned(), Msg::ShowLights(view))
     });
     let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
-    let mut head = vec![choices.into(), Element::spacer()];
-    head.extend(end);
+    let brightness = brightness.unwrap_or_else(Element::spacer);
+    let mut head = vec![choices.into(), brightness];
+    head.extend(help);
     titled_row(head)
 }
 
-/// Returns the text that says what a color is for. All of them are short, so they stand beside
-/// the groups of keys.
-pub(crate) fn purpose_text(
-    layout: &KeyboardLayout,
-    picked: &BTreeSet<PartId>,
-    has_several_colors: bool,
-    strings: &Strings,
-) -> String {
+/// Returns what a color is for while no key is picked.
+pub(crate) const fn purpose_text(has_several_colors: bool, strings: &Strings) -> &'static str {
     if has_several_colors {
-        let several = strings.several_colors;
-        return match picked.len() {
-            0 => several.to_owned(),
-            count => format!("{several} ({count})"),
-        };
-    }
-    let name = layout.parts().find(|part| picked.contains(&part.id));
-    match (picked.len(), name) {
-        (0, _) | (_, None) => strings.whole_keyboard.to_owned(),
-        (1, Some(part)) if part.kind == PartKind::Edge => strings.group_edge.to_owned(),
-        (1, Some(part)) => part_label(part.label, strings).to_owned(),
-        (count, _) => (strings.parts_selected)(count),
+        strings.several_colors
+    } else {
+        strings.whole_keyboard
     }
 }
 
@@ -189,7 +200,7 @@ mod tests {
     use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT as LAYOUT};
     use mygearpanel_i18n::Language;
     use mygearpanel_ui::element::Interaction;
-    use mygearpanel_ui::{RecordingCanvas, Rect, Theme};
+    use mygearpanel_ui::{RecordingCanvas, Rect, Size, Theme};
 
     use super::*;
 
@@ -217,9 +228,31 @@ mod tests {
     }
 
     #[test]
+    fn end_of_the_groups_is_as_wide_as_what_stands_in_it() {
+        let mut selection = Selection::default();
+        selection.pick(&LAYOUT, &MapPick::Part(0));
+        let picking = Picking {
+            layout: &LAYOUT,
+            selection: &selection,
+            shows_undo: true,
+            takes_color: false,
+            enabled: true,
+        };
+        let (mut canvas, theme) = (RecordingCanvas::new(), Theme::dark());
+        let end = picking.end(false, Language::English.strings());
+
+        let size = end.measure(Size::new(1000.0, 40.0), &mut canvas, &theme);
+
+        let metrics = &theme.metrics;
+        let parts = metrics.pick_button_width + theme.spacing.s + metrics.control_height;
+        assert_eq!(size.width.to_bits(), parts.to_bits());
+    }
+
+    #[test]
     fn group_buttons_are_only_for_what_the_keyboard_has() {
         let texts = |layout| {
-            let buttons = group_buttons(layout, true, Language::English.strings());
+            let picked = BTreeSet::new();
+            let buttons = group_buttons(layout, &picked, true, Language::English.strings());
             let mut row = Element::row(buttons);
             let (mut canvas, theme) = (RecordingCanvas::new(), Theme::dark());
             row.layout(Rect::new(0.0, 0.0, 1000.0, 40.0), &mut canvas, &theme);

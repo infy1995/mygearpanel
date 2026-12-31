@@ -5,6 +5,7 @@ use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Glyph, TextRole, Theme};
 use crate::widget::face::{OutlinedFace, touched_fill};
+use crate::widget::help_button::popup_text;
 use crate::widget::ring::paint_outer_ring;
 
 /// How prominent a [`Button`] is.
@@ -25,6 +26,7 @@ pub enum ButtonVariant {
 pub struct Button<Msg> {
     face: ButtonFace,
     on_click: Option<Msg>,
+    hint: Option<String>,
 }
 
 impl<Msg> Button<Msg> {
@@ -71,6 +73,14 @@ impl<Msg> Button<Msg> {
         self
     }
 
+    /// Returns the button with `hint` above it while the mouse rests on it. A button that
+    /// sends a message only.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
     /// Returns the text on the button.
     pub(super) fn label(&self) -> &str {
         &self.face.label
@@ -93,6 +103,7 @@ impl<Msg> Button<Msg> {
                 enabled: false,
             },
             on_click: None,
+            hint: None,
         }
     }
 }
@@ -101,8 +112,12 @@ impl<Msg: 'static> From<Button<Msg>> for Element<Msg> {
     fn from(button: Button<Msg>) -> Self {
         let key = button.face.label.clone();
         let element = Self::leaf(button.face).key(key);
-        match button.on_click {
+        let element = match button.on_click {
             Some(msg) => element.on_click(msg),
+            None => element,
+        };
+        match button.hint {
+            Some(hint) => element.popup_on_hover(move || popup_text(&hint), false),
             None => element,
         }
     }

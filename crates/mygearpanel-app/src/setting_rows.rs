@@ -7,7 +7,7 @@ use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Choices, Group, Icon, IconTone, Label, NumberField, ProgressBar, Slider, Tiles,
 };
-use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
+use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
 
@@ -235,6 +235,40 @@ pub(crate) fn stepped_percent_row(
     held: HeldKey,
     on_set: impl Fn(u8) -> Msg + Copy + 'static,
 ) -> Element<Msg> {
+    let slider = percent_slider(value, steps, enabled, held, None, on_set);
+    slider_row(&format!("{name} (%)"), slider)
+}
+
+/// Returns the slider of [`stepped_percent_row`] with its field, without a name and short
+/// enough for [`brightness_element`].
+pub(crate) fn short_percent_slider(
+    value: u8,
+    steps: PercentSteps,
+    enabled: bool,
+    held: HeldKey,
+    on_set: impl Fn(u8) -> Msg + Copy + 'static,
+) -> Element<Msg> {
+    let longest = |theme: &Theme| theme.metrics.head_slider_width;
+    percent_slider(value, steps, enabled, held, Some(longest), on_set)
+}
+
+/// Returns the brightness of the lights for the first row of their options: `slider` after a
+/// sun, which stands for its name.
+pub(crate) fn brightness_element(slider: Element<Msg>) -> Element<Msg> {
+    let sun = Icon::new(Glyph::BRIGHTER).tone(IconTone::Muted);
+    titled_row(vec![sun.into(), slider])
+        .key("brightness")
+        .width(Length::Fill)
+}
+
+fn percent_slider(
+    value: u8,
+    steps: PercentSteps,
+    enabled: bool,
+    held: HeldKey,
+    longest: Option<fn(&Theme) -> f32>,
+    on_set: impl Fn(u8) -> Msg + Copy + 'static,
+) -> Element<Msg> {
     let max_step = steps.last.max(1);
     let current_step = step_of_percent(value, max_step);
     let shown = percent_of_step(current_step, max_step);
@@ -265,11 +299,14 @@ pub(crate) fn stepped_percent_row(
     .page(page)
     .enabled(enabled);
     let slider = held.slider(slider);
-    let slider = slider.with_field(held.field(field), move |position| {
+    let slider = match longest {
+        Some(longest) => slider.at_most(longest),
+        None => slider,
+    };
+    slider.with_field(held.field(field), move |position| {
         let step = u8::try_from(position).unwrap_or(max_step).min(max_step);
         u32::from(percent_of_step(step, max_step))
-    });
-    slider_row(&format!("{name} (%)"), slider)
+    })
 }
 
 /// Maps a percent `value` (`0..=100`) to the nearest discrete step in

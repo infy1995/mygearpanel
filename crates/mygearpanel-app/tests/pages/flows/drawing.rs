@@ -1,7 +1,7 @@
 //! The drawing of a keyboard, which stands beside or above the options on every tab.
 
 use mygearpanel_app::effects::EdgeLight;
-use mygearpanel_app::selection::DrawingMsg;
+use mygearpanel_app::selection::{DrawingMsg, PartGroup};
 use mygearpanel_ui::widget::MapPick;
 
 use super::frame::{device_pages, shown_in};
@@ -239,7 +239,7 @@ fn text_for_what_a_color_is_moves_nothing_below_it() {
             assert_eq!(app.page_height(), height, "{window:?}, {language:?}");
             let picked = app.model().selection.parts().clone();
             app.worker(Msg::ChangeControl(key, ControlChange::Paint(picked, RED)));
-            app.click(app.strings().deselect);
+            app.deselect();
             assert!(app.shows(app.strings().several_colors));
             assert_eq!(app.page_height(), height, "{window:?}, {language:?}");
         }
@@ -302,7 +302,14 @@ fn groups_of_keys_keep_no_empty_line_below_them_in_the_smallest_window() {
         let is_next = |app: &TestApp| {
             let fill = app.clickables(strings.blend)[0].1.y;
             // Both are in the middle of rows as high as a button.
-            (fill - app.clickables("WASD")[0].1.y - 32.0 - gap).abs() < 2.0
+            // What is picked stands in the last line of the groups.
+            let end = [strings.whole_keyboard.to_owned(), app.picked_name()];
+            let painted = app.painted();
+            let last = painted.calls().iter().find_map(|call| match call {
+                DrawCall::Text { text, rect, .. } if end.contains(text) => Some(rect.center().y),
+                _ => None,
+            });
+            (fill - last.expect("the end of the groups") - 32.0 - gap).abs() < 2.0
         };
         assert!(is_next(&app), "{language:?}");
 
@@ -331,4 +338,223 @@ fn keyboard_at_brightness_0_has_its_least_light_beside_other_settings() {
     let least = key_at(1);
     assert_eq!(key_at(0), least);
     assert_ne!(key_at(2), least);
+}
+
+/// Returns where `text` is painted first.
+fn text_place(app: &TestApp, text: &str) -> Rect {
+    let painted = app.painted();
+    let mut calls = painted.calls().iter();
+    let place = calls.find_map(|call| match call {
+        DrawCall::Text {
+            text: shown, rect, ..
+        } if shown == text => Some(*rect),
+        _ => None,
+    });
+    place.expect("the text is painted")
+}
+
+/// Returns where the element is that shows `name`.
+fn place_of(app: &TestApp, name: &str) -> Rect {
+    let id = app.clickables(name)[0].0;
+    app.program.root().find(id).unwrap().rect()
+}
+
+#[test]
+fn brightness_stands_in_the_first_row_of_every_view() {
+    let controlled = devices_in(SampleState::Keyboard).remove(0);
+    let stored = keyboard_with_light("on key_colors 100 3 - rainbow");
+    let effect = Msg::ShowLights(LightsView::Effect);
+    let colors = Msg::ShowLights(LightsView::Colors);
+    let indicators = Msg::ShowLights(LightsView::Indicators);
+    let plain = Msg::ApplySetting(apex_pro().key, Setting::Lighting(Lighting::Onboard));
+    for (keyboard, is_controlled, views, beside) in [
+        (
+            controlled,
+            true,
+            vec![colors.clone(), effect.clone(), indicators],
+            None,
+        ),
+        (stored, false, vec![colors, effect], None),
+        (apex_pro(), false, vec![plain.clone()], Some(plain)),
+    ] {
+        let mut app = app_in(WINDOW_MIN_SIZE, &keyboard, is_controlled);
+        // Another value in each view, as the same one is sent only once.
+        for (view, percent) in views.into_iter().zip([30_u8, 60, 90]) {
+            if beside.is_none() {
+                app.worker(view.clone());
+            }
+            let first_row = sender(&app, &view);
+            let painted = app.painted();
+            let suns = painted.calls().iter().filter(
+                |call| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::BRIGHTER),
+            );
+            assert_eq!(suns.count(), 1, "{view:?}");
+            assert!(!app.shows("Brightness (%)"), "{view:?}");
+            let root = app.program.root();
+            let in_row = |id: &WidgetId| {
+                let rect = root.find(*id).unwrap().rect();
+                (rect.center().y - first_row.center().y).abs() <= 1.0
+            };
+            let sliders: Vec<_> = app.sliders().into_iter().enumerate().collect();
+            let row: Vec<_> = sliders.iter().filter(|(_, id)| in_row(id)).collect();
+            assert_eq!(row.len(), 1, "{view:?}: {sliders:?}");
+            let (index, id) = *row[0];
+            assert!(root.find(id).unwrap().rect().width <= 160.0, "{view:?}");
+
+            app.effects();
+            let fraction = f32::from(percent) / 100.0;
+            app.press_slider(index, fraction);
+            app.release_slider(index, fraction);
+            if is_controlled || beside.is_some() {
+                let asked = Setting::Brightness(Brightness::new(percent).unwrap());
+                assert_eq!(
+                    app.effects(),
+                    [Effect::ApplySetting(keyboard.key, asked)],
+                    "{view:?}"
+                );
+            } else {
+                let level = percent / 25 * 25;
+                let asked = format!("on key_colors {level} 3 - rainbow");
+                assert_eq!(asked_light(&mut app), Some(asked), "{view:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn group_is_marked_only_for_exactly_its_keys() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let mut app = app_in(WINDOW_SIZE, &keyboard, true);
+    let colors = Theme::dark().colors;
+    let fill = |app: &mut TestApp| {
+        app.event(InputEvent::PointerLeft);
+        app.fill_below("WASD")
+    };
+    assert_eq!(fill(&mut app), colors.control);
+
+    app.click("WASD");
+    assert_eq!(fill(&mut app), colors.accent);
+
+    let wasd = app.model().selection.parts().clone();
+    app.click("Q");
+    assert_eq!(fill(&mut app), colors.control);
+
+    app.click("WASD");
+    assert_eq!(app.model().selection.parts(), &wasd);
+    app.click("WASD");
+    assert!(app.model().selection.parts().is_empty());
+}
+
+#[test]
+fn another_group_replaces_the_pick() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let mut app = app_in(WINDOW_SIZE, &keyboard, true);
+    app.click("WASD");
+    app.click(app.strings().group_arrows);
+    let picked: Vec<u8> = app
+        .model()
+        .selection
+        .parts()
+        .iter()
+        .map(|part| part.0)
+        .collect();
+    assert_eq!(picked, [79, 80, 81, 82]);
+}
+
+#[test]
+fn second_click_on_deselect_changes_nothing() {
+    let controlled = devices_in(SampleState::Keyboard).remove(0);
+    let stored = keyboard_with_light("on key_colors 100 3 - rainbow");
+    for (keyboard, is_controlled) in [(controlled, true), (stored, false)] {
+        let mut app = app_in(WINDOW_SIZE, &keyboard, is_controlled);
+        app.worker(Msg::Drawing(DrawingMsg::Pick(MapPick::Part(3))));
+        click_color(&mut app, RED);
+        app.effects();
+        let colors = app.model().preferences.control_configs();
+        let button = place_of(&app, &(app.strings().parts_selected)(1)).center();
+
+        app.click_at(button);
+        app.click_at(button);
+
+        assert!(app.model().selection.parts().is_empty());
+        assert_eq!(app.effects(), [], "{is_controlled}");
+        assert_eq!(app.model().preferences.control_configs(), colors);
+    }
+}
+
+#[test]
+fn group_of_keys_is_picked_once_while_enter_or_space_is_held() {
+    for key in [Key::Activate, Key::Space] {
+        for repeats in [1, 2] {
+            let mut app = app_in(
+                LARGE_WINDOW,
+                &devices_in(SampleState::KeyboardControlled)[0],
+                true,
+            );
+            app.focus(|msg| *msg == Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd)));
+
+            app.key(key);
+            for _ in 0..repeats {
+                app.event(InputEvent::KeyRepeat(key));
+            }
+            assert_eq!(app.model().selection.parts().len(), 4, "{repeats}");
+
+            app.focus(|msg| *msg == Msg::Drawing(DrawingMsg::Pick(MapPick::Clear)));
+            app.key(key);
+            for _ in 0..repeats {
+                app.event(InputEvent::KeyRepeat(key));
+            }
+            assert!(app.model().selection.parts().is_empty(), "{repeats}");
+        }
+    }
+}
+
+#[test]
+fn nothing_moves_with_a_pick() {
+    let keyboard = devices_in(SampleState::Keyboard).remove(0);
+    let key = keyboard.key;
+    let parts = keyboard.layout.unwrap().parts().count();
+    for window in WINDOWS {
+        for language in Language::ALL {
+            let mut app = app_in(window, &keyboard, true);
+            app.worker(Msg::SetLanguage(language));
+            app.worker(Msg::ChangeControl(key, ControlChange::Color(RED)));
+            let strings = app.strings();
+            let places = |app: &TestApp| {
+                let groups = [
+                    "WASD",
+                    strings.group_letters,
+                    strings.group_arrows,
+                    strings.group_function_keys,
+                    strings.group_digits,
+                    strings.g_keys,
+                    strings.group_edge,
+                ]
+                .map(|name| place_of(app, name));
+                let first_row = sender(app, &Msg::ShowLights(LightsView::Effect));
+                let undo = sender(app, &Msg::Drawing(DrawingMsg::UndoColor));
+                let root = app.program.root();
+                let mut ids = root.clickable_ids().into_iter();
+                let picture =
+                    ids.find(|&id| matches!(root.message(id), Some(Msg::PickColor { .. })));
+                let picture = root.find(picture.expect("a picture")).unwrap().rect();
+                (groups, first_row, undo, picture, app.page_height())
+            };
+            let before = places(&app);
+            let purpose = text_place(&app, strings.whole_keyboard);
+
+            app.worker(Msg::Drawing(DrawingMsg::Pick(MapPick::Part(0))));
+            assert_eq!(places(&app), before, "{window:?}, {language:?}, one");
+            let button = place_of(&app, &app.picked_name());
+            assert!(purpose.width < button.width, "{window:?}, {language:?}");
+            let off = purpose.center().x - button.center().x;
+            assert!(off.abs() <= 1.0, "{window:?}, {language:?}");
+
+            for part in 1..parts {
+                app.worker(Msg::Drawing(DrawingMsg::Pick(MapPick::Part(part))));
+            }
+            assert_eq!(app.model().selection.parts().len(), parts);
+            assert_eq!(places(&app), before, "{window:?}, {language:?}, all");
+        }
+    }
 }

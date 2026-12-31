@@ -159,8 +159,8 @@ fn undo_brings_the_colors_back_and_leaves_the_bar() {
         app.click(strings.blend);
         app.click(strings.theme_neon);
         app.click(strings.blend_down);
-        app.click(strings.undo);
-        app.click(strings.undo);
+        app.click_undo();
+        app.click_undo();
         app.click(strings.stored_one_color);
         app.effects();
 
@@ -262,7 +262,7 @@ fn held_arrow_on_the_bar_is_one_change_to_take_back() {
     }
     assert_ne!(app.model().preferences.control_configs(), start);
 
-    app.click(strings.undo);
+    app.click_undo();
     assert_eq!(app.model().preferences.control_configs(), start);
 
     // Each write blinks on a keyboard that stores them.
@@ -304,8 +304,7 @@ fn color_that_the_blend_has_gives_it_to_keys_that_show_something_else() {
         let mut app = app_with_blend(is_controlled);
         let red = RgbColor::new(0xFF, 0, 0);
         click_color(&mut app, red);
-        let undo = app.strings().undo;
-        app.click(undo);
+        app.click_undo();
         app.effects();
         assert_eq!(gradient(&app).stops()[0].1, red);
 
@@ -346,7 +345,7 @@ fn view_stays_what_the_user_chose() {
         let mut app = app_with_blend(is_controlled);
         let strings = app.strings();
         app.click(strings.theme_forest);
-        app.click(strings.undo);
+        app.click_undo();
         assert_eq!(app.model().blend.fill, Some(KeysFill::Blend));
         assert!(app.shows(strings.theme_forest), "{is_controlled}");
         app.click(strings.theme_forest);
@@ -394,9 +393,15 @@ fn color_of_a_clicked_key_goes_to_what_is_colored_and_picks_nothing() {
 
         let colors = Theme::dark().colors;
         assert_eq!(app.fill_below(strings.take_color), colors.control);
+        let button = |app: &TestApp, name| {
+            let id = app.clickables(name)[0].0;
+            app.program.root().find(id).unwrap().rect()
+        };
+        let place = button(&app, strings.take_color);
         app.click(strings.take_color);
         app.event(InputEvent::PointerLeft);
-        assert_eq!(app.fill_below(strings.take_color), colors.accent);
+        assert_eq!(button(&app, strings.take_color_hint), place);
+        assert_eq!(app.fill_below(strings.take_color_hint), colors.accent);
         assert!(app.shows(strings.take_color_hint), "{is_controlled}");
         click_key(&mut app, 7);
         assert!(!app.shows(strings.take_color_hint), "only one click");
@@ -410,8 +415,8 @@ fn color_of_a_clicked_key_goes_to_what_is_colored_and_picks_nothing() {
         click_key(&mut app, 7);
         assert_eq!(gradient(&app).stops()[0], (0, red), "{is_controlled}");
         assert_eq!(app.model().selection.parts(), &picked);
-        app.click(strings.undo);
-        app.click(strings.undo);
+        app.click_undo();
+        app.click_undo();
         app.effects();
     }
 }
@@ -420,8 +425,8 @@ fn color_of_a_clicked_key_goes_to_what_is_colored_and_picks_nothing() {
 fn taking_a_color_ends_without_one() {
     let ways: [fn(&mut TestApp); 7] = [
         |app| app.key(Key::Escape),
-        |app| app.click(app.strings().take_color),
-        |app| app.click(app.strings().deselect),
+        |app| app.click(app.strings().take_color_hint),
+        |app| app.deselect(),
         |app| app.click(app.strings().effect),
         |app| app.click(app.strings().blend),
         |app| app.worker(Msg::ShowPage(Page::Settings)),
