@@ -16,10 +16,11 @@ MyGearPanel is dark, flat and calm, and feels at home on Windows 11. Its own
 look comes from the layout and the palette, not from decoration:
 
 - a narrow bar with the devices on the left, Settings pinned at its bottom;
-- one column of borderless cards on a slightly lighter surface, each with its
-  semibold title inside;
+- the name of the device and its tabs, which stay, and one panel on a slightly lighter
+  surface with one column of groups, each under its semibold title; only the panel scrolls;
+- Settings and the page without a device: one column of borderless cards on that surface;
 - the values of a choice joined into one control; tabs glued to the panel whose content
-  they switch (capsules on a page without such a panel);
+  they switch;
 - neutral surfaces and controls, with a nearly white accent for what is chosen.
   Strong color belongs to the devices and to success, warning and failure.
 
@@ -28,9 +29,9 @@ What we avoid, so the app does not look like other tools:
 - device pills along the top of the window;
 - a header with a ring gauge and a big name with the percentage on the right;
 - tabs underlined with a line: a tab is a piece of its panel, not a word with a mark;
-- cards with a thin border, and two columns of cards side by side.
+- cards on the page of a device, cards with a thin border, and two columns of them.
 
-Show less, not more: one idea per card, no ornament, no second accent color.
+Show less, not more: one idea per group, no ornament, no second accent color.
 
 ## Colors
 
@@ -40,9 +41,9 @@ control has in which state is in [States](#states).
 | Purpose | Token | Use for |
 | ------- | ----- | ------- |
 | Surfaces | `background` | the window, also behind the bar with the devices: the two are one, without a line between them |
-| | `surface`, `surface_hover` | a card, and a clickable card under the mouse. Content sits on a card; nothing deeper than a card inside a card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
+| | `surface`, `surface_hover` | the panel with the options of a device and the open tab, a card on another page, and a clickable card under the mouse. Nothing lies deeper than a card inside a card, and no card lies on the panel. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | | `drawing_ground` | the body of a drawing of a device, darker than the window, with a `line` outline; what a drawing leaves free between and beside its parts |
-| Controls | `control`, `control_hover`, `control_pressed` | what the user operates on a card. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
+| Controls | `control`, `control_hover`, `control_pressed` | what the user operates on the panel or a card. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
 | | `control_outline` | the outline of a control without a fill; cards never have one |
 | | `track` | the unfilled part of sliders, gauges and equalizer bands |
 | | `scroll_bar` | the scroll bar at rest |
@@ -74,8 +75,7 @@ A state changes the look like this; "-" means that there is no such state.
 | Value of joined `Choices`, in a trough of `control_pressed` | no fill, `text` | `control_hover` | `control` | `accent`, `text_on_accent`, semibold; `accent_hover`, `accent_pressed` | no fill, `text_muted` | `selected_disabled`, `text`, semibold |
 | Separate choice (`ChoiceButton`, `Toggles`, `Choices` with icons or in columns) | `control`, `text` | `control_hover` | `control_pressed` | as in joined | `control`, `text_muted` | as in joined |
 | Tile, choice with a picture of colors | `control_pressed`, `text` | `control_hover` | `control` | `control`, `accent` ring inside, semibold; hover `control_hover`, pressed `control_pressed` | `control_pressed`, `text_muted` | `control`, `text_muted` ring inside, `text_muted`, semibold |
-| Tab | no fill, `text_muted` | `surface_hover`, `text` | `surface`, `text` | `control`, `text`, semibold | - | - |
-| Tab glued to a panel (`Tabs::glued`) | no fill, `text_muted` | no fill, `text` | `surface`, `text` | `surface`, `text`, semibold, no gap to the panel | - | - |
+| Tab | no fill, `text_muted` | no fill, `text` | `surface`, `text` | `surface`, `text`, semibold, no gap to the panel | - | - |
 | Item of the bar with the devices | no fill, `text_muted` | `surface` | `control_pressed` | `control`, `text`, also under the mouse and pressed; regular weight, no stripe | - | - |
 | Item of a menu | no fill, `text` | `control_hover` | `control_pressed` | semibold | `text_muted` | `text_muted`, semibold |
 | Switch off | no fill, `control_outline`, thumb `text_muted` | `control_hover`, thumb `text` | `control_pressed`, thumb `text` | - | outline `line`, thumb `text_muted` | - |
@@ -92,7 +92,7 @@ A state changes the look like this; "-" means that there is no such state.
 | Picked key without a light | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `control`, `text_muted` outline inside |
 | Key with a light | `drawing_ground` mixed with `control` by 0.62, tinted by the light, no channel darker than without | lighter face, `text_muted` outline inside | `background` | `focus` outline inside | face `control`, `text_muted` | `text_muted` outline inside |
 | Light strip or ring of a drawing | its light | `text_muted` ring outside | - | `focus` ring outside | light faded | `text_muted` ring outside |
-| `ColorSwatch` | the color with a `line` edge (`text_muted` where the card would hide it) | `text_muted` outline inside | as hover | smaller, `focus` ring outside, check mark | color faded | smaller, color faded, `text_muted` ring outside |
+| `ColorSwatch` | the color with a `line` edge (`text_muted` where the ground would hide it) | `text_muted` outline inside | as hover | smaller, `focus` ring outside, check mark | color faded | smaller, color faded, `text_muted` ring outside |
 | Handle of a `GradientBar` | its color, white ring with a dark edge | and `text_muted` ring outside | - | and `focus` ring outside | faded, `text_muted` in place of the white | faded, and `text_muted` ring outside |
 
 Rings and outlines are `focus_width` wide. A ring outside has a gap of the same
@@ -118,14 +118,14 @@ the mouse.
 
 ## Shapes and sizes
 
-- `radii.medium`: controls, tiles, banners and focus rings (but that of a tab glued to a
-  panel, which has the shape of the tab). `radii.large`: cards, items of the bar with
+- `radii.medium`: controls, tiles, banners and focus rings (but that of a tab,
+  which has the shape of the tab). `radii.large`: cards, items of the bar with
   the devices, popups and the badge on the taskbar. `radii.drawing`: the body of a
-  drawing. `radii.small`: values inside a trough, keys and other small parts. A tab glued
-  to a panel is round with `radii.large` at the top and straight down to the panel.
-  `radii.full`: round ends (capsule tabs, progress bars, switches, tracks).
-- Buttons, choices, tabs, fields and swatches are `control_height` high, with
-  `control_padding` left and right of their text. Tabs glued to a panel are `tab_height`
+  drawing. `radii.small`: values inside a trough, keys and other small parts. A tab
+  is round with `radii.large` at the top and straight down to the panel.
+  `radii.full`: round ends (progress bars, switches, tracks).
+- Buttons, choices, fields and swatches are `control_height` high, with
+  `control_padding` left and right of their text. Tabs are `tab_height`
   high with `tab_padding`, `tab_gap` apart. So the text of the first tab stands over the
   content of the panel.
 - Constants for the proportions of one widget stay in its file; a size that two
@@ -167,9 +167,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   message that changes neither the device nor the tab leave the page where it is
   (`Element::scroll_name`).
 - **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
-  line `head_height` high that stays in view while the page scrolls below it
-  (`Element::under_head`). It begins and ends in line with the cards, and the wheel over it
-  moves the page. After the name, `spacing.m` apart, stand the state in `Muted` and the
+  line `head_height` high that stays in view while the page scrolls below it.
+  On the page of a device it is a part of the workbench (see below); on another one it
+  begins and ends in line with the cards (`Element::under_head`). The wheel over it moves
+  the page. After the name, `spacing.m` apart, stand the state in `Muted` and the
   badges; what belongs to the whole device (the profiles) stands at the right end. Where
   the room ends, the state gets an ellipsis first and then the name; the number of an equal
   name, the badges and the controls stay whole. A message never changes the head and never
@@ -244,7 +245,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   either the list scrolls, while Settings stays in place; the chosen device is kept in view.
   Without devices the list has the item "Devices" ("Searching" at the start), which
   leads back to the main page.
-- **Device page**: the head, then the tabs, then the sections
+- **Device page**: the head and the tabs, then the panel with the options
   ([parts](BUILDING_A_PAGE.md#frame-of-a-page)). The state beside the name is the
   level of the battery, or the connection where there is no battery ("not
   connected · last 85%" while the device is away). A low battery stands there as a
@@ -253,17 +254,17 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   no row. A tab stands for the part of the device whose behaviour is changed there.
   "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
   controls it, then what belongs to no part of it, such as the polling rate and the
-  sleep time, then the backup. Every device has it, because its last card is always there:
+  sleep time, then the backup. Every device has it, because its last group is always there:
   "Firmware and connection", with a row for the connection, one for where the settings are
   kept ("Settings", only for a device that stores them itself, and not while MyGearPanel
   controls it), then one for the version of the device and one for that of its receiver, as muted text. A
   version that is not known has no row and no explanation. One that was read stays while the
   device is away, and also on a connection that tells none (Bluetooth), with the same title.
-  A device whose driver tells no version, and of which none is known, has the same card as
-  "Connection and settings" if it has the row "Settings", else the card
+  A device whose driver tells no version, and of which none is known, has the same group as
+  "Connection and settings" if it has the row "Settings", else the group
   "Connection": the title and the value alone, without the name of a row. The order of the
   tabs and the tab of every setting are in `device_tabs.rs` alone.
-- **A drawing and its options** (`Element::workbench`, so far only in the gallery): the head,
+- **A drawing and its options** (`Element::workbench`, the page of every device): the head,
   the drawing of the device, the tabs and one panel with the options. Only the options
   scroll. `arrange` in `mygearpanel-ui/src/arrange.rs` places them, by the room and the shape
   of the drawing, never by the device. A wide drawing (its height is below half of its
@@ -274,42 +275,41 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   `options_width_wide` from `options_wide_from` on, where the drawing still gets
   `drawing_width_beside`). Above them the drawing takes at most `drawing_height_share` of the
   height of the window, but is never narrower than `drawing_min_width`. Without a drawing the
-  panel stands alone in the middle, at most `options_max_width` wide. Without tabs the panel
+  panel stands alone in the middle, at most `options_max_width` wide, at one place for all
+  tabs and all such devices. A keyboard still hands over its drawing as the first group on the
+  panel. Without tabs the panel
   begins where they would, so no empty row is left. The name, the drawing
   and the tabs below it begin in one line, `spacing.m` from the left edge; beside the drawing
   the tabs begin as far from the edge of the panel. The panel is `surface` without a radius
   and reaches the lower edge of the window; inside it are `panel_top`, `spacing.xl` at the
   sides and `panel_end`.
-- **Groups on the panel** (`Group` in `Groups`, so far only in the gallery): the panel has no
-  cards. A group is its title in `SectionTitle`, `spacing.s` above its controls at every
-  width, the help button after the title and, at the right end of that line, a note in
-  `Muted` and a badge; `spacing.s` between its controls. A `Switch` may take the place of
-  the title. Groups are `group_gap` apart, but two that are only a switch `spacing.s`,
-  because they belong together. A group is at most `content_max_width` wide. Its rows have
+- **Groups on the panel** (`Group` in `Groups`): a page of a device is put together in
+  `device_page.rs` alone, from groups that are built with the helpers in `setting_rows.rs`
+  (both in `crates/mygearpanel-app/src`), so all devices look the same. The panel has no cards.
+  A group is its title in `SectionTitle`, `spacing.s` above its controls at every width, the
+  help button after the title and, at the right end of that line, a note in `Muted` and a
+  badge; `spacing.s` between its controls. The line is as high as the help button, with or
+  without one, so nothing below it moves when one comes. A `Switch` may take the place of
+  the title. Groups are `group_gap` apart, whatever is in them, so nothing jumps
+  when a switch gets an option below it. A group is at most `content_max_width` wide. Its rows have
   `spacing.s` between them, so a row with a control 32 high and the gap after it
-  take 40.
+  take 40. Short rows (`short_rows` in `setting_rows.rs`) stand in two columns, `spacing.xxl`
+  apart, where the group is as wide as it can be. A row with the field that picks a color
+  never does: it needs the whole width.
 - **A banner in the panel** (`Banner::in_panel`) has the fill of its tone and
   `radii.medium`, 10 inside above and below and `spacing.m` at the sides, 20 below it, and
   is at most `content_max_width` wide. Its action stands beside the text; where the text
   would get narrower than 180, below it, `spacing.s` apart.
-- **Wide windows**: the content stops growing and stands in the middle of the
-  panel (`Element::content_width`); room beside it stays empty. The settings
-  and a page without a device stop at `content_max_width`. The pages of all devices
-  get wider, all of them equally, so nothing moves when another device or tab is
-  chosen. A keyboard with a drawing decides where: only where the effects and the
-  options below the drawing then need fewer rows (`device_page_width`); a larger
-  drawing alone would push them down. From there the width follows the window, its
-  height too
-  (`Theme::drawing_page_width`). The first free space stays on the right
-  (`content_slack`), so the content does not move at once where a window gets a little wider.
-- **Cards**: one column, all as wide as the content. A page of a device is
-  put together in `device_page.rs` alone, from cards that are built with the helpers in
-  `setting_rows.rs` (both in `crates/mygearpanel-app/src`), so all devices look the same.
-- **Inside a card**: the title (with the unit, "Polling rate (Hz)"), the
-  controls. A choice goes *below* its name, or beside it (`named_row`) in a card with
+- **Wide windows**: the content stops growing and stands in the middle of the room beside the
+  bar; what is beside it stays empty. The settings and a page without a device stop at
+  `content_max_width` (`Element::content_width`), a device by the rules of its workbench.
+- **Cards** (`Card`): in the settings and on a page without a device, one column, all as wide
+  as the content.
+- **Inside a group or a card**: the title (with the unit, "Polling rate (Hz)"), the
+  controls. A choice goes *below* its name, or beside it (`named_row`) in a group with
   several of them. A `Switch` has its
   name on the left and the track at the right edge; as the only setting of a
-  card it takes the place of the title (`Card::switch`). A `Slider` has its name on
+  group it takes the place of the title (`Group::switch`). A `Slider` has its name on
   the left (`slider_row`) and its value in a field on the right. The current
   value is not repeated in the title.
 - **A row** (`Element::named`, which `named_row` uses) is a name,
@@ -321,22 +321,13 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   (a slider, a text beside its buttons) takes what is left and stays beside the name. This
   follows from the width alone and keeps the controls the same ones, so the focus and an
   open explanation outlive a resize.
-- **Inside a wide card** the title stands on the left and its controls beside it, so
-  the controls of all cards begin in one line and end at the right edge
-  (`Element::titled`, which `Card` uses). A `Switch` keeps its track at the right
-  edge, under the other tracks and the fields; what belongs to it begins below in
-  the line of the controls. Nothing stands alone in the middle of a card. In a card
-  without a title, groups of rows stand side by side (`row_groups` in
-  `setting_rows.rs`), or a row keeps the width of a narrow page (`short_row`). All
-  this follows from the width alone, never from the device, and keeps the order of
-  the controls, so the focus is not lost while the window is resized.
-- **Only what applies**: a card shows the controls that belong to what is
+- **Only what applies**: a group shows the controls that belong to what is
   chosen now, never greyed out ones for something else (the options of a
   lighting effect, the kinds of work of a key). Its height is that of its
   tallest content at the current width (`Element::room_for`), so nothing moves
   when something else is chosen. A choice between whole views, like the colors, the
   effect and the indicators of a keyboard, keeps no room for the others. The
-  last card of a page may end below its last row instead, with that room kept under it. A button that can do
+  last group of a page may end below its last row instead, with that room kept under it. A button that can do
   nothing now is not shown, except as an item of a menu; where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
@@ -364,10 +355,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   while a frame is drawn. A name that already stands on the part is not shown, and
   a drawing without choices shows no names.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
-  wheel or the lock on the drawing, and the one card below it belongs to the
+  wheel or the lock on the drawing, and the one group below it belongs to the
   picked part: names in a column on the left, controls beside them. A part with
   a common sign (play, mute, a padlock) shows the glyph instead of its word; the
-  word stands in the card below and is its accessible name. On a lit drawing
+  word stands in the group below and is its accessible name. On a lit drawing
   what is on a key shines in the color of the key over a dark face, lightened
   as far as it needs to be read; a picked part has an outline (see [States](#states)), so its color
   stays visible. The glow round a light stays inside the drawing.
@@ -375,16 +366,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   those are lighter (`PartTone::Tinted`) and show its sign in place of their label
   (`MapPart::sign`); the others are dim (`PartTone::Dim`), but can be read and
   picked like any key. A picked key is filled with the accent, whatever it was before,
-  and, when it is the only one, a little larger than the others, over their edges. The head of the card draws it
+  and, when it is the only one, a little larger than the others, over their edges. The head of the group draws it
   as a cap (`KeyCaps`), with an arrow to the sign and the name of what it does. The Fn key stays plain with its own label: it is
   held, and has no function of its own. The sign is a glyph
   that says it at a glance, or two or three characters where there is none ("B1").
-  The card below says it in words, together with the real name of the key.
+  The group below says it in words, together with the real name of the key.
 - **A drawing without choices**: a keyboard with one color for all keys has the same
   drawing in that color, as bright as it looks at the chosen brightness. Nothing on
   it can be picked, so it is no stop for the Tab key. It is not lit while the
   keyboard shows lighting of its own, which the app does not know. A keyboard whose
-  layout is not known has no drawing; the cards stay in their order.
+  layout is not known has no drawing; the groups stay in their order.
 - **A small screen** on a device is a dark shape with its name on the drawing of the
   device, where its picture would be too small to read. Its own tab starts with
   the picture that the app drew last, and is dark when the app draws nothing on it.
@@ -408,8 +399,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   in view or the window is not active, and there is none when Windows shows no
   animations. A held key is a state and no movement, so it is shown then too, exactly as
   long as it is held.
-- **Explanations** are hidden: a card shows its name and its controls, and
-  a help button beside the name (`Card::help`) opens the text in a popup, so
+- **Explanations** are hidden: a group shows its name and its controls, and
+  a help button beside the name (`Group::help`) opens the text in a popup, so
   nothing on the page moves. One is open at a time; a click elsewhere, Escape,
   Tab or scrolling closes it. The sign of a tile also opens it while the mouse
   rests there; a click keeps it open. Never put a grey sentence under a control.
@@ -420,17 +411,17 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **The Battery tab** of every device with a battery holds all about it, also
   what the app does with the level (when it is low, when it is charged, the taskbar). It works the
   same while the device is not connected. It stands last, only before the "Device"
-  tab. Its first card always has the same lines (a large text, a note, the chart, two
+  tab. Its first group always has the same lines (a large text, a note, the chart, two
   facts), so nothing moves when the battery starts to charge or the device goes away.
   There are two exceptions, both for a keyboard that is not connected: a notice above
-  the cards says why and moves them down, and one whose battery was never read has no
-  first card. Every number was measured on this computer; until then the card says how
-  much of it is done. The card with the last charges is there once one of them is over.
+  the groups says why and moves them down, and one whose battery was never read has no
+  first group. Every number was measured on this computer; until then the group says how
+  much of it is done. The group with the last charges is there once one of them is over.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between the items of the bar; `S`
-  between a title and its controls and between separate buttons of a choice; `M`
-  between controls inside a card and between cards; `L` inside a card
-  (padding) and between the tabs and the cards; `Xxl` and `Xl`
+  between a title and its controls, between the rows of a group and between separate buttons
+  of a choice; `M` between controls inside a card, between cards and between a name and its
+  control; `L` inside a card (padding); `Xxl` and `Xl`
   for the page margin (the head brings the space above the page). Use the same step for the same job on every page.
 - **Large windows** show everything larger, text and controls alike, on top of the scale
   of the screen: 8/7 from 2200x1200 on, 9/7 from 3200x1800 on (DIPs of the screen, both

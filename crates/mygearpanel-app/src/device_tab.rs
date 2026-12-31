@@ -11,7 +11,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Card, Choices, Steps, Switch};
+use mygearpanel_ui::widget::{Choices, Group, Steps, Switch};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::ControlChange;
@@ -100,7 +100,7 @@ fn control_card(
     });
     let choices =
         Choices::new(options, usize::from(is_controlled)).enabled(view.connection.is_some());
-    let card = Card::new().title(strings.controlled_by).child(choices);
+    let card = Group::new().title(strings.controlled_by).child(choices);
     with_help(card, HelpTopic::Control, control_hint(view, strings), help).into()
 }
 
@@ -132,7 +132,7 @@ fn polling_rate_card(
             Msg::ApplySetting(key, Setting::PollingRate(rate)),
         )
     });
-    let mut card = Card::new()
+    let mut card = Group::new()
         .title(format!("{} ({})", strings.polling_rate, strings.unit_hz))
         .child(Choices::new(options, selected).enabled(enabled));
     if current.is_some_and(|rate| rate.as_hz() >= HIGH_RATE_HZ) {
@@ -176,7 +176,7 @@ fn sleep_card(
         None => Element::row(vec![warning(strings.sleep_never_hint)]),
     };
     let options = options(state.time).room_for(vec![options(other)]);
-    let card = Card::new().switch(switch).child(options);
+    let card = Group::new().switch(switch).child(options);
     with_help(card, HelpTopic::Sleep, strings.sleep_help, help).into()
 }
 
@@ -220,7 +220,7 @@ fn debounce_card(
         steps.into(),
         muted(strings.debounce_safer),
     ]);
-    let card = Card::new().title(strings.debounce).child(row);
+    let card = Group::new().title(strings.debounce).child(row);
     with_help(card, HelpTopic::Debounce, strings.debounce_help, help).into()
 }
 
@@ -247,7 +247,7 @@ fn firmware_card(
     // One that tells none on this connection may have told it on another one.
     let has_versions = view.tells_firmware || !view.firmware.is_empty();
     if !has_versions && kept.is_none() {
-        let card = Card::new().title(strings.connection);
+        let card = Group::new().title(strings.connection);
         return card.child(muted(connection)).into();
     }
     let own_name = match view.info.kind {
@@ -264,7 +264,7 @@ fn firmware_card(
     } else {
         strings.connection_and_settings
     };
-    let mut card = Card::new()
+    let mut card = Group::new()
         .title(title)
         .child(named_row(strings.connection, muted(connection)));
     if let Some(kept) = kept {

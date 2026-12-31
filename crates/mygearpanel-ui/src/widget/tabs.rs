@@ -1,18 +1,16 @@
-//! Tabs drawn as capsules with the selected one filled, or glued to a panel below them.
+//! Tabs glued to the panel below them.
 
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
-use crate::theme::{Space, TextRole, Theme};
-use crate::widget::ring::paint_outer_ring;
+use crate::theme::{TextRole, Theme};
 
-/// A row of page names; the selected one is filled. It is not in the accent color, which
-/// marks the chosen values on the page.
+/// A row of page names on top of a panel. The selected one has the tone of the panel and no gap
+/// to it; it is not in the accent color, which marks the chosen values on the page.
 #[derive(Debug, Clone)]
 pub struct Tabs<Msg> {
     names: Vec<(String, Msg)>,
     selected: usize,
-    is_glued: bool,
 }
 
 impl<Msg> Tabs<Msg> {
@@ -22,22 +20,12 @@ impl<Msg> Tabs<Msg> {
         Self {
             names: tabs.into_iter().collect(),
             selected,
-            is_glued: false,
         }
-    }
-
-    /// Returns the tabs glued to a panel below them: the selected one has the tone of the
-    /// panel and no gap to it.
-    #[must_use]
-    pub fn glued(mut self) -> Self {
-        self.is_glued = true;
-        self
     }
 }
 
 impl<Msg: 'static> From<Tabs<Msg>> for Element<Msg> {
     fn from(tabs: Tabs<Msg>) -> Self {
-        let (selected, is_glued) = (tabs.selected, tabs.is_glued);
         let children = tabs
             .names
             .into_iter()
@@ -46,17 +34,15 @@ impl<Msg: 'static> From<Tabs<Msg>> for Element<Msg> {
                 let key = label.clone();
                 Self::leaf(Tab {
                     label,
-                    selected: index == selected,
-                    is_glued,
+                    selected: index == tabs.selected,
                     follows_another: index > 0,
                 })
                 .key(key)
                 .on_click(msg)
             })
             .collect();
-        // Glued tabs keep their small gap inside themselves: no step of the scale is so small.
-        let gap = if is_glued { Space::None } else { Space::S };
-        Self::row(children).spacing(gap)
+        // The tabs keep their small gap inside themselves: no step of the scale is so small.
+        Self::row(children)
     }
 }
 
@@ -65,13 +51,12 @@ impl<Msg: 'static> From<Tabs<Msg>> for Element<Msg> {
 struct Tab {
     label: String,
     selected: bool,
-    is_glued: bool,
     follows_another: bool,
 }
 
 impl Tab {
     fn text_style(&self, theme: &Theme, state: State) -> TextStyle {
-        let is_lit = state.hovered || (self.is_glued && state.pressed);
+        let is_lit = state.hovered || state.pressed;
         let (role, color) = match (self.selected, is_lit) {
             (true, _) => (TextRole::ControlSelected, theme.colors.text),
             (false, true) => (TextRole::Control, theme.colors.text),
@@ -83,9 +68,9 @@ impl Tab {
         }
     }
 
-    /// Returns the room before the shape of a glued tab, which parts it from the one before.
+    /// Returns the room before the shape of the tab, which parts it from the one before.
     fn gap(&self, theme: &Theme) -> f32 {
-        if self.is_glued && self.follows_another {
+        if self.follows_another {
             theme.metrics.tab_gap
         } else {
             0.0
@@ -97,30 +82,16 @@ impl Tab {
         rect.split_left(self.gap(theme)).1
     }
 
-    /// Paints the fill of a tab that is glued to a panel: round at the top, and straight down
+    /// Paints the fill of the tab: round at the top, and straight down
     /// into the panel, which is painted over that part. Their joint would show as a line
     /// where it falls between two pixels.
-    fn paint_glued(&self, face: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
+    fn paint_fill(&self, face: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         if self.selected || state.pressed {
             let fill = Fill::Solid(theme.colors.surface);
             canvas.fill_rect(face, theme.radii.large, fill);
             let lower = face.split_top(face.height / 2.0).1;
             let height = lower.height + theme.metrics.border_width;
             canvas.fill_rect(Rect { height, ..lower }, 0.0, fill);
-        }
-    }
-
-    fn paint_capsule(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
-        let colors = &theme.colors;
-        let background = match (self.selected, state.pressed, state.hovered) {
-            (true, _, _) => Some(colors.control),
-            (false, true, _) => Some(colors.surface),
-            (false, false, true) => Some(colors.surface_hover),
-            (false, false, false) => None,
-        };
-        if let Some(color) = background {
-            let radius = theme.radii.full.min(rect.height / 2.0);
-            canvas.fill_rect(rect, radius, Fill::Solid(color));
         }
     }
 }
@@ -135,32 +106,19 @@ impl Draw for Tab {
         .text_style(theme, State::default());
         let label = text.measure_text(&self.label, &style, f32::INFINITY);
         let metrics = &theme.metrics;
-        if self.is_glued {
-            // On a whole DIP, so the edges of the tabs are sharp.
-            let width = (label.width + 2.0 * metrics.tab_padding).ceil();
-            Size::new(width + self.gap(theme), metrics.tab_height)
-        } else {
-            let width = label.width + 2.0 * metrics.control_padding;
-            Size::new(width, metrics.control_height)
-        }
+        // On a whole DIP, so the edges of the tabs are sharp.
+        let width = (label.width + 2.0 * metrics.tab_padding).ceil();
+        Size::new(width + self.gap(theme), metrics.tab_height)
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State) {
         let face = self.face(rect, theme);
-        if self.is_glued {
-            self.paint_glued(face, canvas, theme, state);
-        } else {
-            self.paint_capsule(face, canvas, theme, state);
-        }
+        self.paint_fill(face, canvas, theme, state);
         canvas.text(&self.label, face, &self.text_style(theme, state));
     }
 
     fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
         let color = theme.colors.focus;
-        if !self.is_glued {
-            paint_outer_ring(rect, theme.radii.medium, color, canvas, theme);
-            return;
-        }
         // Inside the tab: a ring around it would reach over the tab beside it and across
         // the joint with the panel.
         let width = theme.metrics.focus_width;
@@ -192,52 +150,6 @@ mod tests {
     }
 
     #[test]
-    fn tabs_fill_only_selected_tab_as_capsule() {
-        let theme = Theme::dark();
-
-        let (element, canvas) = render(tabs(), Size::new(400.0, 40.0), None);
-
-        assert!(
-            !canvas
-                .calls()
-                .iter()
-                .any(|call| matches!(call, DrawCall::Line { .. }))
-        );
-        let fills: Vec<&DrawCall> = canvas
-            .calls()
-            .iter()
-            .filter(|call| matches!(call, DrawCall::FillRect { .. }))
-            .collect();
-        assert_eq!(fills.len(), 1);
-        let DrawCall::FillRect { rect, radius, fill } = fills[0] else {
-            unreachable!()
-        };
-        assert_eq!(*fill, Fill::Solid(theme.colors.control));
-        assert_eq!(*rect, element.children()[1].rect());
-        assert!((radius - rect.height / 2.0).abs() < 0.01);
-        assert_eq!(canvas.texts(), vec!["Overview", "Lighting", "Buttons"]);
-        let lighting_color = canvas.calls().iter().find_map(|call| match call {
-            DrawCall::Text { text, style, .. } if text == "Lighting" => Some(style.color),
-            _ => None,
-        });
-        assert_eq!(lighting_color, Some(theme.colors.text));
-    }
-
-    #[test]
-    fn tabs_hover_tints_unselected_tab() {
-        let theme = Theme::dark();
-        let (initial, _) = render(tabs(), Size::new(400.0, 40.0), None);
-        let first_tab_center = initial.children()[0].rect().center();
-
-        let (_, canvas) = render(tabs(), Size::new(400.0, 40.0), Some(first_tab_center));
-
-        assert_eq!(
-            canvas.fill_colors(),
-            vec![theme.colors.surface_hover, theme.colors.control]
-        );
-    }
-
-    #[test]
     fn tabs_click_sends_message_of_tab() {
         let (element, _) = render(tabs(), Size::new(400.0, 40.0), None);
         let third = element.children()[2].rect().center();
@@ -245,13 +157,12 @@ mod tests {
         assert_eq!(message_at(&element, third), Some(2));
     }
 
-    /// Returns the glued tabs "Lighting" and "Keys" with `selected` selected.
-    fn glued(selected: usize) -> Tabs<u8> {
+    /// Returns the tabs "Lighting" and "Keys" with `selected` selected.
+    fn two(selected: usize) -> Tabs<u8> {
         Tabs::new(
             [("Lighting", 0), ("Keys", 1)].map(|(l, m)| (l.to_owned(), m)),
             selected,
         )
-        .glued()
     }
 
     /// Returns the filled rectangles and their radii.
@@ -266,11 +177,11 @@ mod tests {
     }
 
     #[test]
-    fn glued_tabs_look_by_their_state() {
+    fn tabs_look_by_their_state() {
         let theme = Theme::dark();
         let colors = &theme.colors;
         let size = Size::new(200.0, 38.0);
-        let tab = |selected| Tabs::new([("Keys".to_owned(), 0)], selected).glued();
+        let tab = |selected| Tabs::new([("Keys".to_owned(), 0)], selected);
         let look_of = |fills: &[Color], text, weight| Look {
             fills: fills.to_vec(),
             texts: vec![(text, weight)],
@@ -310,11 +221,11 @@ mod tests {
     }
 
     #[test]
-    fn glued_tab_is_round_at_the_top_and_reaches_under_the_panel() {
+    fn tab_is_round_at_the_top_and_reaches_under_the_panel() {
         let theme = Theme::dark();
         let height = theme.metrics.tab_height;
 
-        let (element, canvas) = render(glued(0), Size::new(400.0, height), None);
+        let (element, canvas) = render(two(0), Size::new(400.0, height), None);
 
         let tab = element.children()[0].rect();
         assert_eq!(tab.height, height);
@@ -329,10 +240,10 @@ mod tests {
     }
 
     #[test]
-    fn glued_tabs_stand_a_small_gap_apart_from_the_left_edge_on() {
+    fn tabs_stand_a_small_gap_apart_from_the_left_edge_on() {
         let theme = Theme::dark();
         let size = Size::new(400.0, theme.metrics.tab_height);
-        let face = |selected| fills(&render(glued(selected), size, None).1)[0].0;
+        let face = |selected| fills(&render(two(selected), size, None).1)[0].0;
 
         let (first, second) = (face(0), face(1));
 
@@ -341,10 +252,10 @@ mod tests {
     }
 
     #[test]
-    fn selection_moves_no_glued_tab() {
+    fn selection_moves_no_tab() {
         let size = Size::new(400.0, 38.0);
         let rects = |selected| {
-            let (element, _) = render(glued(selected), size, None);
+            let (element, _) = render(two(selected), size, None);
             [0, 1].map(|tab: usize| element.children()[tab].rect())
         };
 
@@ -352,14 +263,14 @@ mod tests {
     }
 
     #[test]
-    fn glued_tab_has_its_focus_ring_inside_on_both_grounds() {
+    fn tab_has_its_focus_ring_inside_on_both_grounds() {
         let theme = Theme::dark();
         let colors = &theme.colors;
         let size = Size::new(400.0, theme.metrics.tab_height);
-        let face = fills(&render(glued(0), size, None).1)[0].0;
+        let face = fills(&render(two(0), size, None).1)[0].0;
         // On the panel color under the selected tab, and on the window under another.
         for (selected, ground) in [(0, colors.surface), (1, colors.background)] {
-            let (element, _) = render(glued(selected), size, None);
+            let (element, _) = render(two(selected), size, None);
             let mut canvas = RecordingCanvas::new();
 
             element.children()[0].paint_focus(&mut canvas, &theme);

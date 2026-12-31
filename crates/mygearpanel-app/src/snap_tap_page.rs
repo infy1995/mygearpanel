@@ -12,7 +12,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Banner, Button, Card, ChoiceButton, Icon, IconTone, Label, PairExample, PairScene, PairTexts,
+    Banner, Button, ChoiceButton, Group, Icon, IconTone, Label, PairExample, PairScene, PairTexts,
     Span, SpanRow, Tile, Tiles,
 };
 use mygearpanel_ui::{Align, Element, Length, Replay, ScanCode, Space, TextRole};
@@ -119,7 +119,8 @@ pub(crate) fn snap_tap_tab(
     });
     TabContent {
         notice,
-        cards,
+        drawing: None,
+        groups: cards,
         replay,
     }
 }
@@ -240,7 +241,7 @@ impl PairsPage<'_> {
     /// Returns the card. The drawing of the keys is there only while a new pair is
     /// chosen.
     fn card(&self) -> Element<Msg> {
-        // No title of the card: in a wide window that would stand beside the scene.
+        // Not the title of the group: the sign of the switch stands at its end.
         let help = help_button(HelpTopic::SnapTap, self.strings.snap_tap_help, self.help);
         let title = Label::new(self.strings.snap_tap_title).role(TextRole::SectionTitle);
         let title = Element::row(vec![title.into(), help.into()]).spacing(Space::Xs);
@@ -250,7 +251,7 @@ impl PairsPage<'_> {
             self.switch_sign(),
         ]);
         let head = Element::column(vec![title, self.switch_line()]).spacing(Space::Xs);
-        let card = Card::new().child(head);
+        let card = Group::new().child(head);
         let Some(pairs) = self.pairs else {
             return card.child(self.not_read()).into();
         };

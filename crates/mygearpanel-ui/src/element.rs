@@ -726,11 +726,9 @@ struct Scroll {
     /// The visible part as of the last layout.
     view: Rect,
     /// See [`Element::content_width`].
-    content_width: Option<fn(&Theme, Size) -> f32>,
+    content_width: Option<fn(&Theme) -> f32>,
     /// See [`Element::scroll_at_edge`].
     is_at_edge: bool,
-    /// See [`Element::under_head`].
-    is_under_head: bool,
     /// See [`Element::scroll_on_surface`].
     is_on_surface: bool,
     /// See [`Element::scroll_name`].
@@ -789,22 +787,6 @@ impl<Msg> Element<Msg> {
             });
         }
         grid
-    }
-
-    /// Creates `content` under its `title`, or beside it where both have enough
-    /// room. All titles are then equally wide, so the content of the cards of a page
-    /// begins in one line. [`Element::spacing`] is the gap between the two while they
-    /// stand one below the other. The children and their order stay the same, so the
-    /// keyboard focus and an open popup outlive the change.
-    #[must_use]
-    pub fn titled(title: Self, content: Self) -> Self {
-        // In a row, so the title stands in the middle of the first line of controls.
-        let title = Self::row(vec![title]).align(Align::Center);
-        let mut titled = Self::column(vec![title, content]);
-        if let Content::Stack(stack) = &mut titled.content {
-            stack.role = Role::Titled;
-        }
-        titled
     }
 
     /// Returns the [grid](Self::grid) with `columns` columns wherever each of them
@@ -884,13 +866,8 @@ impl<Msg> Element<Msg> {
 
     /// Returns the [scrolling region](Self::scrollable) with its content, inside
     /// the padding, never wider than `width` and in the middle of a wider region.
-    /// `width` gets the theme and the room: as wide as the content can be and as
-    /// high as the region.
-    ///
-    /// The first free space stays on the right
-    /// ([`Metrics::content_slack`](crate::theme::Metrics::content_slack)).
     #[must_use]
-    pub fn content_width(mut self, width: fn(&Theme, Size) -> f32) -> Self {
+    pub fn content_width(mut self, width: fn(&Theme) -> f32) -> Self {
         if let Some(scroll) = &mut self.scroll {
             scroll.content_width = Some(width);
         }
@@ -912,7 +889,7 @@ impl<Msg> Element<Msg> {
     /// the tone of a surface, for a region that lies on one and not on the background of the
     /// window.
     #[must_use]
-    pub fn scroll_on_surface(mut self) -> Self {
+    pub(crate) fn scroll_on_surface(mut self) -> Self {
         if let Some(scroll) = &mut self.scroll {
             scroll.is_on_surface = true;
         }
@@ -945,15 +922,15 @@ impl<Msg> Element<Msg> {
     /// high, begins and ends where the content of the region does, inside its padding, and
     /// comes first for the keyboard. The mouse wheel over it scrolls the region.
     ///
-    /// The region gets its [width](Self::content_width) as if it were as high as the page.
     /// Leave the lowest few DIPs of the head empty: the ring of the focus around the first
     /// control of the region reaches into them.
     #[must_use]
-    pub fn under_head(mut self, head: Self) -> Self {
-        if let Some(scroll) = &mut self.scroll {
-            scroll.is_under_head = true;
+    pub fn under_head(self, head: Self) -> Self {
+        let mut page = Self::column(vec![head, self]);
+        if let Content::Stack(stack) = &mut page.content {
+            stack.role = Role::Headed;
         }
-        Self::column(vec![head, self]).width(Length::Fill)
+        page.width(Length::Fill)
     }
 
     /// Creates a line with `children` — a sign, a text and, if there is one, an action — `gap`
@@ -1004,9 +981,9 @@ impl<Msg> Element<Msg> {
     /// Creates the page of a device: its `head`, its `drawing`, its `tabs` and the panel with
     /// its `options`, in this order for the keyboard. The drawing comes with its height for
     /// each DIP of its width, and stands beside or above the options by the room there is
-    /// ([`arrange()`]). The elements, their order and their keys are the same in both, and
-    /// with a part that is missing, so the keyboard focus, an open popup and the scroll offset
-    /// outlive the change. Without tabs the panel begins where they would be.
+    /// (`arrange` in `arrange.rs`). The elements, their order and their keys are the same in
+    /// both, and with a part that is missing, so the keyboard focus, an open popup and the
+    /// scroll offset outlive the change. Without tabs the panel begins where they would be.
     ///
     /// `options` is a stack. It becomes the panel, with its padding and down to the end of the
     /// page, and the only [scrolling region](Self::scrollable) of it; the mouse wheel over any
@@ -1057,10 +1034,6 @@ impl<Msg> Element<Msg> {
     /// Every layout decides that anew. The elements, their order and their keys stay the
     /// same, so the keyboard focus, an open popup and the scroll offsets outlive the
     /// change.
-    ///
-    /// To decide, the content of a region is measured as high as it likes, so a region
-    /// nested in one whose [`Element::content_width`] depends on the height is measured
-    /// without a height.
     #[must_use]
     pub const fn tightens(mut self) -> Self {
         self.density = Density::Chosen;
@@ -1806,6 +1779,11 @@ impl<Msg> Element<Msg> {
         self.scroll.map(|scroll| scroll.view)
     }
 
+    /// Tells whether this is a region that lies [on a surface](Self::scroll_on_surface).
+    pub(crate) fn is_on_surface(&self) -> bool {
+        self.scroll.is_some_and(|scroll| scroll.is_on_surface)
+    }
+
     /// Returns where the mouse wheel scrolls this region as of the last layout: its visible
     /// part, and the whole page of one [below a head](Self::under_head) or on a
     /// [workbench](Self::workbench); `None` if the element is not a region.
@@ -1904,24 +1882,11 @@ impl<Msg> Element<Msg> {
         self.max_width.map_or(width, |max| width.min(max(theme)))
     }
 
-    /// Returns the height of the head above this region, if it has one (see
-    /// [`Element::under_head`]).
-    fn head_height(&self, theme: &Theme) -> f32 {
-        let is_under_head = self.scroll.is_some_and(|scroll| scroll.is_under_head);
-        if is_under_head {
-            theme.metrics.head_height
-        } else {
-            0.0
-        }
-    }
-
     /// Returns where a scrolling region of `size` begins to lay out its content, from its left
     /// edge, and [how wide](Self::region_content_width).
     fn region_span(&self, size: Size, theme: &Theme) -> (f32, f32) {
         let width = self.region_content_width(size, theme);
-        let free = size.width - width;
-        let left = (free / 2.0).min((free - theme.metrics.content_slack).max(0.0));
-        (left, width)
+        ((size.width - width) / 2.0, width)
     }
 
     /// Returns how wide a scrolling region of `size` lays out its content, with
@@ -1931,9 +1896,7 @@ impl<Msg> Element<Msg> {
             return size.width;
         };
         let padding = 2.0 * self.side_padding(theme);
-        let height = size.height + self.head_height(theme);
-        let room = Size::new((size.width - padding).max(0.0), height);
-        room.width.min(width(theme, room)) + padding
+        (size.width - padding).max(0.0).min(width(theme)) + padding
     }
 
     /// Returns the padding left and right of the content.
@@ -2683,8 +2646,8 @@ struct Stack<Msg> {
 enum Role {
     /// Nothing else.
     Plain,
-    /// See [`Element::titled`].
-    Titled,
+    /// See [`Element::under_head`].
+    Headed,
     /// The panel with the options of a [workbench](Element::workbench).
     Panel,
     /// See [`Element::workbench`].
@@ -2728,9 +2691,6 @@ impl Workbench {
         [head, drawing, tabs, options]
     }
 }
-
-/// The gap between a title and the content beside it.
-const TITLE_GAP: Space = Space::Xxl;
 
 /// An element that is less than this higher than its place fits, in DIPs: only rounding
 /// tells them apart.
@@ -2821,17 +2781,13 @@ impl<Msg> Stack<Msg> {
                 height + gaps(lines.len(), self.spacing_size(theme)) + 2.0 * padding.height,
             );
         }
-        if let Some((title, content)) = self.beside(inner.width, text, theme) {
-            let height = title.height.max(content.height);
-            return Size::new(available.width, height + 2.0 * padding.height);
-        }
         if matches!(self.role, Role::Workbench(_)) {
             return available;
         }
         let mut main = self.total_spacing(theme);
         let mut cross: f32 = 0.0;
         let (mut sizes, _) = self.child_sizes(inner, text, theme);
-        if self.is_headed()
+        if matches!(self.role, Role::Headed)
             && let Some(head) = sizes.first_mut()
         {
             head.height = theme.metrics.head_height;
@@ -2891,17 +2847,7 @@ impl<Msg> Stack<Msg> {
             self.layout_lines(inner, text, theme, next_id);
             return;
         }
-        if let Some((title, content)) = self.beside(inner.width, text, theme) {
-            let places = [
-                Rect::from_origin_size(inner.origin(), title),
-                Rect::from_origin_size(Point::new(inner.right() - content.width, inner.y), content),
-            ];
-            for (child, place) in self.children.iter_mut().zip(places) {
-                child.layout_with_ids(place, text, theme, next_id);
-            }
-            return;
-        }
-        if self.is_headed() {
+        if matches!(self.role, Role::Headed) {
             self.layout_under_head(rect, text, theme, next_id);
             return;
         }
@@ -3049,12 +2995,6 @@ impl<Msg> Stack<Msg> {
         (Size::new(width, height), places)
     }
 
-    /// Returns whether this is a head and the region below it, see [`Element::under_head`].
-    fn is_headed(&self) -> bool {
-        let region = self.children.get(1).and_then(|child| child.scroll);
-        region.is_some_and(|scroll| scroll.is_under_head)
-    }
-
     /// Places a head and the region below it, see [`Element::under_head`].
     fn layout_under_head(
         &mut self,
@@ -3190,34 +3130,6 @@ impl<Msg> Stack<Msg> {
             }
         }
         lines
-    }
-
-    /// Returns the sizes of a title and its content where they stand side by side
-    /// in `width`, see [`Element::titled`].
-    fn beside(
-        &self,
-        width: f32,
-        text: &mut dyn TextMeasure,
-        theme: &Theme,
-    ) -> Option<(Size, Size)> {
-        let metrics = &theme.metrics;
-        let content_width = width - metrics.title_width - theme.spacing.get(TITLE_GAP);
-        let [title, content] = self.children.as_slice() else {
-            return None;
-        };
-        if !matches!(self.role, Role::Titled) || content_width < metrics.group_min_width {
-            return None;
-        }
-        let mut height = |child: &Element<Msg>, width| {
-            let room = Size::new(width, f32::INFINITY);
-            child.measure(room, text, theme).height
-        };
-        let title_height = height(title, metrics.title_width).max(metrics.control_height);
-        let content_height = height(content, content_width);
-        Some((
-            Size::new(metrics.title_width, title_height),
-            Size::new(content_width, content_height),
-        ))
     }
 
     /// Returns the height of every row of a grid of `columns` columns, each
@@ -3889,42 +3801,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn title_stands_beside_its_content_only_where_both_have_room() {
-        let metrics = Theme::dark().metrics;
-        let beside = metrics.title_width + 32.0 + metrics.group_min_width;
-        let titled = || Element::titled(block(40.0, 10.0), block(10.0, 50.0)).spacing(Space::S);
-        let places = |width| {
-            let root = laid_out(titled(), Size::new(width, 200.0));
-            let [title, content] = root.children() else {
-                panic!("a title and its content");
-            };
-            (title.children()[0].rect(), content.rect())
-        };
-        let measure = |width| {
-            let size = Size::new(width, f32::INFINITY);
-            titled().measure(size, &mut RecordingCanvas::new(), &Theme::dark())
-        };
-
-        let (title, content) = places(beside);
-        assert_eq!((content.x, content.y), (metrics.title_width + 32.0, 0.0));
-        assert_eq!(content.right(), beside);
-        // In the middle of the first line of controls.
-        assert_eq!(title.center().y, metrics.control_height / 2.0);
-        assert_eq!(measure(beside).height, 50.0);
-
-        let (title, content) = places(beside - 1.0);
-        assert_eq!((title.x, title.y), (0.0, 0.0));
-        assert_eq!((content.x, content.y), (0.0, 18.0));
-        assert_eq!(measure(beside - 1.0).height, 68.0);
-    }
-
     /// Returns where the content of a page 760 wide begins and ends in a region
     /// of `width`, without a padding.
     fn page_in(width: f32) -> (f32, f32) {
         let page = Element::column(vec![block(10.0, 300.0)])
             .scrollable()
-            .content_width(|theme, _| theme.metrics.content_max_width);
+            .content_width(|theme| theme.metrics.content_max_width);
         let page = laid_out(page, Size::new(width, 100.0));
         let view = page.scroll_view().expect("a region");
         assert_eq!(view.width, width, "the wheel works beside the content too");
@@ -3937,39 +3819,12 @@ mod tests {
         assert_eq!(page_in(1760.0), (500.0, 1260.0));
     }
 
-    #[test]
-    fn region_content_moves_to_the_middle_without_a_jump() {
-        assert_eq!(page_in(804.0).0, 0.0, "a new window");
-        let mut before = 0.0;
-        for width in 700..1200_u16 {
-            let (x, _) = page_in(f32::from(width));
-            assert!(
-                (0.0..=1.0).contains(&(x - before)),
-                "{width}: {before} to {x}"
-            );
-            before = x;
-        }
-    }
-
-    #[test]
-    fn region_content_width_knows_the_room_inside_the_padding() {
-        let page = Element::column(vec![block(10.0, 300.0)])
-            .padding(Space::Xxl, Space::None)
-            .scrollable()
-            .content_width(|_, room| room.width.min(room.height * 2.0));
-
-        let page = laid_out(page, Size::new(1000.0, 100.0));
-
-        assert_eq!(page.children()[0].rect().width, 200.0);
-        assert_eq!(page.children()[0].rect().center().x, 500.0);
-    }
-
-    /// Returns a page with a head above 300 of content, which is as wide as its room is high.
+    /// Returns a page with a head above 300 of content, at most 200 wide.
     fn headed_page() -> Element<u8> {
         Element::column(vec![block(10.0, 300.0)])
             .padding(Space::Xxl, Space::None)
             .scrollable()
-            .content_width(|_, room| room.height)
+            .content_width(|_| 200.0)
             .under_head(block(10.0, 20.0).on_click(1))
     }
 
@@ -3979,10 +3834,10 @@ mod tests {
             Element::column(vec![block(10.0, 300.0)])
                 .padding(Space::Xxl, Space::None)
                 .scrollable()
-                .content_width(|_, room| room.height)
+                .content_width(|_| 200.0)
         };
-        // In the middle, with the first free space on the right, and with no space free.
-        for width in [1000.0, 300.0, 250.0] {
+        // In the middle, and with no space free.
+        for width in [1000.0, 250.0] {
             let size = Size::new(width, 200.0);
             let alone = laid_out(without_head(), size);
 

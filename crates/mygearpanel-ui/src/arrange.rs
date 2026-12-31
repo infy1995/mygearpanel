@@ -33,7 +33,7 @@ const FREE_ABOVE: f32 = 0.3;
 /// Where the four parts of the page of a device stand, from the top left corner of its room.
 /// What is not there has no size.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Arrangement {
+pub(crate) struct Arrangement {
     /// The line with the name of the device.
     pub head: Rect,
     /// The drawing, with the proportion it has.
@@ -47,8 +47,12 @@ pub struct Arrangement {
 /// Returns where the parts stand in `room`, which is the window without the bar with the
 /// devices. `proportion` is the height of the drawing for each DIP of its width; without a
 /// drawing it is `None` or not above 0.
-#[must_use]
-pub fn arrange(room: Size, proportion: Option<f32>, has_tabs: bool, theme: &Theme) -> Arrangement {
+pub(crate) fn arrange(
+    room: Size,
+    proportion: Option<f32>,
+    has_tabs: bool,
+    theme: &Theme,
+) -> Arrangement {
     let proportion = proportion.filter(|&proportion| proportion > 0.0);
     let metrics = &theme.metrics;
     let Some(proportion) = proportion else {

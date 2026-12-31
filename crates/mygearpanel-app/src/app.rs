@@ -20,7 +20,7 @@ use mygearpanel_ui::widget::{
     BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Icon, IconTone, Label,
     MapPick, NavItem, PageHead, Picking, PictureKind, ProgressBar, Sidebar, Switch, is_low,
 };
-use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole, Theme};
+use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole};
 
 use crate::asked_keys::AskedChanges;
 use crate::battery_chart::BatteryRange;
@@ -48,7 +48,7 @@ use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress, code_of};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_recording::{self, KeyRecording, MacroKey, RecordedMacro};
-use crate::keyboard_page::{self, ControlledLights, LightsView, device_page_width};
+use crate::keyboard_page::{self, ControlledLights, LightsView};
 use crate::light_preview::Presses;
 use crate::links::Link;
 use crate::low_battery::LowBatteryWatch;
@@ -3219,13 +3219,11 @@ fn sidebar(model: &Model) -> Element<Msg> {
 }
 
 /// Returns the window: beside the bar with the devices the `head` of the page, which stays in
-/// view, and `sections`, which scroll below it. Both are never wider than `width` (see
-/// [`Element::content_width`]).
+/// view, and `sections`, which scroll below it. A device has a page of its own ([`device_page::view`]).
 fn shell(
     model: &Model,
     head: impl Into<Element<Msg>>,
     sections: Vec<Element<Msg>>,
-    width: fn(&Theme, Size) -> f32,
 ) -> Element<Msg> {
     let sections = Element::column(sections).spacing(Space::L);
     // The page begins right below the head; only its end has a margin.
@@ -3236,16 +3234,20 @@ fn shell(
         .padding(Space::Xxl, Space::None)
         .width(Length::Fill)
         .scrollable()
-        .content_width(width)
+        .content_width(|theme| theme.metrics.content_max_width)
         .scroll_name(shown_on_page(model))
-        .under_head(head.into())
-        .key(model.page);
-    Element::row(vec![sidebar(model), page]).align(Align::Stretch)
+        .under_head(head.into());
+    beside_bar(model, page)
+}
+
+/// Returns the window with `page` beside the bar with the devices.
+fn beside_bar(model: &Model, page: Element<Msg>) -> Element<Msg> {
+    Element::row(vec![sidebar(model), page.key(model.page)]).align(Align::Stretch)
 }
 
 /// Returns what the page shows: the page and, on that of a device, the device and its open
 /// tab. Something else opens at its top.
-fn shown_on_page(model: &Model) -> (Page, Option<DeviceKey>, Option<DeviceTab>) {
+pub(crate) fn shown_on_page(model: &Model) -> (Page, Option<DeviceKey>, Option<DeviceTab>) {
     if model.page != Page::Main {
         return (model.page, None, None);
     }
@@ -3292,20 +3294,13 @@ pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
 
 fn main_page(model: &Model) -> Element<Msg> {
     let page = if let Some(device) = model.devices.get(model.selected_device) {
-        let head = device_page::head(model, device);
-        // Every device and every tab, so nothing jumps between them.
-        shell(
-            model,
-            head,
-            device_page::sections(model, device),
-            device_page_width,
-        )
+        beside_bar(model, device_page::view(model, device))
     } else {
-        let mut cards = device_page::banners(model);
+        let mut cards = device_page::banners(model, Element::from);
         cards.push(empty_devices_card(model));
         let sections = vec![Element::column(cards).spacing(Space::M)];
         let head = PageHead::new(model.strings().devices);
-        shell(model, head, sections, text_page_width)
+        shell(model, head, sections)
     };
     let is_choosing = model.pair_pick.new_pair().is_some();
     if model.takes_color.is_some() {
@@ -3315,11 +3310,6 @@ fn main_page(model: &Model) -> Element<Msg> {
         return page.on_escape(Msg::Pairs(PairsMsg::GiveUp));
     }
     page
-}
-
-/// Returns the largest width of a page without a device.
-const fn text_page_width(theme: &Theme, _room: Size) -> f32 {
-    theme.metrics.content_max_width
 }
 
 /// Returns what the page shows of the lights of the selected keyboard, which
@@ -3406,7 +3396,7 @@ fn settings_page(model: &Model) -> Element<Msg> {
         .spacing(Space::M),
     ];
     let head = PageHead::new(strings.settings);
-    shell(model, head, sections, text_page_width).on_escape(Msg::ShowPage(Page::Main))
+    shell(model, head, sections).on_escape(Msg::ShowPage(Page::Main))
 }
 
 fn empty_devices_card(model: &Model) -> Element<Msg> {
@@ -3511,8 +3501,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain, GamePreset};
-    use mygearpanel_ui::RecordingCanvas;
     use mygearpanel_ui::canvas::DrawCall;
+    use mygearpanel_ui::{RecordingCanvas, Theme};
 
     use super::*;
     use crate::sample::SampleState;
@@ -5803,39 +5793,6 @@ mod tests {
             texts[1],
             format!("{} · last 85%", strings.not_connected),
             "{texts:?}"
-        );
-    }
-
-    #[test]
-    fn view_mouse_cards_are_one_column_as_wide_as_the_page() {
-        let theme = Theme::dark();
-        let model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
-        let mut root = view(&model);
-        root.layout(
-            mygearpanel_ui::Rect::new(0.0, 0.0, 1600.0, 800.0),
-            &mut RecordingCanvas::new(),
-            &theme,
-        );
-
-        // In the margin of the page are its sections; the last one ends with the cards of the
-        // open tab.
-        let regions = root.regions();
-        let device = &regions[1].children()[0];
-        let below = device.children().last().unwrap();
-        let settings = below.children().last().unwrap();
-        let cards: Vec<mygearpanel_ui::Rect> =
-            settings.children().iter().map(Element::rect).collect();
-
-        assert_eq!(cards.len(), 2, "{cards:?}");
-        assert!(
-            cards.windows(2).all(|pair| pair[0].bottom() < pair[1].y),
-            "{cards:?}"
-        );
-        let width = device.rect().width;
-        assert!(width > theme.metrics.content_max_width, "{width}");
-        assert!(
-            cards.iter().all(|card| (card.width - width).abs() < 0.01),
-            "{cards:?}"
         );
     }
 

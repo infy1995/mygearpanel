@@ -20,7 +20,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::widget::{Banner, Card, Choices, Label, PartMap, Steps, Tile};
+use mygearpanel_ui::widget::{Banner, Choices, Group, Label, PartMap, Steps, Tile};
 use mygearpanel_ui::{Element, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
@@ -37,9 +37,7 @@ use crate::keyboard_page::{
 use crate::light_preview::{effect_tile, stored_picture, stored_preview, tile_map};
 use crate::part_colors::{PickingCard, views_head};
 use crate::selection::Selection;
-use crate::setting_rows::{
-    HeldKey, PercentSteps, named_row, row_groups, stepped_percent_row, titled_row,
-};
+use crate::setting_rows::{HeldKey, PercentSteps, named_row, stepped_percent_row, titled_row};
 use crate::settings_store::DeviceKey;
 use crate::stored_keys::ShownKeys;
 
@@ -504,7 +502,7 @@ impl<'a> Page<'a> {
             colors.is_some_and(|colors| colors.common(picked).is_none()) && !card.shown.in_keys;
         let end = card.head_end(keys.layout, has_several, strings);
         let brightness = shown.map(|shown| self.brightness_row(shown));
-        Card::new()
+        Group::new()
             .child(views_head(STORED_VIEWS, LightsView::Colors, end, strings))
             .child(card.view(brightness, strings))
             .into()
@@ -645,10 +643,11 @@ impl<'a> Page<'a> {
             } else {
                 Vec::new()
             };
-            row_groups(vec![self.movement_rows(shown), colors])
+            let rows = self.movement_rows(shown).into_iter().chain(colors);
+            Element::column(rows.collect()).spacing(Space::S)
         });
         let rows = std::iter::once(self.tiles(shown)).chain(options);
-        Card::new()
+        Group::new()
             .child(head)
             .child(Element::column(rows.collect()).spacing(Space::M))
             .into()

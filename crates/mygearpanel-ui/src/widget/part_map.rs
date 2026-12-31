@@ -1118,7 +1118,7 @@ impl Draw for PartMap {
     }
 
     fn measure(&self, available: Size, _text: &mut dyn TextMeasure, theme: &Theme) -> Size {
-        let width = available.width.min(theme.metrics.drawing_page_max_width);
+        let width = available.width.min(theme.metrics.drawing_max_width);
         let height = if self.size.width > 0.0 {
             // In this order: whole numbers of the map stay exact DIPs.
             width * self.size.height / self.size.width

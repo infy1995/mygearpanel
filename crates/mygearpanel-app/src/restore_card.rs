@@ -7,7 +7,7 @@
 use mygearpanel_core::{DeviceKind, Equalizer, HeadsetSettingKind, KeyLayer, SettingKind};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
-use mygearpanel_ui::widget::{Button, Card, Icon, IconTone, Label};
+use mygearpanel_ui::widget::{Button, Group, Icon, IconTone, Label};
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
@@ -105,7 +105,7 @@ pub(crate) fn restore_card(
     strings: &Strings,
 ) -> Option<Element<Msg>> {
     let restore = view.restore.as_ref()?;
-    let card = Card::new()
+    let card = Group::new()
         .title(strings.backup)
         .child(match &restore.backup {
             BackupState::Missing => muted(strings.backup_none),

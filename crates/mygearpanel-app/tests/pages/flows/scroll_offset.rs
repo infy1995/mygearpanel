@@ -10,6 +10,14 @@ fn small(state: SampleState) -> TestApp {
     app
 }
 
+/// Starts the app with many mice in a window so low that their pages scroll.
+fn low_app_with_many_mice() -> TestApp {
+    let mut app = app_with_many_mice();
+    let low = Size::new(WINDOW_MIN_SIZE.width, 420.0);
+    app.program.resize(low, &mut app.canvas);
+    app
+}
+
 /// Returns how far the bar and the page are scrolled.
 fn scrolls(app: &TestApp) -> [f32; 2] {
     let scrolls = app.program.scrolls().try_into();
@@ -39,17 +47,17 @@ fn has_focus(app: &TestApp, matches: impl Fn(&Msg) -> bool) -> bool {
 
 #[test]
 fn another_device_opens_at_its_top_and_the_bar_stays() {
-    let mut app = app_with_many_mice();
-    app.click_device(5);
+    let mut app = low_app_with_many_mice();
+    app.click_device(3);
     app.event(InputEvent::PointerMoved(Point::new(40.0, 200.0)));
     app.event(InputEvent::Wheel { notches: -1.0 });
     wheel(&mut app, -100.0);
     let [bar, page] = scrolls(&app);
     assert!(bar > 0.0 && page > 0.0, "{bar} {page}");
 
-    app.click_device(5);
+    app.click_device(3);
     assert_eq!(scrolls(&app), [bar, page], "it is open already");
-    app.click_device(6);
+    app.click_device(4);
 
     assert_eq!(scrolls(&app), [bar, 0.0]);
 }
@@ -152,13 +160,13 @@ fn tab_that_appears_before_the_open_one_keeps_the_offset() {
 
 #[test]
 fn page_of_another_device_begins_at_its_top_when_the_open_one_goes_away() {
-    let mut app = app_with_many_mice();
-    app.click_device(5);
+    let mut app = low_app_with_many_mice();
+    app.click_device(3);
     wheel(&mut app, -100.0);
     assert!(scrolls(&app)[1] > 0.0);
 
     let mut left = many_mice();
-    left.remove(5);
+    left.remove(3);
     app.worker(Msg::DevicesChanged(left));
 
     assert_eq!(scrolls(&app)[1], 0.0);

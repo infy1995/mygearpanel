@@ -4,7 +4,7 @@
 use mygearpanel_core::{Battery, Connection, SpareBattery};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::element::Adjust;
-use mygearpanel_ui::widget::{Button, Card, Choices, Label, ProgressBar, Switch};
+use mygearpanel_ui::widget::{Button, Choices, Group, Label, ProgressBar, Switch};
 use mygearpanel_ui::{Align, Drag, Element, Length, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
@@ -65,7 +65,7 @@ fn spare_battery_card(battery: SpareBattery, strings: &Strings) -> Element<Msg> 
         SpareBattery::Charge(level) => level_row(strings.in_charging_hub, level),
         SpareBattery::Empty => muted(strings.no_spare_battery),
     };
-    let card = Card::new().title(strings.spare_battery);
+    let card = Group::new().title(strings.spare_battery);
     card.child(content).into()
 }
 
@@ -217,7 +217,7 @@ fn time_card(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> E
             .into(),
     ])
     .spacing(Space::Xs);
-    Card::new()
+    Group::new()
         .title(strings.time_left)
         .child(time_left)
         .child(chart_row(state, strings))
@@ -297,7 +297,7 @@ fn cycles_card(past: &BatteryPast, strings: &Strings) -> Option<Element<Msg>> {
     let longest = rows.iter().map(|row| row.seconds).max().unwrap_or_default();
     let rows = rows.iter().map(|row| cycle_row(row, longest, strings));
     let rows = Element::column(rows.collect()).spacing(Space::M);
-    let mut card = Card::new().title(strings.charge_cycles).child(rows);
+    let mut card = Group::new().title(strings.charge_cycles).child(rows);
     if let Some(days) = usual_days(&cycles) {
         let usual = (strings.usually_lasts)(whole(days));
         card = card.child(Label::new(usual).role(TextRole::Muted));
@@ -442,7 +442,7 @@ fn options_card(
     let on = preferences.show_on_taskbar(key);
     let switch =
         Switch::new(strings.show_on_taskbar, on).on_toggle(Msg::SetShowOnTaskbar(key, !on));
-    let card = Card::new()
+    let card = Group::new()
         .title(format!("{} (%)", strings.low_battery_level))
         .child(levels)
         .child(Label::new(strings.charge_notice).role(TextRole::SectionTitle))

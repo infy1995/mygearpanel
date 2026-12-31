@@ -172,12 +172,6 @@ fn size_values(
         ],
         without [
             content_max_width,
-            drawing_page_max_width,
-            drawing_page_ratio,
-            content_slack,
-            tile_min_width,
-            group_min_width,
-            title_width,
             popup_max_width,
             row_label_width,
             key_sample_width,

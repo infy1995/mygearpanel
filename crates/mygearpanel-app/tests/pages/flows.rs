@@ -47,7 +47,7 @@ use mygearpanel_ui::{
     TextMeasure, Theme,
 };
 
-use crate::sizes::{LARGE_WINDOW, LARGEST_WINDOW, WINDOWS, room_in};
+use crate::sizes::{LARGE_WINDOW, LARGEST_WINDOW, WINDOWS};
 use crate::states::{
     apex_pro, apex_pro_controlled, keyboard_never_read, keyboard_that_sleeps, keyboard_with_light,
     many_mice, mouse, pick_key, sleep_after, steelseries_keyboard,
@@ -60,6 +60,7 @@ mod colors;
 mod debounce;
 mod effects_box;
 mod firmware;
+mod frame;
 mod head;
 mod held_keys;
 mod key_recording;
@@ -201,11 +202,12 @@ impl TestApp {
         texts.windows(2).any(|pair| pair == [name, work])
     }
 
-    /// Returns the height of the page beside the bar with the devices.
+    /// Returns the height of what scrolls beside the bar with the devices.
     fn page_height(&self) -> f32 {
         let regions = self.program.root().regions();
         let page = regions.last().expect("the page scrolls");
-        page.children()[0].rect().height
+        let end = page.children().last().expect("a content").rect().bottom();
+        end - page.rect().y
     }
 
     /// Returns where `glyph` is painted first.
@@ -365,7 +367,8 @@ impl TestApp {
 
     /// Returns whether the focus ring is drawn around element `id`. A value of joined
     /// choices paints the gap of its ring itself, and has the ring around what it shows of
-    /// itself, inside the room of the trough. A link has it around its wider face.
+    /// itself, inside the room of the trough. A link has it around its wider face, and a tab
+    /// inside itself.
     fn has_focus(&self, id: WidgetId) -> bool {
         let theme = self.program.theme();
         let width = theme.metrics.focus_width;
@@ -394,7 +397,14 @@ impl TestApp {
         let Some(gap) = gap else {
             // A link has it around its face under the mouse, which is wider than its text.
             let link = rect.inset(-theme.spacing.xs, 0.0);
-            return ring == rect.inset(-far, -far) || ring == link.inset(-far, -far);
+            // A tab has it inside, open at the panel below it.
+            let is_in_tab = [0.0, theme.metrics.tab_gap].into_iter().any(|before| {
+                let tab = Rect::new(rect.x + before, rect.y, rect.width - before, rect.height);
+                let inside = tab.inset(near, near);
+                let height = inside.height + theme.radii.large + width;
+                ring == Rect { height, ..inside }
+            });
+            return is_in_tab || ring == rect.inset(-far, -far) || ring == link.inset(-far, -far);
         };
         // A value at an end of the trough has its room on that side too.
         let room = theme.metrics.trough_room;
@@ -1677,9 +1687,8 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
-    // So wide that all effects and their options are in view.
-    app.program
-        .resize(room_in(Size::new(1536.0, 784.0)), &mut app.canvas);
+    // So high that all effects and their options are in view.
+    app.program.resize(LARGEST_WINDOW, &mut app.canvas);
     let strings = app.strings();
     let config = |app: &TestApp| app.model().preferences.control_config(key);
     let names = effect_names(strings);
@@ -1737,12 +1746,14 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_moves() {
         .map(|option| !app.clickables(option).is_empty());
         assert_eq!(usable, options, "{kind:?}");
         assert!(app.can_send(&all), "{kind:?}");
-        assert_eq!(
-            app.clickables(strings.edge_like_keys)[0].1,
-            edge,
-            "{kind:?}"
-        );
-        assert_eq!(places(&app), before, "{kind:?}");
+        // But for the rounding of a sum.
+        let stays = |(now, then): (Point, Point)| {
+            (now.x - then.x).abs() < 0.01 && (now.y - then.y).abs() < 0.01
+        };
+        let now = app.clickables(strings.edge_like_keys)[0].1;
+        assert!(stays((now, edge)), "{kind:?}");
+        let mut tiles = places(&app).into_iter().zip(before);
+        assert!(tiles.all(stays), "{kind:?}");
         assert_eq!(end(&app), height, "{kind:?}");
     }
 
@@ -3568,13 +3579,6 @@ fn keyboard_of_one_color_has_no_indicators() {
     assert!(!app.shows(app.strings().indicators));
 }
 
-/// Returns where the content of the page begins and how wide it is.
-fn page_place(app: &TestApp) -> (f32, f32) {
-    let regions = app.program.root().regions();
-    let page = regions.last().expect("the page scrolls").children()[0].rect();
-    (page.x, page.width)
-}
-
 /// Returns the app with `device`, controlled if it is `controlled`, in a window
 /// of `size`.
 fn app_in(size: Size, device: &DeviceView, controlled: bool) -> TestApp {
@@ -3587,88 +3591,34 @@ fn app_in(size: Size, device: &DeviceView, controlled: bool) -> TestApp {
 }
 
 #[test]
-fn page_is_in_the_middle_and_equally_wide_for_every_device() {
-    let k100 = devices_in(SampleState::Keyboard).remove(0);
+fn settings_are_in_the_middle_of_the_window() {
     let metrics = Theme::dark().metrics;
-    let (normal, wide) = (metrics.content_max_width, metrics.drawing_page_max_width);
-    let large = LARGE_WINDOW;
-    let place = |width: f32, window: Size| {
-        let middle = f32::midpoint(metrics.sidebar_width, window.width);
-        (middle - width / 2.0, width)
+    let mut app = app_with_mouse();
+    app.worker(Msg::ShowPage(Page::Settings));
+    let place = |app: &TestApp| {
+        let regions = app.program.root().regions();
+        let page = regions.last().expect("the page scrolls").children()[0].rect();
+        (page.x, page.width)
     };
-    let headset = devices_in(SampleState::Headset).remove(0);
-    let is_k100 = |device: &DeviceView| device.key == k100.key;
-    for (device, tabs) in [
-        (k100.clone(), 3),
-        (apex_pro(), 2),
-        (steelseries_keyboard(), 1),
-        (mouse(), 1),
-        (headset, 4),
-    ] {
-        let mut app = app_in(large, &device, is_k100(&device));
-        for tab in 0..tabs {
-            app.worker(Msg::SelectTab(tab));
-            let name = &device.info.name;
-            assert_eq!(page_place(&app), place(wide, large), "{name}, tab {tab}");
-        }
-        app.worker(Msg::ShowPage(Page::Settings));
-        assert_eq!(page_place(&app), place(normal, large), "the settings");
-        app.worker(Msg::ShowPage(Page::Main));
-        app.program.resize(WINDOW_SIZE, &mut app.canvas);
-        assert_eq!(
-            page_place(&app),
-            place(normal, WINDOW_SIZE),
-            "{}",
-            device.info.name
-        );
-        app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
-        let left = metrics.sidebar_width + app.program.theme().spacing.xxl;
-        assert_eq!(page_place(&app), (left, 728.0), "{}", device.info.name);
+    for window in [LARGE_WINDOW, WINDOW_SIZE] {
+        app.program.resize(window, &mut app.canvas);
+        let middle = f32::midpoint(metrics.sidebar_width, window.width);
+        let width = metrics.content_max_width;
+        assert_eq!(place(&app), (middle - width / 2.0, width), "{window:?}");
     }
+    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+    let left = metrics.sidebar_width + app.program.theme().spacing.xxl;
+    assert_eq!(place(&app), (left, 728.0));
 }
 
-#[test]
-fn focus_stays_where_it_is_when_the_controls_move_beside_their_titles() {
-    let headset = devices_in(SampleState::Headset).remove(0);
-    // The exact value in a card with a title, the level below a switch.
-    for device in [mouse(), headset] {
-        let mut app = app_in(WINDOW_SIZE, &device, false);
-        let slider = app.sliders()[0];
-        app.focus_element(slider);
-        let left = |app: &TestApp| app.program.root().find(slider).unwrap().rect().x;
-        let narrow = left(&app);
-
-        app.program.resize(LARGE_WINDOW, &mut app.canvas);
-        assert!(left(&app) > narrow + app.program.theme().metrics.title_width);
-        assert!(app.has_focus(slider), "{}", device.info.name);
-        app.program.resize(WINDOW_SIZE, &mut app.canvas);
-        assert!(app.has_focus(slider), "{}", device.info.name);
-    }
-}
+/// How far the controls of the lights may reach out of a client area of 2560x1400 while the
+/// drawing of the keyboard still scrolls with them.
+const DRAWING_ON_PANEL: f32 = 28.0;
 
 #[test]
-fn controls_of_a_mouse_and_a_headset_never_end_lower_because_the_page_is_wider() {
-    let headset = devices_in(SampleState::Headset).remove(0);
-    for (device, tabs) in [(mouse(), 1), (headset, 4)] {
-        for tab in 0..tabs {
-            let mut app = app_in(WINDOW_SIZE, &device, false);
-            app.worker(Msg::SelectTab(tab));
-            let normal = controls_end(&app);
-            for size in WINDOWS {
-                app.program.resize(size, &mut app.canvas);
-                let end = controls_end(&app);
-                let name = &device.info.name;
-                assert!(end <= normal, "{name}, tab {tab}, {size:?}: {end}");
-            }
-        }
-    }
-}
-
-#[test]
-fn keyboard_effects_have_more_columns_and_fit_in_a_client_area_of_2560x1400() {
+fn keyboard_effects_have_four_columns_and_fit_in_a_client_area_of_2560x1400() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
-    let columns: [usize; WINDOWS.len()] = [4, 4, 6, 4, 6, 6, 6, 6, 4, 6];
-    for (size, columns) in WINDOWS.into_iter().zip(columns) {
+    for size in WINDOWS {
         let mut app = app_in(size, &keyboard, true);
         app.scroll_and_click(app.strings().effect);
         app.worker(effects_box::show_all(true));
@@ -3676,18 +3626,16 @@ fn keyboard_effects_have_more_columns_and_fit_in_a_client_area_of_2560x1400() {
             .map(|kind| sender(&app, &Msg::ToggleHelp(HelpTopic::Effect(kind))))
             .to_vec();
         let first = signs.iter().filter(|sign| sign.y <= signs[0].y).count();
-        assert_eq!(first, columns, "{size:?}");
+        assert_eq!(first, 4, "{size:?}");
     }
     // The first rows; all of them need a client area of 3840x2100.
-    // The body of the drawing takes 2 DIPs more than the large one has, until the page
-    // of a keyboard keeps its drawing in view and limits its height.
-    for (size, shows_all, over) in [(LARGE_WINDOW, false, 2.0), (LARGEST_WINDOW, true, 0.0)] {
+    for (size, shows_all) in [(LARGE_WINDOW, false), (LARGEST_WINDOW, true)] {
         let mut app = app_in(size, &keyboard, true);
         app.scroll_and_click(app.strings().effect);
         app.worker(effects_box::show_all(shows_all));
         let regions = app.program.root().regions();
-        let view = regions.last().unwrap().scroll_view().unwrap();
-        assert!(app.page_height() < view.height + over, "{size:?}");
+        let over = regions.last().unwrap().scroll_limit().unwrap();
+        assert!(over <= DRAWING_ON_PANEL, "{size:?}: {over}");
     }
 }
 
@@ -3711,37 +3659,6 @@ fn keyboard_lighting_keeps_its_height_with_every_effect_at_every_width() {
         for view in [LightsView::Colors, LightsView::Indicators] {
             app.worker(Msg::ShowLights(view));
             assert!(app.page_height() < height, "{view:?}, {size:?}");
-        }
-    }
-}
-
-/// Returns where the last control of the page ends, from the top of the page.
-fn controls_end(app: &TestApp) -> f32 {
-    let regions = app.program.root().regions();
-    let page = regions.last().expect("the page scrolls");
-    let ids = page.clickable_ids().into_iter();
-    let ends = ids.filter_map(|id| Some(page.find(id)?.rect().bottom()));
-    ends.fold(0.0, f32::max) - page.children()[0].rect().y
-}
-
-#[test]
-fn keyboard_effect_controls_never_end_lower_because_the_page_is_wider() {
-    let keyboard = devices_in(SampleState::Keyboard).remove(0);
-    let mut app = app_in(WINDOW_SIZE, &keyboard, true);
-    app.click(app.strings().effect);
-    let wave = "wave two right 2".parse().unwrap();
-    app.worker(Msg::ChangeControl(
-        keyboard.key,
-        ControlChange::Effect(wave),
-    ));
-    let normal = controls_end(&app);
-
-    for width in (1100..2600_u16).step_by(20) {
-        for height in (520..1440_u16).step_by(40) {
-            let size = room_in(Size::new(f32::from(width), f32::from(height)));
-            app.program.resize(size, &mut app.canvas);
-            let end = controls_end(&app);
-            assert!(end <= normal, "{size:?}: {end} instead of {normal}");
         }
     }
 }
@@ -4191,6 +4108,8 @@ fn stored_light_keeps_the_color_that_was_asked_when_an_older_report_arrives() {
 #[test]
 fn stored_light_asks_for_a_color_when_another_one_was_refused() {
     let mut app = app_with_light("on wave 100 3 right 0050ff");
+    // So high that the colors are in view below the messages too.
+    app.program.resize(LARGEST_WINDOW, &mut app.canvas);
     let strings = app.strings();
     click_color(&mut app, RED);
     app.effects();

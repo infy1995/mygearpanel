@@ -1,5 +1,5 @@
-//! The head of the page: it stays in view while the page below it scrolls, ends where the
-//! cards end and has room for all that it says.
+//! The head of the page: it stays in view while the page below it scrolls, as the tabs of a
+//! device do, and has room for all that it says.
 
 use mygearpanel_app::app::DeviceSummary;
 
@@ -9,8 +9,10 @@ use crate::states::states;
 /// Height of the head.
 const HEAD: f32 = 56.0;
 
-/// Devices of every kind, each with several tabs and a page that scrolls in the smallest
-/// window.
+/// How far before the end of the panel the head of a device ends.
+const HEAD_END: f32 = 20.0;
+
+/// Devices of every kind, each with several tabs.
 const KINDS: [SampleState; 4] = [
     SampleState::Connected,
     SampleState::KeyboardControlled,
@@ -18,10 +20,11 @@ const KINDS: [SampleState; 4] = [
     SampleState::HeadsetAttention,
 ];
 
-/// Starts the app with the devices of `state` in the smallest window.
+/// Starts the app with the devices of `state` in a window so low that every page scrolls.
 fn small(state: SampleState) -> TestApp {
     let mut app = app_with_wireless_keyboard(state, Language::Polish);
-    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+    let low = Size::new(WINDOW_MIN_SIZE.width, 300.0);
+    app.program.resize(low, &mut app.canvas);
     app
 }
 
@@ -39,16 +42,28 @@ fn head(app: &TestApp) -> Vec<DrawCall> {
     canvas.calls().to_vec()
 }
 
-/// Returns the first card of the page.
+/// Returns the first card of the page, or the panel of a device.
 fn first_card(app: &TestApp) -> Rect {
     let surface = Fill::Solid(app.program.theme().colors.surface);
     let painted = app.painted();
     let mut calls = painted.calls().iter();
     let card = calls.find_map(|call| match call {
-        DrawCall::FillRect { rect, fill, .. } if *fill == surface => Some(*rect),
+        // The open tab has the same color.
+        DrawCall::FillRect { rect, fill, .. } if *fill == surface && rect.width > 400.0 => {
+            Some(*rect)
+        }
         _ => None,
     });
     card.expect("a card")
+}
+
+/// Returns everything that the tabs paint.
+fn tabs(app: &TestApp) -> Vec<DrawCall> {
+    let page = app.program.root().children().last();
+    let tabs = &page.expect("a page").children()[2];
+    let mut canvas = RecordingCanvas::new();
+    tabs.paint(&mut canvas, app.program.theme(), &Interaction::default());
+    canvas.calls().to_vec()
 }
 
 /// Points at the head and scrolls to the end of the page.
@@ -58,10 +73,12 @@ fn scroll_down(app: &mut TestApp) {
 }
 
 #[test]
-fn head_stays_while_the_page_scrolls_and_when_a_failure_comes() {
+fn head_and_tabs_stay_while_the_options_scroll_and_when_a_message_comes() {
     for state in KINDS {
         let mut app = small(state);
         let before = head(&app);
+        let tabs_before = tabs(&app);
+        assert!(!tabs_before.is_empty(), "{state:?}");
         let name = &app.model().device_views[0].info.name;
         let is_name = |call: &DrawCall| matches!(call, DrawCall::Text { text, .. } if text == name);
         assert!(before.iter().any(is_name), "{state:?}: {before:?}");
@@ -71,13 +88,22 @@ fn head_stays_while_the_page_scrolls_and_when_a_failure_comes() {
         assert!(app.program.scrolls()[1] > 0.0, "{state:?}");
         assert_eq!(app.program.scrolls()[0], bar, "the bar stays");
         assert_eq!(head(&app), before, "{state:?}");
+        assert_eq!(tabs(&app), tabs_before, "{state:?}");
 
         let device = app.model().device_views[0].key;
-        app.worker(Msg::ApplyFailed(DeviceFailure {
+        let failure = DeviceFailure {
             device,
             ..timed_out()
-        }));
-        assert_eq!(head(&app), before, "{state:?}");
+        };
+        for msg in [
+            Msg::ApplyFailed(failure),
+            Msg::FileProblem(FileProblem::Damaged),
+            Msg::SaveFailed(SaveFailure::NoLocation),
+        ] {
+            app.worker(msg.clone());
+            assert_eq!(head(&app), before, "{state:?}, {msg:?}");
+            assert_eq!(tabs(&app), tabs_before, "{state:?}, {msg:?}");
+        }
     }
 }
 
@@ -87,9 +113,9 @@ fn page_begins_right_below_the_head() {
     for state in KINDS {
         let mut app = small(state);
         // The badges of the headset change nothing.
-        assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 104.0), "{state:?}");
+        assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 94.0), "{state:?}");
         app.program.resize(LARGE_WINDOW, &mut app.canvas);
-        assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 104.0), "{state:?}");
+        assert_eq!((tabs(&app), first_card(&app).y), (HEAD, 94.0), "{state:?}");
         app.worker(Msg::ShowPage(Page::Settings));
         assert_eq!(first_card(&app).y, HEAD);
     }
@@ -102,9 +128,13 @@ fn page_begins_right_below_the_head() {
 }
 
 #[test]
-fn head_and_cards_begin_and_end_in_line_in_every_state_and_window() {
+fn head_and_cards_begin_and_end_in_line_on_a_page_without_a_device() {
     let mut scrolling = [0, 0];
+    let has_device = |model: &Model| model.page == Page::Main && !model.devices.is_empty();
     for state in states(Language::Polish) {
+        if has_device(&state.model) {
+            continue;
+        }
         for window in WINDOWS {
             let mut app = TestApp::new(Vec::new());
             app.program = Program::new(
@@ -134,7 +164,7 @@ fn head_and_cards_begin_and_end_in_line_in_every_state_and_window() {
 }
 
 #[test]
-fn controls_of_the_head_end_with_the_cards_and_come_before_the_tabs() {
+fn controls_of_the_head_end_above_the_panel_and_come_before_the_tabs() {
     let app = small(SampleState::KeyboardControlled);
     let key = app.model().device_views[0].key;
     let root = app.program.root();
@@ -162,11 +192,14 @@ fn controls_of_the_head_end_with_the_cards_and_come_before_the_tabs() {
         let is_profile = root.message(id).is_some_and(profile);
         is_profile.then(|| root.find(id).map(|it| it.rect().right()))?
     });
-    assert_eq!(ends.fold(0.0, f32::max), first_card(&app).right());
+    assert_eq!(
+        ends.fold(0.0, f32::max),
+        first_card(&app).right() - HEAD_END
+    );
 }
 
 #[test]
-fn control_of_the_profiles_ends_with_the_cards_however_many_and_with_the_question() {
+fn control_of_the_profiles_ends_at_one_place_however_many_and_with_the_question() {
     let mut app = small(SampleState::KeyboardControlled);
     let key = app.model().device_views[0].key;
     for count in 1..=MAX_PROFILES {
@@ -174,7 +207,11 @@ fn control_of_the_profiles_ends_with_the_cards_however_many_and_with_the_questio
             app.worker(Msg::Profile(key, ProfileMsg::Add));
         }
         let closed = sender(&app, &Msg::Profile(key, ProfileMsg::Open(true)));
-        assert_eq!(closed.right(), first_card(&app).right(), "{count}");
+        assert_eq!(
+            closed.right(),
+            first_card(&app).right() - HEAD_END,
+            "{count}"
+        );
         if count > 1 {
             app.worker(Msg::Profile(key, ProfileMsg::AskDelete(true)));
             let asking = sender(&app, &Msg::Profile(key, ProfileMsg::Open(false)));
@@ -187,42 +224,22 @@ fn control_of_the_profiles_ends_with_the_cards_however_many_and_with_the_questio
 }
 
 #[test]
-fn ring_of_a_tab_is_whole_below_the_head() {
-    let mut app = small(SampleState::Connected);
-    app.focus(|msg| *msg == Msg::SelectTab(0));
-
-    let painted = app.painted();
-    let calls = painted.calls();
-    let ring = calls.iter().rposition(|call| {
-        matches!(call, DrawCall::StrokeRect { stroke, .. }
-            if stroke.color == app.program.theme().colors.focus)
-    });
-    let ring = ring.expect("the ring");
-    let DrawCall::StrokeRect { rect, stroke, .. } = &calls[ring] else {
-        unreachable!();
-    };
-    let clip = calls[..ring].iter().rev().find_map(|call| match call {
-        DrawCall::PushClip { rect } => Some(*rect),
-        _ => None,
-    });
-    let clip = clip.expect("the page clips it");
-    let top = rect.y - stroke.width / 2.0;
-    assert!(clip.y <= top, "{clip:?} cuts {rect:?}");
-    // It lies in the empty part of the head, below its controls.
-    assert_eq!(clip.y, HEAD - 2.0 * app.program.theme().metrics.focus_width);
-}
-
-#[test]
-fn tab_key_brings_a_control_into_view_below_the_head() {
+fn tab_key_brings_the_first_option_into_view_below_the_tabs() {
     for state in KINDS {
         let mut app = small(state);
-        let tab = Msg::SelectTab(0);
         scroll_down(&mut app);
-        assert!(sender(&app, &tab).y < HEAD, "{state:?}");
+        let options = app.program.root().regions()[1];
+        let view = options.scroll_view().expect("it is a region");
+        let first = options.clickable_ids()[0];
+        let place = |app: &TestApp| app.program.root().find(first).expect("it stays").rect();
+        assert!(place(&app).y < view.y, "{state:?}");
 
-        app.focus(|msg| *msg == tab);
+        app.focus_element(first);
 
-        assert_eq!(sender(&app, &tab).y, HEAD, "{state:?}");
+        assert!(place(&app).y >= view.y, "{state:?}");
+        let is_whole = place(&app).bottom() <= view.bottom();
+        // The drawing of a keyboard is higher than this window.
+        assert!(is_whole || place(&app).height > view.height, "{state:?}");
     }
 }
 

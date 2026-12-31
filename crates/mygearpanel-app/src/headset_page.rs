@@ -12,7 +12,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::theme::{Glyph, TextRole};
-use mygearpanel_ui::widget::{self, Badge, Card, Choices, Label, Switch};
+use mygearpanel_ui::widget::{self, Badge, Choices, Group, Label, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Msg};
 use crate::device_page::TabContent;
@@ -264,7 +264,7 @@ impl<'a> Page<'a> {
             HeadsetSetting::NoiseCancellation(on) => Some(on),
             _ => None,
         })?;
-        let mut card = Card::new().switch(self.switch(
+        let mut card = Group::new().switch(self.switch(
             strings.noise_cancellation,
             on,
             HeadsetSetting::NoiseCancellation,
@@ -291,7 +291,7 @@ impl<'a> Page<'a> {
             HeadsetSetting::HearingBoost(on) => Some(on),
             _ => None,
         })?;
-        let mut card = Card::new().switch(self.switch(
+        let mut card = Group::new().switch(self.switch(
             strings.hearing_boost,
             on,
             HeadsetSetting::HearingBoost,
@@ -341,7 +341,7 @@ impl<'a> Page<'a> {
         if sensitivity.is_none() && monitoring.is_none() {
             return None;
         }
-        let mut card = Card::new().title(strings.microphone);
+        let mut card = Group::new().title(strings.microphone);
         if self.is_mic_muted {
             card = card.badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));
         }
@@ -393,7 +393,7 @@ impl<'a> Page<'a> {
             _ => None,
         })?;
         let mut card =
-            Card::new().switch(self.switch(strings.noise_gate, on, HeadsetSetting::NoiseGate));
+            Group::new().switch(self.switch(strings.noise_gate, on, HeadsetSetting::NoiseGate));
         if let Some(level) = self.find(|setting| match setting {
             HeadsetSetting::NoiseGateLevel(level) => Some(level),
             _ => None,
@@ -462,7 +462,7 @@ impl<'a> Page<'a> {
         if !found && presets.is_none() {
             return None;
         }
-        let mut card = Card::new().title(strings.equalizer);
+        let mut card = Group::new().title(strings.equalizer);
         if let Some(presets) = presets {
             card = card.child(presets);
         }
@@ -564,7 +564,7 @@ impl<'a> Page<'a> {
             label,
             HeadsetSetting::Wheel,
         );
-        Some(Card::new().title(strings.wheel).child(choices).into())
+        Some(Group::new().title(strings.wheel).child(choices).into())
     }
 
     fn button(&self) -> Option<Element<Msg>> {
@@ -585,7 +585,7 @@ impl<'a> Page<'a> {
             label,
             HeadsetSetting::Button,
         );
-        Some(Card::new().title(strings.button).child(choices).into())
+        Some(Group::new().title(strings.button).child(choices).into())
     }
 
     fn power(&self) -> Option<Element<Msg>> {
@@ -611,13 +611,9 @@ impl<'a> Page<'a> {
                 .unwrap_or(choices.len());
             choices.insert(pos, shut_off);
         }
-        let mut card = Card::new().title(strings.auto_shut_off).child(self.choices(
-            &choices,
-            shut_off,
-            true,
-            label,
-            HeadsetSetting::AutoShutOff,
-        ));
+        let mut card = Group::new()
+            .title(strings.auto_shut_off)
+            .child(self.choices(&choices, shut_off, true, label, HeadsetSetting::AutoShutOff));
         if let Some(on) = self.find(|setting| match setting {
             HeadsetSetting::WakeOnMotion(on) => Some(on),
             _ => None,
@@ -630,7 +626,7 @@ impl<'a> Page<'a> {
 
     fn hub_lights(&self) -> Option<Element<Msg>> {
         let strings = self.strings;
-        let mut card = Card::new().title(strings.hub_lights);
+        let mut card = Group::new().title(strings.hub_lights);
         let mut found = false;
         for (wanted, name) in [
             (HubLight::First, strings.hub_light_first),
@@ -658,7 +654,7 @@ impl<'a> Page<'a> {
             _ => None,
         })?;
         Some(
-            Card::new()
+            Group::new()
                 .switch(self.switch(
                     self.strings.volume_limiter,
                     on,
@@ -687,7 +683,7 @@ impl<'a> Page<'a> {
             label,
             HeadsetSetting::MuteLedBrightness,
         );
-        Some(Card::new().title(strings.mute_led).child(choices).into())
+        Some(Group::new().title(strings.mute_led).child(choices).into())
     }
 
     fn bluetooth(&self) -> Option<Element<Msg>> {
@@ -703,7 +699,7 @@ impl<'a> Page<'a> {
         if on_power_up.is_none() && attenuation.is_none() {
             return None;
         }
-        let mut card = Card::new().title(strings.bluetooth);
+        let mut card = Group::new().title(strings.bluetooth);
         if let Some(on) = on_power_up {
             card = card.child(self.switch(
                 strings.bluetooth_on_power_up,
