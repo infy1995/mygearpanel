@@ -69,7 +69,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
     `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DevicePicture`, `GradientBar`, `HexField`, `Icon`, `KeyCaps`,
-    `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PairScene`, `PartMap`, `ProgressBar`,
+    `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PageHead`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
@@ -169,9 +169,12 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `update` and `view` live in the crate's library part and are unit
     tested; `main.rs` hands them to `mygearpanel_win::run_app`. A narrow bar
     has a picture, a short name and the state of each connected device (the selected one is
-    filled; a hint has the whole texts) with Settings pinned at the bottom. A device page has
-    the name, a muted line with the level of the battery or else the connection, badges for a
-    low battery and a muted microphone,
+    filled; a hint has the whole texts) with Settings pinned at the bottom. A page
+    has a head that stays in view (`PageHead` in `Element::under_head`, which lays out the
+    head and the scrolling page below it from one width, so both keep the same sides, and
+    gives the wheel over the head to the page). The head of a device has
+    the name, muted beside it the level of the battery or else the connection, badges for a
+    low battery and a muted microphone, and the profiles of a keyboard. Below it are the
     per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which
     there are, from what the device
     declares) and one column of cards. `device_page.rs` alone builds it, for every kind of

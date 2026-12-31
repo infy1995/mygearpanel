@@ -107,6 +107,7 @@ const METRICS: Metrics = Metrics {
     trough_room: 2.0,
     control_height: 32.0,
     control_padding: 14.0,
+    head_height: 56.0,
     content_max_width: 760.0,
     drawing_page_max_width: 1240.0,
     drawing_page_ratio: 1.2,
@@ -474,6 +475,8 @@ pub struct Metrics {
     pub control_height: f32,
     /// Horizontal padding inside buttons, segments and tabs.
     pub control_padding: f32,
+    /// Height of the head of a page, which stays in view.
+    pub head_height: f32,
     /// Largest width of the content of a page, so a switch stays near its
     /// label in a wide window.
     pub content_max_width: f32,

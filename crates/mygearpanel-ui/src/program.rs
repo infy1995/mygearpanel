@@ -1851,9 +1851,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return Some(0);
         }
         let point = self.pointer?;
-        // The margin with the scroll bar belongs to the region too.
-        let mut bars = self.bars().into_iter();
-        bars.position(|bar| bar.view.contains(point))
+        // The margin with the scroll bar and the head above it belong to the region too.
+        regions.iter().position(|region| {
+            let area = region.wheel_area(&self.theme);
+            area.is_some_and(|area| area.contains(point))
+        })
     }
 
     /// Returns the part of the window that shows region `region`; the whole
@@ -3306,6 +3308,32 @@ mod tests {
 
         assert!(!repaint);
         assert_eq!(program.scrolls(), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn program_wheel_over_the_head_scrolls_the_region_below_it() {
+        let view = |(): &()| {
+            let page = Element::column(vec![Element::leaf(Block).height(Length::Fixed(400.0))])
+                .width(Length::Fill)
+                .scrollable()
+                .under_head(Element::leaf(Block));
+            let bar = Element::column(vec![Element::leaf(Block)]).width(Length::Fixed(50.0));
+            Element::row(vec![bar, page]).align(crate::element::Align::Stretch)
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new((), |(), ()| (), view, Theme::dark());
+        program.resize(Size::new(200.0, 156.0), &mut text);
+        let wheel = InputEvent::Wheel { notches: -1.0 };
+
+        // Beside the head it scrolls nothing.
+        program.handle(InputEvent::PointerMoved(Point::new(10.0, 10.0)), &mut text);
+        assert!(!program.handle(wheel, &mut text));
+
+        for (count, y) in [(1.0, 10.0), (2.0, 55.0), (3.0, 57.0)] {
+            program.handle(InputEvent::PointerMoved(Point::new(90.0, y)), &mut text);
+            assert!(program.handle(wheel, &mut text));
+            assert_eq!(program.scrolls(), [count * WHEEL_STEP], "{y}");
+        }
     }
 
     #[test]

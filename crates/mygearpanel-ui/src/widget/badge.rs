@@ -8,10 +8,10 @@ use crate::theme::{Glyph, TextRole, Theme};
 /// The space above and below the line of text.
 const ROOM: f32 = 1.0;
 
-/// A state that needs attention but is no failure, as a short text on a fill; put it under
-/// the name of a device, or beside a title with
-/// [`Card::badge`](crate::widget::Card::badge). It is one DIP higher than its line of text
-/// above and below.
+/// A state that needs attention but is no failure, as a short text on a fill; put it beside
+/// the name of a device with [`PageHead::badge`](crate::widget::PageHead::badge), or beside
+/// the title of a card with [`Card::badge`](crate::widget::Card::badge). It is one DIP higher
+/// than its line of text above and below.
 #[derive(Debug, Clone)]
 pub struct Badge {
     sign: Option<Glyph>,
