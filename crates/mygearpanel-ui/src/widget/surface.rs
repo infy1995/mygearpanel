@@ -10,14 +10,14 @@ use crate::theme::Theme;
 pub enum SurfaceTone {
     /// A card on the window background.
     Card,
-    /// A control (e.g. the track of a segmented control) on a card.
-    Control,
     /// The sidebar navigation rail along the left edge of the window, with a line
     /// between it and the page.
     Sidebar,
     /// A popup above the page, outlined because it can lie on a card.
     Popup,
-    /// A message that needs attention, tinted with the warning color.
+    /// A message across the page; only its icon is colored.
+    Message,
+    /// A badge on something that needs attention, tinted with the warning color.
     Warning,
     /// A message about a failure, on a color of its own.
     Danger,
@@ -44,12 +44,9 @@ impl Draw for Surface {
         let (color, radius) = match (self.tone, state.hovered) {
             (SurfaceTone::Card, false) => (colors.surface, theme.radii.large),
             (SurfaceTone::Card, true) => (colors.surface_hover, theme.radii.large),
-            (SurfaceTone::Control, _) => (
-                colors.control_pressed,
-                theme.radii.full.min(rect.height / 2.0),
-            ),
-            (SurfaceTone::Popup, _) => (colors.control, theme.radii.medium),
+            (SurfaceTone::Popup, _) => (colors.control, theme.radii.large),
             (SurfaceTone::Sidebar, _) => (colors.sidebar, 0.0),
+            (SurfaceTone::Message, _) => (colors.control, theme.radii.medium),
             (SurfaceTone::Warning, _) => (colors.warning_subtle, theme.radii.medium),
             (SurfaceTone::Danger, _) => (colors.failure_surface, theme.radii.medium),
         };
@@ -112,5 +109,31 @@ mod tests {
 
         assert_eq!(canvas.fill_colors(), vec![theme.colors.surface_hover]);
         assert_eq!(message_at(&element, Point::new(5.0, 5.0)), Some(1));
+    }
+
+    #[test]
+    fn surface_of_a_card_or_a_popup_is_rounder_than_that_of_a_message() {
+        let radii = Theme::dark().radii;
+        let radius = |tone| {
+            let mut canvas = RecordingCanvas::new();
+            let rect = Rect::new(0.0, 0.0, 100.0, 40.0);
+            Surface::new(tone).paint(rect, &mut canvas, &Theme::dark(), State::default());
+            canvas.calls().iter().find_map(|call| match call {
+                DrawCall::FillRect { radius, .. } => Some(*radius),
+                _ => None,
+            })
+        };
+
+        assert_eq!((radii.medium, radii.large), (6.0, 8.0));
+        for tone in [SurfaceTone::Card, SurfaceTone::Popup] {
+            assert_eq!(radius(tone), Some(radii.large), "{tone:?}");
+        }
+        for tone in [
+            SurfaceTone::Message,
+            SurfaceTone::Warning,
+            SurfaceTone::Danger,
+        ] {
+            assert_eq!(radius(tone), Some(radii.medium), "{tone:?}");
+        }
     }
 }

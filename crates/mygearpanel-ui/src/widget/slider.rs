@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::canvas::{Canvas, Fill, TextMeasure};
+use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Adjust, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Colors, Space, Theme};
@@ -193,7 +193,7 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
 /// Returns the color of the thumb of a slider.
 pub(super) const fn thumb_color(enabled: bool, colors: &Colors, state: State) -> Color {
     if !enabled {
-        colors.text_muted
+        colors.mark_quiet
     } else if state.pressed || state.drag.is_some() {
         colors.accent_pressed
     } else if state.hovered {
@@ -227,37 +227,49 @@ impl Draw for Face {
         let center_y = rect.y + rect.height / 2.0;
         let bar = Rect::new(
             rect.x,
-            center_y - metrics.progress_height / 2.0,
+            center_y - metrics.slider_track / 2.0,
             rect.width,
-            metrics.progress_height,
+            metrics.slider_track,
         );
         let radius = theme.radii.full.min(bar.height / 2.0);
-        canvas.fill_rect(bar, radius, Fill::Solid(colors.track));
         let thumb_x = track.x + track.width * fraction;
-        if fraction > 0.0 {
-            let fill = if self.enabled {
-                colors.accent
-            } else {
-                colors.text_muted
-            };
-            let filled = Rect::new(bar.x, bar.y, thumb_x - bar.x, bar.height);
-            canvas.fill_rect(filled, radius, Fill::Solid(fill));
+        let fill = if self.enabled {
+            colors.accent
+        } else {
+            colors.mark_quiet
+        };
+        // The track goes only up to the ring, so between it and the dot is whatever the
+        // slider lies on.
+        let inside = metrics.slider_dot / 2.0 + metrics.slider_gap;
+        let (before, after) = (thumb_x - inside, thumb_x + inside);
+        for (start, end, color) in [(bar.x, before, fill), (after, bar.right(), colors.track)] {
+            // At an end of the slider the ring covers what is left of it.
+            if end - start > metrics.slider_ring {
+                let part = Rect::new(start, bar.y, end - start, bar.height);
+                canvas.fill_rect(part, radius, Fill::Solid(color));
+            }
         }
         let color = thumb_color(self.enabled, colors, state);
-        let diameter = metrics.slider_thumb;
-        let thumb = Rect::new(
-            thumb_x - diameter / 2.0,
-            center_y - diameter / 2.0,
-            diameter,
-            diameter,
-        );
-        canvas.fill_rect(thumb, diameter / 2.0, Fill::Solid(color));
+        let circle = |radius: f32| {
+            let place = Rect::new(
+                thumb_x - radius,
+                center_y - radius,
+                2.0 * radius,
+                2.0 * radius,
+            );
+            (place, radius)
+        };
+        let (path, radius) = circle(inside + metrics.slider_ring / 2.0);
+        canvas.stroke_rect(path, radius, Stroke::solid(color, metrics.slider_ring));
+        let (dot, radius) = circle(metrics.slider_dot / 2.0);
+        canvas.fill_rect(dot, radius, Fill::Solid(color));
     }
 
     fn track(&self, rect: Rect, theme: &Theme) -> Rect {
         // The thumb's center never goes closer to the ends than its radius,
         // so the thumb stays inside the rectangle.
-        let inset = theme.metrics.slider_thumb / 2.0;
+        let metrics = &theme.metrics;
+        let inset = metrics.slider_dot / 2.0 + metrics.slider_gap + metrics.slider_ring;
         Rect::new(
             rect.x + inset,
             rect.y,
@@ -276,7 +288,9 @@ mod tests {
     use crate::element::Adjust;
     use crate::geometry::Point;
     use crate::program::{InputEvent, Key, Program};
-    use crate::widget::test_support::{adjust_at, adjust_by, render};
+    use crate::widget::test_support::{
+        Look, Touch, adjust_at, adjust_by, assert_looks, look, render,
+    };
 
     /// 21 positions: 0 to 20.
     const COUNT: usize = 21;
@@ -297,7 +311,7 @@ mod tests {
     #[test]
     fn slider_click_between_positions_picks_nearest() {
         let (element, _) = render(slider(0), Size::new(220.0, 32.0), None);
-        // The track is 202 DIPs for 20 gaps: 1 DIP past the middle is
+        // The track is 199 DIPs for 20 gaps: 1 DIP past the middle is
         // still position 10.
         let near_middle = Point::new(element.rect().center().x + 1.0, 16.0);
 
@@ -312,7 +326,7 @@ mod tests {
             Size::new(220.0, 32.0),
             None,
         );
-        let quarter = Point::new(9.0 + 202.0 / 4.0, 16.0);
+        let quarter = Point::new(10.5 + 199.0 / 4.0, 16.0);
 
         assert_eq!(adjust_at(&element, quarter), Some(239));
     }
@@ -356,9 +370,9 @@ mod tests {
         assert_eq!(
             canvas.fill_colors(),
             vec![
+                theme.colors.mark_quiet,
                 theme.colors.track,
-                theme.colors.text_muted,
-                theme.colors.text_muted
+                theme.colors.mark_quiet
             ]
         );
     }
@@ -424,8 +438,8 @@ mod tests {
         assert_eq!(adjust_at(&element, element.rect().center()), None);
     }
 
-    /// The thumb is the last filled rectangle.
-    fn thumb(canvas: &RecordingCanvas) -> Rect {
+    /// The dot of the thumb is the last filled rectangle.
+    fn dot(canvas: &RecordingCanvas) -> Rect {
         let rects: Vec<Rect> = canvas
             .calls()
             .iter()
@@ -434,7 +448,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        *rects.last().expect("a thumb is painted")
+        *rects.last().expect("a dot is painted")
     }
 
     #[test]
@@ -443,11 +457,60 @@ mod tests {
         let (_, at_start) = render(slider(0), Size::new(220.0, 32.0), None);
         let (_, at_end) = render(slider(20), Size::new(220.0, 32.0), None);
 
-        // Width 220, thumb 18: the thumb's center runs from 9 to 211.
-        assert_eq!(thumb(&canvas).x, 101.0);
-        assert_eq!(thumb(&canvas).width, 18.0);
-        assert_eq!(thumb(&at_start).x, 0.0);
-        assert_eq!(thumb(&at_end).right(), 220.0);
+        // The ring is 21 wide, so the center of the thumb runs from 10.5 to 209.5.
+        let centers = [&at_start, &canvas, &at_end].map(|canvas| dot(canvas).center().x);
+        assert_eq!(centers, [10.5, 110.0, 209.5]);
+    }
+
+    #[test]
+    fn slider_thumb_is_a_dot_in_a_ring_with_nothing_between_them() {
+        let (_, canvas) = render(slider(10), Size::new(220.0, 32.0), None);
+
+        let dot = dot(&canvas);
+        let ring = canvas.calls().iter().find_map(|call| match call {
+            DrawCall::StrokeRect {
+                rect,
+                radius,
+                stroke,
+            } => Some((*rect, *radius, stroke.width)),
+            _ => None,
+        });
+        let (path, radius, width) = ring.expect("a ring is painted");
+        assert_eq!((dot.width, dot.height, width), (10.0, 10.0, 1.5));
+        assert_eq!((path.center(), radius), (dot.center(), path.width / 2.0));
+        // What is inside the ring, and where the track goes on.
+        let inside = path.inset(width / 2.0, width / 2.0);
+        assert_eq!(dot.x - inside.x, 4.0);
+        let bars = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::FillRect { rect, .. } if rect.height < dot.height => Some(*rect),
+            _ => None,
+        });
+        let [filled, rest] = bars.collect::<Vec<_>>()[..] else {
+            panic!("a filled part and the rest");
+        };
+        assert_eq!((filled.x, filled.right()), (0.0, inside.x));
+        assert_eq!((rest.x, rest.right()), (inside.right(), 220.0));
+    }
+
+    #[test]
+    fn slider_at_an_end_has_nothing_of_the_track_beyond_the_ring() {
+        let colors = Theme::dark().colors;
+
+        for (position, bar) in [(0, colors.track), (20, colors.accent)] {
+            let (_, canvas) = render(slider(position), Size::new(220.0, 32.0), None);
+
+            assert_eq!(canvas.fill_colors(), [bar, colors.accent]);
+        }
+    }
+
+    #[test]
+    fn slider_takes_the_mouse_over_all_of_its_place() {
+        let (element, _) = render(slider(10), Size::new(220.0, 32.0), None);
+
+        for y in [0.5, 31.5] {
+            assert_eq!(adjust_at(&element, Point::new(0.5, y)), Some(0));
+            assert_eq!(adjust_at(&element, Point::new(219.5, y)), Some(20));
+        }
     }
 
     #[test]
@@ -468,8 +531,8 @@ mod tests {
         let mut canvas = RecordingCanvas::new();
         program.paint(&mut canvas);
 
-        // 160 is 75% along the track (position 15), thumb center at 160.5.
-        assert_eq!(thumb(&canvas).x, 151.5);
+        // 160 is 75% along the track (position 15), which is at 159.75.
+        assert_eq!(dot(&canvas).center().x, 159.75);
         assert_eq!(*program.model(), 0);
     }
 
@@ -525,7 +588,7 @@ mod tests {
         assert_eq!(*log.borrow(), Vec::<usize>::new());
         let mut canvas = RecordingCanvas::new();
         program.paint(&mut canvas);
-        assert_eq!(thumb(&canvas).x, 0.0);
+        assert_eq!(dot(&canvas).center().x, 10.5);
     }
 
     #[test]
@@ -599,19 +662,7 @@ mod tests {
         );
 
         assert_eq!(adjust_by(&element, Adjust::Last), None);
-        assert_eq!(thumb(&canvas).x, 0.0);
-    }
-
-    #[test]
-    fn slider_paints_track_fill_and_thumb() {
-        let theme = Theme::dark();
-
-        let (_, canvas) = render(slider(10), Size::new(220.0, 32.0), None);
-
-        assert_eq!(
-            canvas.fill_colors(),
-            vec![theme.colors.track, theme.colors.accent, theme.colors.accent]
-        );
+        assert_eq!(dot(&canvas).center().x, 10.5);
     }
 
     #[test]
@@ -696,5 +747,51 @@ mod tests {
         assert!(before.texts().contains(&"0"), "{:?}", before.texts());
         assert!(during.texts().contains(&"2000"), "{:?}", during.texts());
         assert_eq!(*program.model(), 0);
+    }
+
+    #[test]
+    fn slider_looks_different_in_every_state() {
+        let colors = Theme::dark().colors;
+        let size = Size::new(220.0, 32.0);
+        let expected = |fill, thumb| Look {
+            fills: vec![fill, colors.track, thumb],
+            outlines: vec![(thumb, 1.5)],
+            ..Look::default()
+        };
+
+        assert_looks(&[
+            (
+                "rest",
+                look(slider(10), size, Touch::No),
+                expected(colors.accent, colors.accent),
+            ),
+            (
+                "hovered",
+                look(slider(10), size, Touch::Hovered),
+                expected(colors.accent, colors.accent_hover),
+            ),
+            (
+                "pressed",
+                look(slider(10), size, Touch::Pressed),
+                expected(colors.accent, colors.accent_pressed),
+            ),
+            (
+                "disabled",
+                look(slider(10).enabled(false), size, Touch::No),
+                expected(colors.mark_quiet, colors.mark_quiet),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn slider_has_a_thin_track() {
+        let (_, canvas) = render(slider(10), Size::new(220.0, 32.0), None);
+
+        let heights = canvas.calls().iter().filter_map(|call| match call {
+            DrawCall::FillRect { rect, .. } => Some(rect.height),
+            _ => None,
+        });
+
+        assert_eq!(heights.collect::<Vec<_>>(), [4.0, 4.0, 10.0]);
     }
 }

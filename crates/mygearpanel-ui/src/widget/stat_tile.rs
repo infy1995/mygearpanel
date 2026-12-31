@@ -5,7 +5,7 @@ use crate::theme::{Glyph, Space, TextRole};
 use crate::widget::{Card, Icon, IconTone, Label};
 
 /// A card showing one value: an icon and caption on top, the value large
-/// and bold with an optional unit, then an optional muted note and an
+/// and semibold with an optional unit, then an optional muted note and an
 /// optional extra element (e.g. a [`ProgressBar`](crate::widget::ProgressBar)).
 ///
 /// It is built only from other widgets ([`Card`], [`Icon`], [`Label`]) and

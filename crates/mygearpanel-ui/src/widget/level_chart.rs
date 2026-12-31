@@ -222,7 +222,7 @@ impl LevelChart {
         let (color, width) = match line {
             LevelLine::Used => (colors.accent, LINE_WIDTH),
             LevelLine::Charged => (colors.success, LINE_WIDTH),
-            LevelLine::Rested => (colors.chart_rested, theme.metrics.border_width),
+            LevelLine::Rested => (colors.mark_quiet, theme.metrics.border_width),
         };
         let low = self.low.as_ref().map(|(level, _)| *level);
         let low = low.filter(|_| line == LevelLine::Used);
@@ -268,7 +268,7 @@ impl LevelChart {
             LevelLine::Charged => theme.colors.success,
             _ if is_low => theme.colors.danger,
             LevelLine::Used => theme.colors.accent,
-            LevelLine::Rested => theme.colors.chart_rested,
+            LevelLine::Rested => theme.colors.mark_quiet,
         };
         paint_dot(place(last, plot), color, canvas, theme);
     }
@@ -638,7 +638,7 @@ mod tests {
             let dot = canvas.fill_colors().last().copied();
             (lines.collect::<Vec<_>>(), areas.count(), dot)
         };
-        let (accent, rested) = (theme.colors.accent, theme.colors.chart_rested);
+        let (accent, rested) = (theme.colors.accent, theme.colors.mark_quiet);
 
         let line = [(accent, LINE_WIDTH)].to_vec();
         assert_eq!(shown(LevelLine::Used), (line, 1, Some(accent)));

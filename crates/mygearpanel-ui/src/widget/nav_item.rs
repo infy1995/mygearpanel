@@ -179,7 +179,7 @@ impl Draw for NavItemFace {
             (false, false, false) => None,
         };
         if let Some(color) = background {
-            canvas.fill_rect(rect, theme.radii.medium, Fill::Solid(color));
+            canvas.fill_rect(rect, theme.radii.large, Fill::Solid(color));
         }
 
         let pad_x = theme.spacing.m;
@@ -273,6 +273,9 @@ mod tests {
 
         let (_, canvas) = render(item, Size::new(200.0, 40.0), None);
 
+        assert!(canvas.calls().iter().any(
+            |call| matches!(call, DrawCall::FillRect { radius, .. } if (radius - theme.radii.large).abs() < 0.01)
+        ));
         assert_eq!(canvas.fill_colors(), [theme.colors.control]);
         assert_eq!(text_colors(&canvas), [theme.colors.text]);
         assert!(canvas.calls().iter().any(|call| matches!(

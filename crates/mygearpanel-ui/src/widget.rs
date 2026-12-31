@@ -17,6 +17,7 @@ mod color_sample;
 mod color_strip;
 mod color_swatch;
 mod equalizer;
+mod face;
 mod gradient_bar;
 mod help_button;
 mod hex_field;
@@ -50,7 +51,7 @@ pub use banner::{Banner, BannerTone};
 pub use battery_badge::{BATTERY_BADGE_SIZE, BatteryBadge, LOW_BATTERY_PERCENT, is_low};
 pub use button::{Button, ButtonVariant};
 pub use card::{Card, card_width_around};
-pub use choices::{Choices, Toggles};
+pub use choices::{ChoiceButton, Choices, Toggles};
 pub use color_field::{ColorField, Picking};
 pub use color_strip::ColorStrip;
 pub use color_swatch::ColorSwatch;
@@ -86,10 +87,10 @@ pub use time_line::{TimeBar, TimeLine};
 /// Helpers shared by the widget tests.
 #[cfg(test)]
 mod test_support {
-    use crate::canvas::RecordingCanvas;
+    use crate::canvas::{DrawCall, FontWeight, RecordingCanvas};
     use crate::element::{Adjust, Element, Interaction};
     use crate::geometry::{Point, Rect, Size};
-    use crate::theme::Theme;
+    use crate::theme::{Color, Theme};
 
     /// Lays `element` out at the origin in `size`, paints it with `hovered`
     /// under the mouse (if any), and returns it with the recorded calls.
@@ -158,5 +159,63 @@ mod test_support {
             &mut RecordingCanvas::new(),
             &Theme::dark(),
         )
+    }
+
+    /// What the mouse does with a control in a test.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Touch {
+        No,
+        Hovered,
+        Pressed,
+    }
+
+    /// What tells the states of a control apart.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub(super) struct Look {
+        /// What is filled, in the order of painting.
+        pub(super) fills: Vec<Color>,
+        /// The outlines and how wide they are.
+        pub(super) outlines: Vec<(Color, f32)>,
+        /// The color and the weight of every text.
+        pub(super) texts: Vec<(Color, FontWeight)>,
+    }
+
+    /// Returns what `element` looks like in `size` while the mouse does `touch` with the
+    /// first thing in it that can be clicked.
+    pub(super) fn look<Msg>(element: impl Into<Element<Msg>>, size: Size, touch: Touch) -> Look {
+        let (element, _) = render(element, size, None);
+        let id = element.clickable_ids().first().copied();
+        assert!(touch == Touch::No || id.is_some(), "nothing to click");
+        let interaction = Interaction {
+            hovered: id.filter(|_| touch != Touch::No),
+            pressed: id.filter(|_| touch == Touch::Pressed),
+            ..Interaction::default()
+        };
+        let mut canvas = RecordingCanvas::new();
+        element.paint(&mut canvas, &Theme::dark(), &interaction);
+        let mut look = Look {
+            fills: canvas.fill_colors(),
+            ..Look::default()
+        };
+        for call in canvas.calls() {
+            match call {
+                DrawCall::StrokeRect { stroke, .. } => {
+                    look.outlines.push((stroke.color, stroke.width));
+                }
+                DrawCall::Text { style, .. } => look.texts.push((style.color, style.weight)),
+                _ => {}
+            }
+        }
+        look
+    }
+
+    /// Asserts that every state looks as it should, and that no two of them look the same.
+    pub(super) fn assert_looks(states: &[(&str, Look, Look)]) {
+        for (index, (name, shown, expected)) in states.iter().enumerate() {
+            assert_eq!(shown, expected, "{name}");
+            for (other, look, _) in &states[..index] {
+                assert_ne!(shown, look, "{name} looks like {other}");
+            }
+        }
     }
 }

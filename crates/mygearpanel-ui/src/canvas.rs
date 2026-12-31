@@ -16,10 +16,8 @@ pub enum FontWeight {
     /// Normal text (400).
     #[default]
     Regular,
-    /// Titles and selected controls (600).
+    /// Titles, big numbers and selected controls (600).
     Semibold,
-    /// Big numbers (700).
-    Bold,
 }
 
 /// Horizontal alignment of text inside its rectangle.
@@ -48,6 +46,8 @@ pub struct TextStyle {
     pub color: Color,
     /// Horizontal alignment.
     pub align: TextAlign,
+    /// Whether a line runs below the text.
+    pub is_underlined: bool,
 }
 
 impl TextStyle {
@@ -473,6 +473,7 @@ mod tests {
             weight: FontWeight::Regular,
             color: Color::TRANSPARENT,
             align: TextAlign::Start,
+            is_underlined: false,
         }
     }
 

@@ -145,6 +145,29 @@ impl TestApp {
         self.program.handle(event, &mut self.canvas);
     }
 
+    /// Returns the color right below the last painted `text`.
+    fn fill_below(&self, text: &str) -> Color {
+        let painted = self.painted();
+        let calls = painted.calls();
+        let is_text =
+            |call: &DrawCall| matches!(call, DrawCall::Text { text: shown, .. } if shown == text);
+        let last = calls.iter().rposition(is_text);
+        let last = last.unwrap_or_else(|| panic!("\"{text}\" is not shown"));
+        let DrawCall::Text { rect: place, .. } = &calls[last] else {
+            unreachable!();
+        };
+        let mut below = calls[..last].iter().rev();
+        let fill = below.find_map(|call| match call {
+            DrawCall::FillRect {
+                rect,
+                fill: Fill::Solid(color),
+                ..
+            } if rect.contains(place.center()) => Some(*color),
+            _ => None,
+        });
+        fill.expect("a card at least")
+    }
+
     /// Returns the elements under the centre of a painted `text`, each once,
     /// with where to point at it.
     fn clickables(&self, text: &str) -> Vec<(WidgetId, Point)> {
@@ -1065,6 +1088,8 @@ fn update_check_shows_progress_then_the_result() {
     let mut app = app_with_mouse();
     let strings = app.strings();
     go_to_settings(&mut app);
+    let surface = app.program.theme().colors.surface;
+    assert_eq!(app.fill_below(strings.check_for_updates), surface);
 
     app.click(strings.check_for_updates);
 
@@ -1072,6 +1097,9 @@ fn update_check_shows_progress_then_the_result() {
     assert_eq!(app.model().update, UpdateState::Checking);
     assert!(app.shows(strings.checking_for_updates));
     assert!(app.shows(strings.asking_github));
+    let colors = Theme::dark().colors;
+    let face = app.fill_below(strings.checking_for_updates);
+    assert_eq!(face, colors.surface, "not the main thing to do here");
     // The button does not react while the check runs.
     assert_eq!(app.clickables(strings.checking_for_updates), Vec::new());
 
@@ -4298,9 +4326,10 @@ fn stored_light_with_key_colors_is_dimmed_without_leaving_them() {
     app.click(strings.effect);
     assert!(app.shows(strings.stored_key_colors));
     let accent = app.program.theme().colors.accent;
+    let width = app.program.theme().metrics.focus_width;
     let has_outline = |app: &TestApp| {
         app.painted().calls().iter().any(
-            |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == accent),
+            |call| matches!(call, DrawCall::StrokeRect { stroke, .. } if stroke.color == accent && (stroke.width - width).abs() < 0.1),
         )
     };
     assert!(!has_outline(&app), "no tile is chosen");

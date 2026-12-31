@@ -8,10 +8,10 @@ use mygearpanel_ui::theme::Fonts;
 use mygearpanel_ui::{Size, TextMeasure};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_REGULAR,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
+    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
     IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
 };
@@ -104,6 +104,14 @@ impl TextSystem {
             return Ok(layout.clone());
         }
         let layout = self.new_layout(text, family, style, (max_width, max_height))?;
+        if style.is_underlined {
+            let whole = DWRITE_TEXT_RANGE {
+                startPosition: 0,
+                length: u32::MAX,
+            };
+            // SAFETY: the layout is a live COM object; a range may reach past the text.
+            unsafe { layout.SetUnderline(true, whole)? };
+        }
         if is_trimmed {
             self.trim_to_one_line(&layout, family, style);
         }
@@ -245,6 +253,7 @@ struct LayoutKey {
     format: FormatKey,
     size_bits: (u32, u32),
     is_trimmed: bool,
+    is_underlined: bool,
 }
 
 impl LayoutKey {
@@ -260,6 +269,7 @@ impl LayoutKey {
             format: FormatKey::new(family, style),
             size_bits: (width.to_bits(), height.to_bits()),
             is_trimmed,
+            is_underlined: style.is_underlined,
         }
     }
 }
@@ -308,7 +318,6 @@ fn font_weight(weight: FontWeight) -> DWRITE_FONT_WEIGHT {
     match weight {
         FontWeight::Regular => DWRITE_FONT_WEIGHT_REGULAR,
         FontWeight::Semibold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        FontWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
     }
 }
 
@@ -381,5 +390,28 @@ mod tests {
 
         assert!(text.layouts.len() <= MAX_LAYOUTS);
         assert!(text.sizes.len() <= MAX_SIZES);
+    }
+
+    #[test]
+    fn layout_of_a_link_has_a_line_below_all_of_it() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let mut is_underlined = |role| {
+            let style = theme.text_style(role);
+            let place = (100.0, 20.0);
+            let layout = text.layout("Dismiss", Family::Text, &style, place, false);
+            let layout = layout.unwrap();
+            [0, 6].map(|position| {
+                let mut has_line = BOOL(0);
+                // SAFETY: `has_line` is a valid place for the result.
+                unsafe { layout.GetUnderline(position, &raw mut has_line, None) }.unwrap();
+                has_line.as_bool()
+            })
+        };
+
+        // The same text in the same place is not taken for the other one.
+        assert_eq!(is_underlined(TextRole::Body), [false; 2]);
+        assert_eq!(is_underlined(TextRole::Link), [true; 2]);
+        assert_eq!(is_underlined(TextRole::Body), [false; 2]);
     }
 }

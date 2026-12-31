@@ -267,13 +267,13 @@ pub enum TextRole {
     SectionTitle,
     /// The title of a page or of the app.
     PageTitle,
-    /// A large bold number, e.g. "1600".
+    /// A large number, e.g. "1600".
     Display,
     /// Text of a button or other control.
     Control,
     /// Text of a control in its selected state.
     ControlSelected,
-    /// Clickable text.
+    /// Clickable text; the line below it says so.
     Link,
 }
 
@@ -318,7 +318,7 @@ pub struct Colors {
     /// A chosen value that cannot be changed now.
     pub selected_disabled: Color,
     /// What is in use without being chosen: a key of a drawing that has a function, one
-    /// that is held but does not work, a stretch of time in which a key is held.
+    /// that is held but does not work.
     ///
     /// It is close to [`Colors::control`], so a sign or bright text on it, or its shape,
     /// carries the meaning.
@@ -331,12 +331,8 @@ pub struct Colors {
     pub warning: Color,
     /// A failure or a critical state, e.g. an empty battery.
     pub danger: Color,
-    /// A faint warning tint behind a message that needs attention.
+    /// The faint warning tint of a badge.
     pub warning_subtle: Color,
-    /// Clickable text.
-    pub link: Color,
-    /// Clickable text under the mouse.
-    pub link_hover: Color,
     /// Behind a message about a failure.
     pub failure_surface: Color,
     /// Unfilled part of sliders and gauges.
@@ -345,8 +341,10 @@ pub struct Colors {
     pub scroll_bar: Color,
     /// The keyboard focus ring.
     pub focus: Color,
-    /// The line of a chart while the battery is not used.
-    pub chart_rested: Color,
+    /// A mark that says something and stays behind the others: the line of a chart while
+    /// the battery is not used, a stretch of time in which a key is held, the filled part and
+    /// the thumb of a disabled slider or equalizer.
+    pub mark_quiet: Color,
     /// The battery level in the badge on the taskbar.
     pub taskbar_level: Color,
 }
@@ -389,9 +387,9 @@ impl Spacing {
 pub struct Radii {
     /// Small elements.
     pub small: f32,
-    /// Buttons, banners and focus rings.
+    /// Controls, tiles, banners and focus rings.
     pub medium: f32,
-    /// Cards.
+    /// Cards, items of the sidebar, popups and the badge on the taskbar.
     pub large: f32,
     /// Fully round ends (pills, capsules, progress bars); larger than any element.
     pub full: f32,
@@ -459,8 +457,17 @@ pub struct Metrics {
     pub color_field_height: f32,
     /// Width of the strip of the values of a color.
     pub color_strip_width: f32,
-    /// Diameter of the thumb of sliders.
+    /// Thickness of the tracks of sliders.
+    pub slider_track: f32,
+    /// Diameter of the thumb of the sliders of an equalizer, and of the ring on a field
+    /// to choose a color on.
     pub slider_thumb: f32,
+    /// Diameter of the dot in the thumb of a slider.
+    pub slider_dot: f32,
+    /// Gap between that dot and the ring around it.
+    pub slider_gap: f32,
+    /// Thickness of that ring.
+    pub slider_ring: f32,
     /// Height of the sliders of an equalizer.
     pub equalizer_height: f32,
     /// Width of the names before bars that are compared, and of the values after
@@ -551,14 +558,12 @@ impl Theme {
                 warning: Color::from_hex(0xf0_b8_40),
                 danger: Color::from_hex(0xff_80_78),
                 warning_subtle: Color::rgba(0xf0, 0xb8, 0x40, 0x24),
-                link: Color::from_hex(0x5e_b1_ff),
-                link_hover: Color::from_hex(0x8c_c8_ff),
                 failure_surface: Color::from_hex(0x48_36_39),
                 track: Color::from_hex(0x4a_52_5b),
                 // About 4.9:1 on the window: seen, but quieter than a text.
                 scroll_bar: Color::from_hex(0x7f_89_94),
                 focus: Color::from_hex(0xff_ff_ff),
-                chart_rested: Color::from_hex(0x83_8d_98),
+                mark_quiet: Color::from_hex(0x83_8d_98),
                 // Teal: with a neutral level the percent on it could not be read.
                 taskbar_level: Color::from_hex(0x2b_c4_c4),
             },
@@ -572,16 +577,16 @@ impl Theme {
             },
             radii: Radii {
                 small: 4.0,
-                medium: 8.0,
-                large: 12.0,
+                medium: 6.0,
+                large: 8.0,
                 full: 1000.0,
             },
             font_sizes: FontSizes {
                 caption: 12.0,
                 body: 14.0,
                 card_title: 16.0,
-                page_title: 26.0,
-                display: 32.0,
+                page_title: 20.0,
+                display: 28.0,
             },
             metrics: Metrics {
                 border_width: 1.0,
@@ -603,7 +608,11 @@ impl Theme {
                 progress_height: 6.0,
                 color_field_height: 160.0,
                 color_strip_width: 24.0,
+                slider_track: 4.0,
                 slider_thumb: 18.0,
+                slider_dot: 10.0,
+                slider_gap: 4.0,
+                slider_ring: 1.5,
                 equalizer_height: 136.0,
                 bar_name_width: 96.0,
                 bar_value_width: 128.0,
@@ -661,23 +670,25 @@ impl Theme {
         let sizes = &self.font_sizes;
         let colors = &self.colors;
         let (size, weight, color) = match role {
-            TextRole::Body | TextRole::Control => (sizes.body, FontWeight::Regular, colors.text),
+            TextRole::Body | TextRole::Control | TextRole::Link => {
+                (sizes.body, FontWeight::Regular, colors.text)
+            }
             TextRole::Muted => (sizes.body, FontWeight::Regular, colors.text_muted),
             TextRole::Warning => (sizes.body, FontWeight::Regular, colors.warning),
             TextRole::Caption => (sizes.caption, FontWeight::Regular, colors.text_muted),
             TextRole::CardTitle => (sizes.card_title, FontWeight::Semibold, colors.text),
             TextRole::PageTitle => (sizes.page_title, FontWeight::Semibold, colors.text),
-            TextRole::Display => (sizes.display, FontWeight::Bold, colors.text),
+            TextRole::Display => (sizes.display, FontWeight::Semibold, colors.text),
             TextRole::SectionTitle | TextRole::ControlSelected => {
                 (sizes.body, FontWeight::Semibold, colors.text)
             }
-            TextRole::Link => (sizes.body, FontWeight::Regular, colors.link),
         };
         TextStyle {
             size,
             weight,
             color,
             align: TextAlign::Start,
+            is_underlined: role == TextRole::Link,
         }
     }
 }
@@ -712,14 +723,30 @@ mod tests {
     }
 
     #[test]
-    fn theme_display_text_is_largest_and_bold() {
+    fn theme_display_text_is_largest_and_semibold() {
         let theme = Theme::dark();
 
-        let display = theme.text_style(TextRole::Display);
-        let body = theme.text_style(TextRole::Body);
+        let [display, page_title, body] = [TextRole::Display, TextRole::PageTitle, TextRole::Body]
+            .map(|role| theme.text_style(role));
 
-        assert!(display.size > body.size);
-        assert_eq!(display.weight, FontWeight::Bold);
+        assert_eq!(
+            [display.size, page_title.size, body.size],
+            [28.0, 20.0, 14.0]
+        );
+        assert_eq!(display.weight, FontWeight::Semibold);
+    }
+
+    #[test]
+    fn theme_only_a_link_is_underlined_and_it_is_as_neutral_as_other_text() {
+        let theme = Theme::dark();
+
+        let link = theme.text_style(TextRole::Link);
+
+        assert!(link.is_underlined);
+        assert_eq!(link.color, theme.colors.text);
+        for role in [TextRole::Body, TextRole::Control, TextRole::Muted] {
+            assert!(!theme.text_style(role).is_underlined, "{role:?}");
+        }
     }
 
     #[test]
@@ -791,7 +818,7 @@ mod tests {
             colors.track,
             colors.scroll_bar,
             colors.focus,
-            colors.chart_rested,
+            colors.mark_quiet,
         ] {
             assert!(strength(neutral) <= 24, "{neutral:?}");
         }
@@ -821,7 +848,6 @@ mod tests {
     #[test]
     fn theme_text_has_enough_contrast_where_it_occurs() {
         let colors = Theme::dark().colors;
-        let warning_surface = blend(colors.warning_subtle, colors.background);
         let badge = blend(colors.warning_subtle, colors.surface);
         let page = [
             colors.background,
@@ -836,7 +862,6 @@ mod tests {
             colors.key_assigned,
             colors.key_assigned_hover,
             colors.failure_surface,
-            warning_surface,
             badge,
         ];
         let accents = [
@@ -846,7 +871,7 @@ mod tests {
             // The result of a disabled row of spans.
             colors.text_muted,
         ];
-        let messages = [colors.failure_surface, warning_surface, badge];
+        let messages = [colors.failure_surface, badge];
         // A sign beside its text, never on a control under the mouse.
         let still = [colors.background, colors.surface, colors.control];
 
@@ -871,8 +896,9 @@ mod tests {
     }
 
     /// WCAG asks for 3:1 where a control or its state is told from what is round it. Not
-    /// asked for: `control_outline` on `control_hover` (2.9:1), where the face already
-    /// shows the state.
+    /// asked for on `control_hover`: `control_outline` (2.9:1), where the face already
+    /// shows the state, and `mark_quiet`: on a tile under the mouse (2.88:1), and on `track`
+    /// behind a disabled slider or equalizer (2.35:1).
     #[test]
     fn theme_outlines_and_marks_are_seen_where_they_lie() {
         let colors = Theme::dark().colors;
@@ -896,8 +922,23 @@ mod tests {
                 colors.accent,
                 &[colors.control_hover, colors.track][..],
             ),
+            // The knob of a switch that is off, under the mouse.
+            (
+                "text",
+                colors.text,
+                &[colors.control_hover, colors.control_pressed][..],
+            ),
+            (
+                "text_on_accent",
+                colors.text_on_accent,
+                &[colors.accent, colors.accent_hover, colors.accent_pressed][..],
+            ),
             ("focus", colors.focus, &faces[..]),
-            ("chart_rested", colors.chart_rested, &[colors.surface][..]),
+            (
+                "mark_quiet",
+                colors.mark_quiet,
+                &[colors.surface, colors.control, colors.control_pressed][..],
+            ),
             (
                 "scroll_bar",
                 colors.scroll_bar,
@@ -911,6 +952,7 @@ mod tests {
                     colors.control,
                     colors.control_pressed,
                     colors.track,
+                    colors.selected_disabled,
                 ][..],
             ),
             ("warning", colors.warning, &[colors.control_pressed][..]),
@@ -921,6 +963,10 @@ mod tests {
                 assert!(ratio >= 3.0, "{name}: {ratio:.2} on {surface:?}");
             }
         }
+        let on_hover = colors.mark_quiet.contrast(colors.control_hover);
+        assert!(on_hover >= 2.8, "{on_hover:.2}");
+        let on_track = colors.mark_quiet.contrast(colors.track);
+        assert!(on_track >= 2.3, "{on_track:.2}");
         assert!(Theme::dark().metrics.scroll_bar_area <= Theme::dark().spacing.m);
     }
 
@@ -959,6 +1005,18 @@ mod tests {
                 &[colors.accent, colors.selected_disabled, colors.control],
             ),
             ("outline", &[colors.control_outline, colors.line]),
+            (
+                "switch",
+                &[colors.surface, colors.accent, colors.selected_disabled],
+            ),
+            (
+                "link on a message",
+                &[
+                    colors.failure_surface,
+                    colors.control_hover,
+                    colors.control_pressed,
+                ],
+            ),
             (
                 "sidebar item",
                 &[

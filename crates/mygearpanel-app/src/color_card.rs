@@ -11,7 +11,7 @@ use mygearpanel_core::{PartId, RgbColor};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
-    Button, ColorField, ColorStrip, ColorSwatch, HexField, Label, NumberField, Picking,
+    ChoiceButton, ColorField, ColorStrip, ColorSwatch, HexField, Label, NumberField, Picking,
 };
 use mygearpanel_ui::{Align, Color, Element, Hsv, Length, Space, TextRole};
 
@@ -317,12 +317,8 @@ impl ColorCard<'_> {
 
     /// Returns the button that takes the color of a key on the drawing, or ends that.
     fn key_button(&self, is_asked: bool, strings: &Strings) -> Element<Msg> {
-        let (button, target) = if is_asked {
-            (Button::primary(strings.take_color), None)
-        } else {
-            let button = Button::secondary(strings.take_color);
-            (button, Some(self.target.clone()))
-        };
+        let button = ChoiceButton::new(strings.take_color, is_asked);
+        let target = (!is_asked).then(|| self.target.clone());
         if self.enabled {
             button.on_click(Msg::TakeColor(target)).into()
         } else {

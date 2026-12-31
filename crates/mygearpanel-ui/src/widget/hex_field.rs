@@ -270,7 +270,7 @@ mod tests {
         let (element, canvas) = render(field, Size::new(120.0, 32.0), None);
 
         assert_eq!(element.clickable_ids(), Vec::new());
-        let DrawCall::Text { style, .. } = &canvas.calls()[2] else {
+        let [DrawCall::StrokeRect { .. }, DrawCall::Text { style, .. }] = canvas.calls() else {
             panic!("unexpected calls: {:?}", canvas.calls());
         };
         assert_eq!(style.color, theme.colors.text_muted);

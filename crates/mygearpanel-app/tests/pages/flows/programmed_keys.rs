@@ -138,6 +138,23 @@ fn key_gets_each_kind_of_work_with_one_command() {
 }
 
 #[test]
+fn modifiers_look_like_choices_and_not_like_actions() {
+    let mut app = app_with(&keyboard(), KeyLayer::Plain);
+    let colors = Theme::dark().colors;
+    click_key(&mut app, CAPS_LOCK);
+    let faces = |app: &TestApp| ["Ctrl", "Shift", "Alt", "Win"].map(|name| app.fill_below(name));
+    let (on, off) = (colors.accent, colors.control);
+
+    assert_eq!(faces(&app), [on, on, off, off]);
+
+    let mut asleep = keyboard();
+    asleep.connection = None;
+    app.worker(Msg::DevicesChanged(vec![asleep]));
+    let on = colors.selected_disabled;
+    assert_eq!(faces(&app), [on, on, off, off]);
+}
+
+#[test]
 fn key_is_chosen_on_the_drawing_and_keeps_the_modifiers() {
     let mut app = app_with(&keyboard(), KeyLayer::Plain);
     let strings = app.strings();

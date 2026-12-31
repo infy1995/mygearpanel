@@ -135,7 +135,12 @@ impl Draw for Face {
             .drag
             .map(|fraction| self.at_fraction(fraction))
             .or(self.chosen.then_some(self.position));
-        let fill = thumb_color(self.enabled, colors, state);
+        // Disabled steps have no track beside them, so they stay clearer than a slider.
+        let fill = if self.enabled {
+            thumb_color(self.enabled, colors, state)
+        } else {
+            colors.text_muted
+        };
         let highest = theme.metrics.control_height * LAST;
         let bottom = rect.y + rect.height.midpoint(highest);
         for bar in 0..self.count {

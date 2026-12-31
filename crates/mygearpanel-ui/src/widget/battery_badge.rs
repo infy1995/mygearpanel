@@ -99,7 +99,7 @@ impl Draw for BatteryBadge {
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         let colors = &theme.colors;
-        let radius = theme.radii.medium;
+        let radius = theme.radii.large;
         canvas.fill_rect(rect, radius, Fill::Solid(colors.surface));
 
         if self.connected {
@@ -244,7 +244,7 @@ mod tests {
         let Some(DrawCall::FillRect { radius, .. }) = canvas.calls().first() else {
             panic!("unexpected calls: {:?}", canvas.calls());
         };
-        assert_eq!(*radius, theme.radii.medium);
+        assert_eq!(*radius, theme.radii.large);
         assert!(
             canvas.calls().iter().any(
                 |call| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::HEADSET)
