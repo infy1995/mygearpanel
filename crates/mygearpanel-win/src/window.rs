@@ -747,7 +747,11 @@ struct WindowState<Model, Msg> {
     icon: Option<u16>,
     /// The icons the window shows; kept alive until they are replaced.
     icons: Option<WindowIcons>,
+    /// The scale of the screen: for the window itself, its frame and its icons.
     dpi: u32,
+    /// The scale of what the window shows: for the layout, the mouse and the paint. Only
+    /// [`WindowState::resize`] changes it.
+    content_dpi: u32,
     tracking_mouse: bool,
     session: SessionPause,
     /// Whether the app was last told that the window is on the screen.
@@ -790,6 +794,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             icon: config.icon,
             icons: None,
             dpi: 96,
+            content_dpi: 96,
             tracking_mouse: false,
             session: SessionPause::default(),
             visible: false,
@@ -1232,8 +1237,9 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
     }
 
+    /// Returns how many pixels one DIP of the content is.
     fn scale(&self) -> f32 {
-        dpi_scale(self.dpi)
+        dpi_scale(self.content_dpi)
     }
 
     /// Converts the client coordinates in `lparam` from pixels to DIPs.
@@ -1268,7 +1274,8 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         }
         if let InputEvent::PointerPressed(_) = event {
             self.program.catch_up(self.started.elapsed());
-            self.program.set_double_click(double_click(self.dpi));
+            self.program
+                .set_double_click(double_click(self.dpi, self.scale()));
         }
         if self.program.handle(event, self.painter.text()) {
             invalidate(hwnd);
@@ -1311,9 +1318,15 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
 
     /// Takes the client size and DPI of `hwnd` and lays the UI out again.
     fn resize(&mut self, hwnd: HWND) {
-        self.dpi = window_dpi(hwnd);
+        self.fit(hwnd, window_dpi(hwnd), client_pixels(hwnd));
+    }
+
+    /// Lays the UI out for a client area of `width` × `height` pixels on a screen with
+    /// `dpi`.
+    fn fit(&mut self, hwnd: HWND, dpi: u32, (width, height): (u32, u32)) {
+        self.dpi = dpi;
+        self.content_dpi = dpi;
         // The render target follows the new size at the next paint.
-        let (width, height) = client_pixels(hwnd);
         let scale = self.scale();
         let size = Size::new(pixels_to_dips(width, scale), pixels_to_dips(height, scale));
         self.program.resize(size, self.painter.text());
@@ -1386,7 +1399,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         let program = &self.program;
         let repaint = self
             .painter
-            .paint(hwnd, self.dpi, program.theme(), |canvas, _| {
+            .paint(hwnd, self.content_dpi, program.theme(), |canvas, _| {
                 program.paint(canvas);
             });
         if let Some(pause) = repaint {
@@ -1560,14 +1573,15 @@ fn is_input_desktop() -> bool {
     result.is_ok() && is_input.as_bool()
 }
 
-/// Returns what the user has set in Windows as a double click, on a screen with `dpi`.
-fn double_click(dpi: u32) -> DoubleClick {
+/// Returns what the user has set in Windows as a double click, on a screen with `dpi`,
+/// for content with `scale` pixels per DIP.
+fn double_click(dpi: u32, scale: f32) -> DoubleClick {
     // SAFETY: plain query without arguments.
     let time = unsafe { GetDoubleClickTime() };
     let dips = |metric| {
         // SAFETY: plain query without pointers.
         let pixels = unsafe { GetSystemMetricsForDpi(metric, dpi) };
-        pixels_to_dips(pixels.cast_unsigned(), dpi_scale(dpi))
+        pixels_to_dips(pixels.cast_unsigned(), scale)
     };
     DoubleClick {
         time: Duration::from_millis(time.into()),
@@ -1956,7 +1970,7 @@ mod tests {
     use std::sync::Once;
 
     use mygearpanel_ui::widget::{MapPart, PartMap};
-    use mygearpanel_ui::{RawKey, RawKeyChange, Rect, ScanCode};
+    use mygearpanel_ui::{Length, RawKey, RawKeyChange, Rect, ScanCode};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
         GetUpdateRect, ReleaseDC, SelectObject, UpdateWindow,
@@ -2418,17 +2432,92 @@ mod tests {
             assert_eq!(click(&mut state), 1);
             assert_eq!(click(&mut state), 1);
             // As if the first two were that long ago.
-            state.started -= double_click(96).time + Duration::from_millis(1);
+            state.started -= double_click(96, 1.0).time + Duration::from_millis(1);
             assert_eq!(click(&mut state), 2);
         });
     }
 
     #[test]
     fn double_click_has_a_time_and_an_area() {
-        let DoubleClick { time, area } = double_click(96);
+        let DoubleClick { time, area } = double_click(96, 1.0);
 
         assert!(time > Duration::ZERO && time <= Duration::from_secs(5));
         assert!(area.width >= 1.0 && area.height >= 1.0, "{area:?}");
+    }
+
+    #[test]
+    fn double_click_has_the_same_area_on_the_screen_at_every_scale_of_the_content() {
+        let plain = double_click(96, 1.0).area;
+        let grown = double_click(96, 1.25).area;
+
+        assert!((grown.width * 1.25 - plain.width).abs() < 0.01);
+        assert!((grown.height * 1.25 - plain.height).abs() < 0.01);
+    }
+
+    /// Shows a page of 1000 DIPs in `state` with a button of 100 x 40 DIPs, 30 DIPs from
+    /// the left and from the top; returns how often it was clicked.
+    fn show_button(state: &mut WindowState<(), u8>) -> Rc<Cell<u32>> {
+        let clicks = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&clicks);
+        let update = move |(): &mut (), _| counted.set(counted.get() + 1);
+        let view = |(): &()| {
+            let button = Element::spacer()
+                .width(Length::Fixed(100.0))
+                .height(Length::Fixed(40.0))
+                .on_click(0);
+            let space = |side| {
+                Element::spacer()
+                    .width(Length::Fixed(side))
+                    .height(Length::Fixed(side))
+            };
+            Element::column(vec![
+                space(30.0),
+                Element::row(vec![space(30.0), button]),
+                space(930.0),
+            ])
+            .scrollable()
+        };
+        state.program = Program::new((), update, view, Theme::dark());
+        clicks
+    }
+
+    /// Sends mouse message `msg` at the pixel `x`, `y` of the client area.
+    fn send_mouse(state: &mut WindowState<(), u8>, hwnd: HWND, msg: u32, (x, y): (i16, i16)) {
+        let [x0, x1] = x.to_le_bytes();
+        let [y0, y1] = y.to_le_bytes();
+        let at = i32::from_le_bytes([x0, x1, y0, y1]);
+        state.handle(hwnd, msg, WPARAM(0), LPARAM(at as isize));
+    }
+
+    #[test]
+    fn click_hits_what_is_painted_there_at_every_scale() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let clicks = show_button(state);
+            for dpi in [96, 110, 123] {
+                state.fit(hwnd, dpi, (300, 200));
+                state.paint(hwnd);
+                let scale = state.painter.target_dpi().unwrap() / 96.0;
+                assert_eq!(state.content_dpi, dpi);
+                assert!((scale - dpi_scale(dpi)).abs() < 0.001, "{dpi}: {scale}");
+                // Two pixels inside and outside the corners of the painted button.
+                let pixel =
+                    |dips: f32, by: i16| i16::try_from(dips_to_pixels(dips, scale)).unwrap() + by;
+                for (at, hits) in [
+                    ((pixel(30.0, 2), pixel(30.0, 2)), true),
+                    ((pixel(130.0, -3), pixel(70.0, -3)), true),
+                    ((pixel(30.0, -3), pixel(30.0, 2)), false),
+                    ((pixel(130.0, 2), pixel(70.0, -3)), false),
+                    ((pixel(130.0, -3), pixel(70.0, 2)), false),
+                ] {
+                    clicks.set(0);
+                    send_mouse(state, hwnd, WM_LBUTTONDOWN, at);
+                    send_mouse(state, hwnd, WM_LBUTTONUP, at);
+                    assert_eq!(clicks.get(), u32::from(hits), "{dpi}, {at:?}");
+                }
+            }
+        });
     }
 
     /// The key W on the keyboard.
