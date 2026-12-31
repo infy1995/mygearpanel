@@ -135,6 +135,8 @@ const METRICS: Metrics = Metrics {
     popup_max_width: 360.0,
     menu_min_width: 200.0,
     row_label_width: 152.0,
+    head_slider_width: 160.0,
+    pick_button_width: 134.0,
     row_label_width_narrow: 96.0,
     kind_tile_width: 73.0,
     pair_tile_width: 128.0,
@@ -565,6 +567,11 @@ pub struct Metrics {
     pub menu_min_width: f32,
     /// Width of the labels before sliders, so all sliders start in one line.
     pub row_label_width: f32,
+    /// The longest slider in the first row of the lights of a keyboard.
+    pub head_slider_width: f32,
+    /// The room for the button that says how many keys are picked, and for the text that
+    /// stands there while none is.
+    pub pick_button_width: f32,
     /// Width of the names of the rows of a macro, whose controls need more room.
     pub row_label_width_narrow: f32,
     /// Least width of the tile of a kind of work, for all of them to stand in one row.

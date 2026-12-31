@@ -37,10 +37,10 @@ use crate::keyboard_page::{
 use crate::light_preview::{
     effect_tile, still_stored_lights, stored_picture, stored_preview, tile_map,
 };
-use crate::part_colors::{Picking, views_head};
+use crate::part_colors::{Picking, purpose_text, views_head};
 use crate::selection::Selection;
 use crate::setting_rows::{
-    HeldKey, PercentSteps, muted, named_row, stepped_percent_row, titled_row,
+    HeldKey, PercentSteps, brightness_element, muted, named_row, short_percent_slider, titled_row,
 };
 use crate::settings_store::DeviceKey;
 use crate::stored_keys::ShownKeys;
@@ -519,7 +519,6 @@ impl<'a> Page<'a> {
         let colors = keys.colors.as_ref();
         let has_several =
             colors.is_some_and(|colors| colors.common(picked).is_none()) && !for_keys.shown.in_keys;
-        let purpose = for_keys.purpose(keys.layout, has_several, strings);
         let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
         let head = self.views_head(
             shown,
@@ -531,15 +530,14 @@ impl<'a> Page<'a> {
         let picking = self.picking(keys, shown);
         // Where nothing can ever be picked there is nothing to pick with.
         let groups = if self.takes_settings {
-            picking.groups(&purpose, strings)
+            picking.groups(has_several, strings)
         } else {
-            muted(&purpose)
+            muted(purpose_text(has_several, strings))
         };
-        let brightness = shown.map(|shown| self.brightness_row(shown));
         Group::new()
             .child(head)
             .child(groups)
-            .child(for_keys.view(brightness, strings))
+            .child(for_keys.view(strings))
             .into()
     }
 
@@ -579,17 +577,15 @@ impl<'a> Page<'a> {
     }
 
     /// Returns the first line of the group of a keyboard that stores a color for each key, with
-    /// `view` chosen and its `help`, if it has one, at the end.
+    /// `view` chosen, the brightness of `shown` and the `help` of the view, if it has one.
     fn views_head(
         self,
         shown: Option<ShownLight>,
         view: LightsView,
         help: Option<Element<Msg>>,
     ) -> Element<Msg> {
-        let keys = self.keys.filter(|_| self.takes_settings);
-        let buttons = keys.map(|keys| self.picking(keys, shown).buttons(self.strings));
-        let end = buttons.into_iter().flatten().chain(help);
-        views_head(STORED_VIEWS, view, end.collect(), self.strings)
+        let brightness = shown.map(|shown| self.brightness(shown));
+        views_head(STORED_VIEWS, view, brightness, help, self.strings)
     }
 
     /// Returns the drawing of the keyboard. It is not lit while the
@@ -665,13 +661,10 @@ impl<'a> Page<'a> {
                 Some(Element::from(help).key("effects help")),
             )
         } else {
-            titled_row(vec![
-                Label::new(strings.effect)
-                    .role(TextRole::SectionTitle)
-                    .into(),
-                Element::spacer(),
-                help.into(),
-            ])
+            let title = Label::new(strings.effect).role(TextRole::SectionTitle);
+            let brightness = shown.map(|shown| self.brightness(shown));
+            let brightness = brightness.unwrap_or_else(Element::spacer);
+            titled_row(vec![title.into(), brightness, help.into()])
         };
         let options = shown.map(|shown| {
             let colors = if shown.has_color() {
@@ -747,12 +740,11 @@ impl<'a> Page<'a> {
         effects_box.with(effects)
     }
 
-    /// Returns the row for the brightness of `shown`.
-    fn brightness_row(self, shown: ShownLight) -> Element<Msg> {
+    /// Returns the brightness of `shown` for the first row of the options.
+    fn brightness(self, shown: ShownLight) -> Element<Msg> {
         // The page does not live as long as the control.
         let key = self.key;
-        stepped_percent_row(
-            self.strings.lighting_brightness,
+        brightness_element(short_percent_slider(
             shown.percent(),
             PercentSteps {
                 last: 100 / self.effects.brightness_step.max(1),
@@ -761,17 +753,16 @@ impl<'a> Page<'a> {
             self.can_change && !shown.asks_for_color() && !shown.is_unknown(),
             HeldKey::MovesOnce,
             move |percent| Msg::ChooseLight(key, shown.with_brightness(percent)),
-        )
+        ))
     }
 
-    /// Returns the rows for the brightness and for how the effect moves. Every
-    /// light has the first one, so it is always at the same place.
+    /// Returns the rows for how the effect moves.
     fn movement_rows(self, shown: ShownLight) -> Vec<Element<Msg>> {
         let strings = self.strings;
         let works = self.can_change && !shown.asks_for_color();
         // The page does not live as long as the controls.
         let key = self.key;
-        let mut rows = vec![self.brightness_row(shown)];
+        let mut rows = Vec::new();
         let Some(options) = shown.options() else {
             return rows;
         };

@@ -148,6 +148,36 @@ impl TestApp {
         self.texts().iter().any(|shown| shown == text)
     }
 
+    /// Tells whether the page offers to take back the last color.
+    fn shows_undo(&self) -> bool {
+        let painted = self.painted();
+        let mut calls = painted.calls().iter();
+        calls.any(|call| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::UNDO))
+    }
+
+    /// Clicks the button that takes back the last color.
+    fn click_undo(&mut self) {
+        let at = self.icon(Glyph::UNDO);
+        self.click_at(at);
+    }
+
+    /// Returns what the button says that drops the picked keys.
+    fn picked_name(&self) -> String {
+        (self.strings().parts_selected)(self.model().selection.parts().len())
+    }
+
+    /// Tells whether the page says how many keys are picked, with the button that drops
+    /// them.
+    fn shows_deselect(&self) -> bool {
+        self.texts().iter().any(|text| text.ends_with('✕'))
+    }
+
+    /// Clicks the button that drops the picked keys.
+    fn deselect(&mut self) {
+        let name = self.picked_name();
+        self.click(&name);
+    }
+
     fn event(&mut self, event: InputEvent) {
         self.program.handle(event, &mut self.canvas);
     }
@@ -2302,10 +2332,10 @@ fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     assert_eq!(config(&app).colors.len(), 4);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
 
-    app.click(strings.undo);
+    app.click_undo();
     assert!(config(&app).colors.is_empty());
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
-    app.click(strings.deselect);
+    app.deselect();
     assert_eq!(picked(&app), [0; 0]);
 
     // A frame that ends outside counts up to the edge; one that is
@@ -2314,7 +2344,7 @@ fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     app.event(InputEvent::PointerPressed(first));
     app.event(InputEvent::PointerReleased(outside));
     assert!(picked(&app).contains(&136) && picked(&app).contains(&181));
-    app.click(strings.deselect);
+    app.deselect();
     for cancel in [
         InputEvent::PointerCancelled,
         InputEvent::FocusLost,
@@ -2686,10 +2716,10 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
         key,
         ControlChange::Color(RgbColor::new(255, 0, 0)),
     ));
-    assert!(app.shows(strings.undo));
+    assert!(app.shows_undo());
     app.click(strings.effect);
     app.click(strings.effect_wave);
-    assert!(!app.shows(strings.undo), "it is for the colors");
+    assert!(!app.shows_undo(), "it is for the colors");
 
     // The arrow keys only look around; Space picks.
     let map = app.clickables("W")[0].0;
@@ -2698,7 +2728,7 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
     assert!(app.shows(strings.effect_wave));
     app.key(Key::Space);
     assert!(!app.shows(strings.effect_wave));
-    assert!(app.shows(strings.deselect) && app.shows(strings.undo));
+    assert!(app.shows_deselect() && app.shows_undo());
     assert_eq!(app.model().selection.parts().len(), 1);
     // Once the picked key is up again.
     app.program.advance(std::time::Duration::from_millis(150));
@@ -2713,7 +2743,7 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
     // The groups belong to the colors.
     assert!(!app.shows(strings.group_arrows));
     app.click("W");
-    assert!(app.shows(strings.deselect) && app.shows(strings.group_arrows));
+    assert!(app.shows_deselect() && app.shows(strings.group_arrows));
 }
 
 #[test]
@@ -2733,7 +2763,7 @@ fn keyboard_groups_pick_the_f_keys_or_the_digits_and_nothing_else() {
 
         let picked = app.model().selection.parts().iter().map(|part| part.0);
         assert_eq!(picked.collect::<Vec<u8>>(), ids.collect::<Vec<u8>>());
-        assert!(app.shows(strings.deselect), "{name}");
+        assert!(app.shows_deselect(), "{name}");
     }
     assert_eq!(app.effects(), [], "picking sends nothing");
 }
@@ -2753,18 +2783,21 @@ fn keyboard_groups_keep_their_place_when_deselect_and_undo_come() {
                     .map(|name| app.clickables(name)[0].1)
             };
             let before = places(&app);
-            assert!(!app.shows(strings.deselect));
+            assert!(!app.shows_deselect());
 
             app.click("WASD");
-            assert!(app.shows(strings.deselect));
+            assert!(app.shows_deselect());
             assert_eq!(places(&app), before, "{language:?}, {width}");
 
             let red = ControlChange::Color(RgbColor::new(255, 0, 0));
             app.worker(Msg::ChangeControl(key, red));
 
-            assert!(app.shows(strings.undo));
+            assert!(app.shows_undo());
             assert_eq!(places(&app), before, "{language:?}, {width}");
-            let row = [strings.deselect, strings.undo].map(|name| app.clickables(name)[0].1.y);
+            let row = [
+                app.clickables(&app.picked_name())[0].1.y,
+                app.icon(Glyph::UNDO).y,
+            ];
             assert_eq!(row[0].to_bits(), row[1].to_bits(), "one line");
         }
     }
@@ -2789,10 +2822,9 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
     app.worker(Msg::ChangeControl(key, paint));
     // Or its name would be on the drawing too.
     app.event(InputEvent::PointerLeft);
-    // On the key and in the line that says what a color is for.
-    let shown = app.texts().into_iter().filter(|text| text == "W");
-    assert_eq!(shown.count(), 2);
-    app.click(strings.deselect);
+    // The button of the pick says how many, not which.
+    assert!(app.shows(&(strings.parts_selected)(1)));
+    app.deselect();
     assert!(app.shows(mixed));
 
     // In its own control the keyboard shows neither colors nor a selection.
@@ -2802,7 +2834,7 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
     assert_ne!(text_color(&app, "W"), lit);
     assert_eq!(text_color(&app, "W"), text_color(&app, "Q"));
     assert_eq!(app.clickables("W"), []);
-    assert!(!app.shows(whole) && !app.shows(strings.deselect));
+    assert!(!app.shows(whole) && !app.shows_deselect());
     assert!(app.shows(strings.keyboard_in_control));
 }
 
@@ -2832,7 +2864,7 @@ fn keyboard_drawing_of_a_lost_keyboard_shows_the_selection_and_takes_no_picks() 
     keyboard.connection = None;
     app.worker(Msg::DevicesChanged(vec![keyboard]));
 
-    assert!(app.shows(strings.undo) && app.shows(strings.deselect));
+    assert!(app.shows_undo() && app.shows_deselect());
     assert!(app.shows(&(strings.parts_selected)(2)));
     assert_eq!(app.clickables("W"), []);
     assert_eq!(drawing(&app), 0, "no button and no part of the drawing");
@@ -4157,7 +4189,8 @@ fn stored_light_shows_only_the_options_of_its_effect() {
         let mut app = app_with_light(light);
         app.worker(Msg::ShowLights(LightsView::Effect));
 
-        assert!(app.shows("Brightness (%)"), "{light}");
+        // The sun of the brightness in the first row.
+        app.icon(Glyph::BRIGHTER);
         assert_eq!(app.shows(strings.effect_speed), speed, "{light}");
         assert_eq!(app.shows(strings.effect_direction), direction, "{light}");
         // The view beside it has the same name.
@@ -4585,7 +4618,8 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     assert!(app.shows(strings.group_digits));
     assert!(!app.shows(strings.g_keys));
     assert!(!app.shows(strings.group_edge));
-    assert!(app.shows(&format!("{} (%)", strings.lighting_brightness)));
+    // The sun of the brightness in the first row.
+    app.icon(Glyph::BRIGHTER);
     assert_eq!(app.sliders().len(), 1);
     assert!(app.shows(strings.effect_colors));
     assert!(app.shows(strings.effect));

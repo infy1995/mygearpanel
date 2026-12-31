@@ -347,10 +347,10 @@ mod tests {
     use mygearpanel_ui::theme::{Glyph, TextRole};
     use mygearpanel_ui::widget::Banner;
     use mygearpanel_ui::widget::{
-        Badge, Button, ChoiceButton, Choices, EDGE_LIGHTS_BODY_MARGIN, KEYS_BODY_MARGIN, Label,
-        MapPart, Menu, PageHead, PartMap, Tabs,
+        Badge, Button, ChoiceButton, Choices, EDGE_LIGHTS_BODY_MARGIN, HelpButton, Icon,
+        KEYS_BODY_MARGIN, Label, MapPart, Menu, NumberField, PageHead, PartMap, Slider, Tabs,
     };
-    use mygearpanel_ui::{Element, Rect, Space, Theme};
+    use mygearpanel_ui::{Element, Length, Rect, Size, Space, Theme};
 
     use super::*;
 
@@ -750,6 +750,105 @@ mod tests {
                     assert!(needed <= tile, "{name}: {needed} in {tile}");
                 }
             }
+        }
+    }
+
+    /// The room for the options of a keyboard in the smallest window, and the other widths
+    /// inside them beside the drawing and below it.
+    const OPTIONS_WIDTHS: [f32; 4] = [452.0, 512.0, 640.0, 744.0];
+
+    #[test]
+    fn groups_of_keys_and_their_end_take_one_line_at_744_and_two_below() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let (side, gap) = (theme.metrics.control_height, theme.spacing.xs);
+        for language in Language::ALL {
+            let strings = language.strings();
+            let groups = [
+                "WASD",
+                strings.group_letters,
+                strings.group_arrows,
+                strings.group_function_keys,
+                strings.group_digits,
+                strings.g_keys,
+                strings.group_edge,
+            ];
+            let mut row: Vec<Element<()>> = groups
+                .into_iter()
+                .map(|name| ChoiceButton::new(name, false).into())
+                .collect();
+            // What is picked, and the button that takes back a color.
+            let square: Element<()> = Button::square(Glyph::UNDO).into();
+            let end = square.width_from_theme(|theme| {
+                let square = theme.metrics.control_height;
+                theme.metrics.pick_button_width + theme.spacing.s + square
+            });
+            row.push(end);
+            let row = Element::wrapping_row(row).spacing(Space::Xs);
+            for width in OPTIONS_WIDTHS {
+                let room = Size::new(width, f32::INFINITY);
+                let height = row.measure(room, &mut text, &theme).height;
+                let lines = if width < 744.0 { 2.0 } else { 1.0 };
+                let expected = lines * side + (lines - 1.0) * gap;
+                assert!(
+                    (height - expected).abs() < 0.5,
+                    "{language:?}, {width}: {height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_picked_fits_in_the_room_at_the_end_of_the_groups() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        let room = theme.metrics.pick_button_width;
+        let size = Size::new(f32::INFINITY, f32::INFINITY);
+        for language in Language::ALL {
+            let strings = language.strings();
+            for count in [1, 88, 999] {
+                let button: Element<()> = Button::secondary((strings.parts_selected)(count)).into();
+                // Its text is in the middle of the room, which leaves less beside it than a
+                // button has by itself.
+                let width = button.measure(size, &mut text, &theme).width;
+                let needed = width - 2.0 * (theme.metrics.control_padding - theme.spacing.s);
+                assert!(needed <= room, "{language:?}, {count}: {needed}");
+            }
+            for note in [strings.whole_keyboard, strings.several_colors] {
+                let label: Element<()> = Label::new(note).role(TextRole::Muted).into();
+                let width = label.measure(size, &mut text, &theme).width;
+                assert!(width <= room, "{note}: {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn brightness_beside_the_views_has_a_slider_of_96_in_the_smallest_window() {
+        let theme = Theme::dark();
+        let mut text = TextSystem::new(&theme.fonts).unwrap();
+        for language in Language::ALL {
+            let strings = language.strings();
+            let views = [strings.effect_colors, strings.effect, strings.indicators];
+            let views = views.map(|name| (name.to_owned(), ()));
+            // As `short_percent_slider` and `brightness_element` of the app build it.
+            let field = NumberField::new(100).digits(3);
+            let slider = Slider::new(50, 101, |_| ())
+                .at_most(|theme| theme.metrics.head_slider_width)
+                .with_field(field, |_| 100);
+            let sun = Icon::new(Glyph::BRIGHTER);
+            let brightness = Element::row(vec![sun.into(), slider])
+                .spacing(Space::S)
+                .width(Length::Fill);
+            let help = HelpButton::new("", false, ());
+            let mut head =
+                Element::row(vec![Choices::new(views, 0).into(), brightness, help.into()])
+                    .spacing(Space::S);
+            head.layout(Rect::new(0.0, 0.0, 452.0, 40.0), &mut text, &theme);
+            // The wrapping row, its slider first.
+            let slider = head.children()[1].children()[1].children()[0].rect();
+            let field = head.children()[1].children()[1].children()[1].rect();
+            assert!(slider.width >= 96.0, "{language:?}: {slider:?}");
+            assert!(field.y < slider.bottom(), "{language:?}: one line");
         }
     }
 

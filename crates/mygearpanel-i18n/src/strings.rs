@@ -1387,10 +1387,11 @@ pub struct Strings {
     pub key_colors_hint: &'static str,
     /// What a color is for while no key is picked: "Whole keyboard".
     pub whole_keyboard: &'static str,
-    /// How many keys and lights are picked: "Selected: 4".
+    /// The button that says how many keys and lights are picked and drops them: "Selected:
+    /// 4 ✕".
     pub parts_selected: fn(usize) -> String,
-    /// The keys the color is for have not all the same one: "Several colors". It may be
-    /// followed by how many they are.
+    /// What a color is for while no key is picked and the keys have not all the same one:
+    /// "Several colors".
     pub several_colors: &'static str,
     /// Name of the buttons with the lighting effects: "Effect".
     pub effect: &'static str,
@@ -1694,7 +1695,8 @@ pub struct Strings {
     pub part_play: &'static str,
     /// The button for the next track on the drawing: "Next".
     pub part_next: &'static str,
-    /// Button that drops the selection: "Deselect".
+    /// Hint of the button that says how many keys are selected ("Selected: 4 ✕") and drops
+    /// them: "Deselect".
     pub deselect: &'static str,
     /// Button that takes back the last color: "Undo".
     pub undo: &'static str,

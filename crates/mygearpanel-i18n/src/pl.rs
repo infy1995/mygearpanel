@@ -683,6 +683,7 @@ pub(crate) const PL: Strings = Strings {
     key_colors_hint: "Klikaj klawisze na rysunku albo przeciągnij po nich ramkę, a potem wybierz \
         kolor. Drugie kliknięcie odznacza klawisz, a ramka zaczęta na zaznaczonym klawiszu odznacza kilka naraz. Działają też strzałki, spacja i Esc. Gdy nic nie jest zaznaczone, kolor dotyczy całej \
         klawiatury i zastępuje kolory pojedynczych klawiszy. \
+        Grupa zaznacza tylko swoje klawisze, a kilka grup zaznaczysz ramką albo klikając klawisze. \
         Pod „Kolory” rysunek zawsze pokazuje Twoje kolory, a efekt zobaczysz pod „Efekt”.",
     whole_keyboard: "Cała klawiatura",
     parts_selected,
@@ -887,7 +888,7 @@ fn backup_lost_macros(count: usize) -> String {
 }
 
 fn parts_selected(count: usize) -> String {
-    format!("Zaznaczone: {count}")
+    format!("Zaznaczone: {count} ✕")
 }
 
 fn tray_more(count: usize) -> String {

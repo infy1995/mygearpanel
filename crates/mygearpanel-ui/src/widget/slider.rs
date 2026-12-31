@@ -35,6 +35,8 @@ pub struct Slider<Msg> {
     page: usize,
     enabled: bool,
     once_per_press: bool,
+    /// See [`Slider::at_most`].
+    longest: Option<fn(&Theme) -> f32>,
     on_change: Rc<dyn Fn(usize) -> Msg>,
 }
 
@@ -49,6 +51,7 @@ impl<Msg> Slider<Msg> {
             page: PAGE_POSITIONS,
             enabled: true,
             once_per_press: false,
+            longest: None,
             on_change: Rc::new(on_change),
         }
     }
@@ -66,6 +69,14 @@ impl<Msg> Slider<Msg> {
     #[must_use]
     pub const fn once_per_press(mut self) -> Self {
         self.once_per_press = true;
+        self
+    }
+
+    /// Returns the slider never wider than a width taken from the theme. Its
+    /// [field](Self::with_field) then follows right after it, also where there is more room.
+    #[must_use]
+    pub const fn at_most(mut self, width: fn(&Theme) -> f32) -> Self {
+        self.longest = Some(width);
         self
     }
 
@@ -88,7 +99,13 @@ impl<Msg: 'static> Slider<Msg> {
     ) -> Element<Msg> {
         let scale = Scale::new(self.count, self.page);
         let field = field.live(move |fraction| value_at(scale.at_fraction(fraction)));
-        Element::row(vec![self.into(), field.into()])
+        // Only a row that wraps lets the field follow a slider that does not take all the room.
+        let row = if self.longest.is_some() {
+            Element::wrapping_row
+        } else {
+            Element::row
+        };
+        row(vec![self.into(), field.into()])
             .spacing(Space::M)
             .share_drag()
             .width(Length::Fill)
@@ -175,6 +192,10 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
         })
         .key("slider")
         .width(Length::Fill);
+        let element = match slider.longest {
+            Some(width) => element.max_width_from_theme(width),
+            None => element,
+        };
         if !enabled {
             return element;
         }

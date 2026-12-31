@@ -17,7 +17,7 @@ use mygearpanel_ui::{Align, Color, Element, Hsv, Length, Space, TextRole};
 
 use crate::app::Msg;
 use crate::keyboard_page::ui_color;
-use crate::setting_rows::{HeldKey, centered, named_row, titled_row};
+use crate::setting_rows::{HeldKey, centered, named_row};
 use crate::settings_store::DeviceKey;
 
 /// Ready colors, before the one for no light.
@@ -302,11 +302,6 @@ impl ColorPicker<'_> {
                     how: Picking::Released,
                 })
             });
-        let mut line = vec![Element::from(code).width(Length::Fill)];
-        line.extend(
-            self.from_key
-                .map(|is_asked| self.key_button(is_asked, strings)),
-        );
         let channels = CHANNELS.into_iter().enumerate().map(|(at, name)| {
             let name = Label::new(name).role(TextRole::Muted);
             let field = Element::from(self.channel(color, at)).width(Length::Fill);
@@ -314,18 +309,32 @@ impl ColorPicker<'_> {
             column.spacing(Space::Xs).key(at).width(Length::Fill)
         });
         let channels = Element::row(channels.collect()).spacing(Space::S);
-        Element::column(vec![sample, titled_row(line), channels]).spacing(Space::S)
+        let mut column = vec![sample, code.into()];
+        // Over the whole column, so it keeps its width whichever of its two texts it says.
+        column.extend(
+            self.from_key
+                .map(|is_asked| self.key_button(is_asked, strings)),
+        );
+        column.push(channels);
+        Element::column(column).spacing(Space::S)
     }
 
     /// Returns the button that takes the color of a key on the drawing, or ends that.
     fn key_button(&self, is_asked: bool, strings: &Strings) -> Element<Msg> {
-        let button = ChoiceButton::new(strings.take_color, is_asked);
-        let target = (!is_asked).then(|| self.target.clone());
-        if self.enabled {
-            button.on_click(Msg::TakeColor(target)).into()
+        // While it waits, it says what the user does next.
+        let label = if is_asked {
+            strings.take_color_hint
         } else {
-            button.into()
-        }
+            strings.take_color
+        };
+        let button = ChoiceButton::new(label, is_asked);
+        let target = (!is_asked).then(|| self.target.clone());
+        let button = if self.enabled {
+            button.on_click(Msg::TakeColor(target))
+        } else {
+            button
+        };
+        Element::from(button).key("from key").width(Length::Fill)
     }
 
     /// Returns the field for the part `at` of `color`: 0 is red, 1 green, 2 blue.
@@ -395,13 +404,8 @@ impl ColorPicker<'_> {
         rows
     }
 
-    /// Returns all rows of the picker, with the row for the `brightness` if there is one. It
-    /// stands above the ready colors, as the picker grows with the
-    /// first color used last.
-    pub fn groups(&self, brightness: Option<Element<Msg>>, strings: &Strings) -> Element<Msg> {
-        let mut rows = vec![self.picker(strings)];
-        rows.extend(brightness);
-        rows.extend(self.swatches(strings));
-        Element::column(rows).spacing(Space::S)
+    /// Returns all rows of the picker as one column.
+    pub fn groups(&self, strings: &Strings) -> Element<Msg> {
+        Element::column(self.rows(strings)).spacing(Space::S)
     }
 }

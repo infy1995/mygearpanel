@@ -198,7 +198,7 @@ fn picking_opens_the_colors_and_sends_nothing() {
     app.key(Key::Space);
     assert!(shows_colors(&app));
     assert_eq!(app.model().selection.parts().len(), 1);
-    app.click(strings.deselect);
+    app.deselect();
     assert!(app.shows(strings.whole_keyboard));
 
     app.click(strings.effect);
@@ -233,7 +233,7 @@ fn color_is_for_the_picked_keys_or_for_all() {
     pick_wasd(&mut app);
     click_color(&mut app, RED);
     assert_eq!(asked(&mut app), Some((all(WASD, RED), true)));
-    app.click(strings.deselect);
+    app.deselect();
     let mixed = strings.several_colors;
     assert!(app.shows(mixed));
 }
@@ -260,7 +260,7 @@ fn color_the_keys_have_is_sent_only_to_turn_them_on() {
     click_color(&mut app, BLUE);
     let only_on = Some((all([], BLUE), true));
     assert_eq!(asked(&mut app), only_on, "no table");
-    assert!(!app.shows(app.strings().undo), "no color to take back");
+    assert!(!app.shows_undo(), "no color to take back");
     // The page counts on it now.
     click_color(&mut app, BLUE);
     assert_eq!(asked(&mut app), None);
@@ -371,14 +371,14 @@ fn effect_chosen_after_a_color_ends_the_wish_to_turn_them_on() {
 fn undo_goes_back_over_several_changes_and_switches_nothing() {
     let mut app = blue_app(SHOWN);
     let strings = app.strings();
-    assert!(!app.shows(strings.undo));
+    assert!(!app.shows_undo());
     pick_wasd(&mut app);
     for color in [RED, GREEN] {
         click_color(&mut app, color);
         let change = asked(&mut app).unwrap();
         take(&mut app, change);
     }
-    app.click(strings.deselect);
+    app.deselect();
     click_color(&mut app, RED);
     let change = asked(&mut app).unwrap();
     take(&mut app, change);
@@ -387,10 +387,10 @@ fn undo_goes_back_over_several_changes_and_switches_nothing() {
     view.settings = vec![Setting::StoredLight(WAVE_LEFT.parse().unwrap())];
     app.worker(Msg::DevicesChanged(vec![view]));
     app.click(strings.effect);
-    assert!(!app.shows(strings.undo), "it is for the colors");
+    assert!(!app.shows_undo(), "it is for the colors");
     app.click(strings.effect_colors);
 
-    app.click(strings.undo);
+    app.click_undo();
     let (colors, turns_on) = asked(&mut app).unwrap();
     assert!(!turns_on);
     let is_right = |(part, color): (PartId, RgbColor)| {
@@ -400,11 +400,11 @@ fn undo_goes_back_over_several_changes_and_switches_nothing() {
     assert!(app.shows(strings.turn_on), "the effect stays");
     take(&mut app, (colors, false));
 
-    app.click(strings.undo);
+    app.click_undo();
     assert_eq!(asked(&mut app), Some((all(WASD, RED), false)));
-    app.click(strings.undo);
+    app.click_undo();
     assert_eq!(asked(&mut app), Some((all(WASD, BLUE), false)));
-    assert!(!app.shows(strings.undo));
+    assert!(!app.shows_undo());
 }
 
 #[test]
@@ -417,7 +417,7 @@ fn undo_leaves_the_keys_that_were_changed_elsewhere() {
     let elsewhere = keyboard(SHOWN, |id| if WASD.contains(&id) { RED } else { GREEN });
     app.worker(Msg::DevicesChanged(vec![elsewhere]));
 
-    app.click(app.strings().undo);
+    app.click_undo();
 
     assert_eq!(asked(&mut app), Some((all(WASD, BLUE), false)));
 }
@@ -428,7 +428,7 @@ fn steps_with_the_keys_are_taken_back_at_once() {
     pick_wasd(&mut app);
     // The number of the red part.
     let red = |app: &TestApp| app.model().color_pick.clone();
-    app.click_field(1);
+    app.click_field(2);
     for _ in 0..3 {
         app.key(Key::Up);
         app.event(InputEvent::KeyRepeat(Key::Up));
@@ -437,10 +437,10 @@ fn steps_with_the_keys_are_taken_back_at_once() {
     }
     assert!(red(&app).is_some());
 
-    app.click(app.strings().undo);
+    app.click_undo();
 
     assert_eq!(asked(&mut app), Some((all(WASD, BLUE), false)));
-    assert!(!app.shows(app.strings().undo));
+    assert!(!app.shows_undo());
 }
 
 #[test]
@@ -469,10 +469,10 @@ fn colors_that_were_refused_go_back_with_their_undo() {
     assert_eq!(app.model().pending_sleep.len(), 1, "it still waits");
     assert_eq!(app.model().pending_key_colors, []);
     app.effects();
-    app.click(strings.undo);
+    app.click_undo();
     assert_eq!(asked(&mut app), Some((all(WASD, BLUE), false)));
     assert_eq!(w(&app), before);
-    assert!(!app.shows(strings.undo), "the refused change has none");
+    assert!(!app.shows_undo(), "the refused change has none");
 }
 
 #[test]
@@ -480,21 +480,20 @@ fn refused_first_color_cannot_be_taken_back() {
     let mut app = blue_app(SHOWN);
     click_color(&mut app, RED);
     app.effects();
-    assert!(app.shows(app.strings().undo));
+    assert!(app.shows_undo());
 
     refuse(&mut app, whole(RED));
 
-    assert!(!app.shows(app.strings().undo));
+    assert!(!app.shows_undo());
 }
 
 #[test]
 fn refused_step_does_not_join_the_next_one_to_another_change() {
     let mut app = blue_app(SHOWN);
-    let strings = app.strings();
     click_color(&mut app, RED);
     let change = asked(&mut app).unwrap();
     take(&mut app, change);
-    app.click_field(1);
+    app.click_field(2);
     app.key(Key::Down);
     let step = asked(&mut app).unwrap().0;
     refuse(&mut app, step);
@@ -503,9 +502,9 @@ fn refused_step_does_not_join_the_next_one_to_another_change() {
     let change = asked(&mut app).unwrap();
     take(&mut app, change);
 
-    app.click(strings.undo);
+    app.click_undo();
     assert_eq!(asked(&mut app), Some((whole(RED), false)));
-    app.click(strings.undo);
+    app.click_undo();
     assert_eq!(asked(&mut app), Some((whole(BLUE), false)));
 }
 
@@ -523,7 +522,7 @@ fn light_that_was_refused_after_the_colors_leaves_them() {
 
     assert!(app.shows(strings.turn_on));
     assert_eq!(w(&app), red);
-    assert!(app.shows(strings.undo));
+    assert!(app.shows_undo());
     assert_eq!(app.model().pending_key_colors, []);
 }
 
@@ -542,7 +541,7 @@ fn second_of_two_quick_colors_is_shown_while_the_first_is_answered() {
     // The first one is stored, so only the second one goes.
     refuse(&mut app, second.0.clone());
     assert_ne!(w(&app), green);
-    app.click(app.strings().undo);
+    app.click_undo();
     assert_eq!(asked(&mut app), Some((all(WASD, BLUE), false)));
 
     // It was sent all the same.
@@ -562,7 +561,7 @@ fn another_device_drops_the_picked_keys_and_the_undo() {
     app.worker(Msg::SelectDevice(0));
 
     assert_eq!(app.model().selection, Selection::default());
-    assert!(!app.shows(app.strings().undo));
+    assert!(!app.shows_undo());
     pick_wasd(&mut app);
     devices.remove(0);
     app.worker(Msg::DevicesChanged(devices));
@@ -818,7 +817,7 @@ fn color_wasd(app: &mut TestApp, color: RgbColor) {
 
 /// Clicks "Undo" and returns the colors sent.
 fn undo(app: &mut TestApp) -> KeyColors {
-    app.click(app.strings().undo);
+    app.click_undo();
     let (colors, turns_on) = asked(app).unwrap();
     assert!(!turns_on);
     colors
@@ -838,7 +837,7 @@ fn undo_that_was_refused_can_be_done_again() {
     assert_eq!(w(&app), red);
     assert_eq!(undo(&mut app), all(WASD, BLUE));
     take(&mut app, (all(WASD, BLUE), false));
-    assert!(!app.shows(app.strings().undo), "it is done now");
+    assert!(!app.shows_undo(), "it is done now");
 }
 
 #[test]
@@ -850,7 +849,7 @@ fn second_undo_does_not_lose_the_first_one_that_is_refused() {
     let first = undo(&mut app);
     let second = undo(&mut app);
     assert_eq!((&first, &second), (&all(WASD, RED), &all(WASD, BLUE)));
-    assert!(!app.shows(app.strings().undo));
+    assert!(!app.shows_undo());
 
     // Only the first one was sent when it failed.
     refuse(&mut app, first);
@@ -900,7 +899,7 @@ fn undo_of_a_color_that_was_refused_itself_is_no_step() {
     let blue = undo(&mut app);
     refuse(&mut app, red);
     refuse(&mut app, blue);
-    assert!(!app.shows(app.strings().undo));
+    assert!(!app.shows_undo());
 }
 
 #[test]
@@ -924,7 +923,7 @@ fn refused_color_leaves_the_next_one_that_waits() {
     // The keyboard never had the red one.
     assert_eq!(undo(&mut app), all(WASD, BLUE));
     take(&mut app, (all(WASD, BLUE), false));
-    assert!(!app.shows(strings.undo));
+    assert!(!app.shows_undo());
 }
 
 #[test]

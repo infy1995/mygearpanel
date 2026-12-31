@@ -18,7 +18,7 @@ use crate::color_picker::{ColorPicker, ColorPlace, ColorTarget, CurrentColor};
 use crate::control::ControlChange;
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::keyboard_page::ui_color;
-use crate::part_colors::{color_spread, purpose_text};
+use crate::part_colors::color_spread;
 use crate::selection::StepsOf;
 use crate::setting_rows::{HeldKey, named_row, titled_row};
 use crate::stored_light_page::key_colors_layout;
@@ -289,22 +289,6 @@ impl<'a> KeysPicker<'a> {
         Some(parts.map(|part| (part, color)).collect())
     }
 
-    /// Returns what the colors are for, or what the user is asked for.
-    pub fn purpose(
-        &self,
-        layout: &KeyboardLayout,
-        has_several_colors: bool,
-        strings: &Strings,
-    ) -> String {
-        if self.one_color.from_key == Some(true) {
-            return strings.take_color_hint.to_owned();
-        }
-        let picked = self.one_color.target.place.keys();
-        picked.map_or_else(String::new, |picked| {
-            purpose_text(layout, picked, has_several_colors, strings)
-        })
-    }
-
     /// Returns the message for `change`.
     fn msg(&self, change: BlendChange) -> Msg {
         Msg::Fill(FillMsg::Blend {
@@ -314,8 +298,8 @@ impl<'a> KeysPicker<'a> {
         })
     }
 
-    /// Returns the rows of the picker, with the row for the `brightness` if there is one.
-    pub fn view(&self, brightness: Option<Element<Msg>>, strings: &Strings) -> Element<Msg> {
+    /// Returns the rows of the picker.
+    pub fn view(&self, strings: &Strings) -> Element<Msg> {
         let fill = self.fill();
         let fills = [
             (strings.stored_one_color, KeysFill::OneColor),
@@ -326,7 +310,7 @@ impl<'a> KeysPicker<'a> {
         let fills = Choices::new(fills, at.unwrap_or_default());
         let fills = named_row(strings.fill, fills.into());
         if fill == KeysFill::OneColor {
-            let rows = self.one_color.groups(brightness, strings);
+            let rows = self.one_color.groups(strings);
             return Element::column(vec![fills, rows]).spacing(Space::M);
         }
         let chosen = self.edit.chosen_of(self.gradient);
@@ -355,7 +339,7 @@ impl<'a> KeysPicker<'a> {
             named_row(strings.themes, self.themes(strings)),
             named_row(strings.effect_direction, self.directions(strings)),
             bar.spacing(Space::S),
-            chosen_picker.groups(brightness, strings),
+            chosen_picker.groups(strings),
         ];
         Element::column(rows)
             .key(&self.one_color.target)
