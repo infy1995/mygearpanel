@@ -347,7 +347,7 @@ mod tests {
     use mygearpanel_ui::theme::{Glyph, TextRole};
     use mygearpanel_ui::widget::{
         Badge, Button, Choices, EDGE_LIGHTS_BODY_MARGIN, KEYS_BODY_MARGIN, Label, MapPart, Menu,
-        PageHead, PartMap,
+        PageHead, PartMap, Tabs,
     };
     use mygearpanel_ui::{Element, Rect, Space, Theme};
 
@@ -621,6 +621,58 @@ mod tests {
                             "{name}, {language:?}, {count} profiles: {width} in {page}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// Returns the sets of five tabs a page can have, each with the narrowest options it
+    /// can stand above: those of a keyboard that stores pairs, of one without a display, of
+    /// a headset and of a mouse. The last two have tall drawings, beside which the options
+    /// are narrow.
+    fn five_tabs(strings: &Strings, theme: &Theme) -> [([&'static str; 5], f32); 4] {
+        let s = strings;
+        let keyboard = theme.metrics.options_width;
+        let narrow = theme.metrics.options_width_narrow;
+        [
+            (
+                [s.lighting, s.keys, s.snap_tap, s.display, s.device],
+                keyboard,
+            ),
+            (
+                [s.lighting, s.keys, s.snap_tap, s.battery, s.device],
+                keyboard,
+            ),
+            (
+                [s.sound, s.microphone, s.controls, s.battery, s.device],
+                narrow,
+            ),
+            (
+                [s.sensor, s.buttons, s.lighting, s.battery, s.device],
+                narrow,
+            ),
+        ]
+    }
+
+    #[test]
+    fn five_glued_tabs_fit_into_the_narrowest_options_of_their_device() {
+        let mut theme = Theme::dark();
+        // Also with the font of Windows 10, which is wider in places.
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            for language in Language::ALL {
+                for (names, options) in five_tabs(language.strings(), &theme) {
+                    // The tabs begin `spacing.m` from the left of the options.
+                    let room = options - theme.spacing.m;
+                    let tabs = names.map(|name| (name.to_owned(), ()));
+                    let tabs = Element::from(Tabs::new(tabs, 0).glued());
+                    let endless = Size::new(f32::INFINITY, f32::INFINITY);
+
+                    let size = tabs.measure(endless, &mut system, &theme);
+
+                    assert!(size.width <= room, "{names:?}: {} in {room}", size.width);
+                    assert_eq!(size.height, theme.metrics.tab_height);
                 }
             }
         }

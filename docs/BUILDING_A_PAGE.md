@@ -192,7 +192,7 @@ inside is in its doc comment.
 | a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`. Read the version only, never a unit ID or a serial number | `device_tab.rs` |
 | a backup to put back | nothing to build once `Device::can_restore` is true; a new kind of setting needs its sign and name in `name_of` | `restore_card.rs`, `crates/mygearpanel-core/src/device.rs` |
 | profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, the menu gets their names alone | `profiles.rs`, `profile_menu.rs` |
-| pages of one device | `Tabs`, hidden below two | `device_page.rs` |
+| pages of one device | `Tabs`, hidden below two; `Tabs::glued` over the panel of `Element::workbench` (so far only in the gallery) | `device_page.rs`, `gallery.rs` |
 | what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::under_head` by `shell` | `device_page.rs`, `app.rs` |
 | moving between devices and Settings | `NavItem` in the `Sidebar` | `app.rs` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text | `app.rs` |

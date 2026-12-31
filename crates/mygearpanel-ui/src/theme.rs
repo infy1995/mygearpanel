@@ -110,6 +110,8 @@ const METRICS: Metrics = Metrics {
     head_height: 56.0,
     label_min_size: 11.0,
     tab_height: 38.0,
+    tab_gap: 2.0,
+    tab_padding: 12.0,
     panel_top: 20.0,
     panel_end: 16.0,
     head_end: 20.0,
@@ -504,6 +506,11 @@ pub struct Metrics {
     pub label_min_size: f32,
     /// Height of the row of the tabs of a device, down to the panel with the options.
     pub tab_height: f32,
+    /// Gap between tabs that are glued to a panel.
+    pub tab_gap: f32,
+    /// Horizontal padding inside such a tab. The first tab begins `spacing.m` from the edge of
+    /// the panel, so with this its text stands over the content of the panel.
+    pub tab_padding: f32,
     /// Room above the first group on the panel with the options.
     pub panel_top: f32,
     /// Room below the last group on that panel.

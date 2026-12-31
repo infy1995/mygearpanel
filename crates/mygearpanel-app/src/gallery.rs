@@ -425,7 +425,7 @@ fn sample_tabs(strings: &Strings) -> impl Iterator<Item = (String, Msg)> {
 fn workbenches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let page = |drawing: Option<PartMap>, name: &str, height| {
         let head = PageHead::new(name).state(strings.connection_cable);
-        let tabs = Tabs::new(sample_tabs(strings), gallery.tab);
+        let tabs = Tabs::new(sample_tabs(strings), gallery.tab).glued();
         let drawing = drawing.map(|map| {
             let proportion = map.proportion();
             (map.into(), proportion)
@@ -1127,7 +1127,7 @@ fn percent(level: u8) -> String {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_ui::canvas::DrawCall;
+    use mygearpanel_ui::canvas::{DrawCall, TextMeasure};
     use mygearpanel_ui::element::Interaction;
     use mygearpanel_ui::{InputEvent, Key, Program, RecordingCanvas, Rect, Size, Theme};
 
@@ -1174,11 +1174,42 @@ mod tests {
                 let (drawing, options) = (page.children()[1].rect(), page.children()[3].rect());
                 assert!(drawing.width >= 602.0, "{width}");
                 assert_eq!(options.x >= drawing.right(), is_beside, "{width}");
+                // The tabs are glued to the panel with the options.
+                let tab = page.children()[2].children()[0].rect();
+                assert_eq!(tab.bottom(), options.y, "{width}");
                 // A region inside the page of the gallery does not scroll on its own.
                 let limits = sample.regions().into_iter().map(Element::scroll_limit);
                 assert_eq!(limits.collect::<Vec<_>>(), [Some(0.0); 2], "{width}");
             }
         }
+    }
+
+    #[test]
+    fn text_of_the_first_glued_tab_stands_over_the_content_of_the_panel() {
+        let theme = Theme::dark();
+        let strings = Language::English.strings();
+        let mut sample = workbenches(&Gallery::default(), strings);
+        let mut canvas = RecordingCanvas::new();
+
+        sample.layout(Rect::new(0.0, 0.0, 816.0, 900.0), &mut canvas, &theme);
+        sample.paint(&mut canvas, &theme, &Interaction::default());
+
+        let first = |wanted: &str| {
+            let calls = canvas.calls().iter();
+            let mut texts = calls.filter_map(|call| match call {
+                DrawCall::Text {
+                    text, rect, style, ..
+                } if text == wanted => Some((*rect, *style)),
+                _ => None,
+            });
+            texts.next().expect("painted")
+        };
+        let (place, style) = first(strings.gallery_tabs[0]);
+        let (content, _) = first(strings.sensitivity);
+        // The tab centres its text.
+        let width = canvas.measure_text(strings.gallery_tabs[0], &style, f32::INFINITY);
+        let left = place.center().x - width.width / 2.0;
+        assert!((left - content.x).abs() <= 0.5, "{left} over {}", content.x);
     }
 
     #[test]
