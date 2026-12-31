@@ -20,7 +20,7 @@ use mygearpanel_app::macros::{Macro, Pauses, PlayMode};
 use mygearpanel_app::pair_pick::PairsMsg;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
-use mygearpanel_app::sample::{SampleState, devices_in, sample_mouse, steps_in};
+use mygearpanel_app::sample::{BarSample, SampleState, devices_in, sample_mouse, steps_in};
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
@@ -137,6 +137,7 @@ pub fn states(language: Language) -> Vec<State> {
         ("gallery", model(Page::Gallery, language, [])),
     ]
     .into_iter()
+    .chain(bar_states(language))
     .chain(mouse_states(language))
     .chain(keyboard_states(language))
     .chain(one_color_states(language))
@@ -150,6 +151,22 @@ pub fn states(language: Language) -> Vec<State> {
     .chain(settings_states(language))
     .map(|(name, model)| State { name, model })
     .collect()
+}
+
+/// Returns the states of the bar with the devices, by name.
+fn bar_states(language: Language) -> [(&'static str, Model); 4] {
+    [
+        BarSample::One,
+        BarSample::Four,
+        BarSample::Ten,
+        BarSample::AllStates,
+    ]
+    .map(|sample| {
+        let state = SampleState::Bar(sample);
+        let found = Msg::DevicesChanged(devices_in(state));
+        let msgs = std::iter::once(found).chain(steps_in(state));
+        (state.name(), model(Page::Main, language, msgs))
+    })
 }
 
 /// Returns the tabs of a mouse, also with an open explanation.

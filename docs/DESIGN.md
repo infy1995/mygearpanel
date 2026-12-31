@@ -174,11 +174,32 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Bar with the devices**: one `NavItem` per device, everything in it centred: its
   picture, its short name and its state, one short line each. Settings is at the bottom,
   with a glyph instead of a picture and without a state. The name is the short one of the
-  model (`Device::short_name`), or the kind ("Mouse") where the driver tells none. What the
-  bar has no room for is in the hint beside it: the whole name and the whole state, also
-  where nothing is cut. The names have regular weight, chosen or not, because they just
-  fit. The pictures of the devices are outlines (`DevicePicture`), one for each kind, in
-  the color of the name.
+  model (`Device::short_name`), or the kind ("Mouse") where the driver tells none. Devices
+  with the same name there get a number in the order of the bar, "Onionite (2)", which also
+  stands after the whole name in the hint, in the title of the page and in a message about
+  the device; the name is cut, never the number. What the bar has no room for is in the hint
+  beside it, also where nothing is cut: the whole name, the connection and the battery (the
+  last level while the device is away), then a line for each thing that needs attention.
+  The names have regular weight, chosen or not, because they just fit. The pictures of the
+  devices are outlines (`DevicePicture`), one for each kind, in the color of the name.
+  The state is the first of these that applies (`bar_state` in `app.rs` alone decides it):
+
+  | State | Text | Sign and tone |
+  | ----- | ---- | ------------- |
+  | the program of its vendor has it | "In use" | - |
+  | it restarts | "Restarting" | - |
+  | it is not connected | "Offline" | - |
+  | its last change failed | "Error" | `BarTone::Danger`; while its battery is low, `BATTERY_LOW` before it, in `warning` |
+  | its battery is low | "15%" | `BATTERY_LOW` before it, `BarTone::Warning` |
+  | it charges | "85%" | `CHARGING` before it |
+  | its battery is known | "85%" | - |
+  | nothing of these | "Cable", "Wireless", "Bluetooth" | - |
+
+  A muted microphone adds `MIC_OFF` after the text while the headset is connected. Each sign
+  keeps its own color, whatever the color of the text. "Error" is kept while the device is
+  away and returns with it. Texts and
+  short names are at most 76 wide with their signs; a test in `mygearpanel-win` measures them.
+
   The bar is roomy, or tight in a low window (`nav_margin_tight`, `nav_gap_tight`,
   `nav_padding_tight`, no gap below the picture). Only where it does not fit tight
   either the list scrolls, while Settings stays in place; the chosen device is kept in view.
@@ -348,7 +369,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 | what is held one after another, such as the keys of a macro | `TimeLine`: a row for each key in the order of first use, a bar from down to up, the whole length below. The names stand in the column of the names of a card, the time in that of its controls. It always has the height of five rows, also while it is empty; the last row stands for all keys beyond them, in a quieter color. With `TimeLine::on_pick` a click or the arrow keys pick a bar, which turns white and gets a ring (only above and below while another bar of the row is so near that the ring would hide it); what can be changed of it stands below, in a place that is always kept free. During a replay (`Element::replay`) a line moves through it. Both show what was recorded, also of a macro that keeps its keys down until it is pressed again |
 | which of two keys works, now and in an example | `PairScene`: two big keys and a ball on a line below them, which rolls to the one that works; one line says the same in words. It shows what arrives from the keyboard, so it needs no message of the app. The key that works is filled with the accent color, held or in the example; one that is held in vain is only a little lighter |
 | one measured value | `StatTile`, `ProgressBar`, `RingGauge`. A bar that shows how much room is taken has the warning color (`ProgressBar::warning`) while something does not fit, and a line beside it says what helps |
-| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign` after it for something else (the microphone is muted) |
+| a state that needs attention but is no failure (the microphone is muted, the battery is low) | `Badge`, beside the title with `Card::badge`, or in the line under the name of the device; when it matters on every page, also a sign in the bar with the devices: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) |
 | a state that only the device can change (Snap Tap is on or off) | `Icon` and `Label` at the end of the row of the title, without a background, so that nobody takes it for a switch; the line below says which key changes it |
 | the explanation of a card or a tile | `HelpButton`, with `Card::help` or `Tile::help` |
 | a glyph next to text | `Icon` |

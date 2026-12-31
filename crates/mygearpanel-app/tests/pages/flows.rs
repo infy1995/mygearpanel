@@ -27,7 +27,7 @@ use mygearpanel_app::macros::{Macro, Pauses};
 use mygearpanel_app::oled::{OLED_BITMAP_LEN, OledInterval, OledMetric, OledPicture};
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
-use mygearpanel_app::sample::{SampleState, devices_in, steps_in};
+use mygearpanel_app::sample::{BarSample, SampleState, devices_in, steps_in};
 use mygearpanel_app::selection::Selection;
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::UpdateStatus;
@@ -466,33 +466,163 @@ fn picking_another_device_shows_its_page() {
     assert_eq!(app.effects(), Vec::new());
 }
 
-#[test]
-fn bar_has_the_short_name_of_a_device_or_its_kind_and_the_hint_all_of_it() {
-    let mut app = TestApp::new(devices_in(SampleState::Several));
-    let strings = app.strings();
+/// Returns the texts of the device at `index` in the bar.
+fn bar_texts(app: &TestApp, index: usize) -> Vec<String> {
+    let item = app.program.root().regions()[0].children()[index].rect();
+    let painted = app.painted();
+    let calls = painted.calls().iter();
+    let texts = calls.filter_map(|call| match call {
+        DrawCall::Text { text, rect, .. } if item.contains(rect.center()) => Some(text.clone()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// Returns the lines of the hint of the device at `index` in the bar, which lies beside it.
+fn hint_lines(app: &mut TestApp, index: usize) -> Vec<String> {
+    let item = app.program.root().regions()[0].children()[index].rect();
+    app.event(InputEvent::PointerMoved(item.center()));
+    app.program.open_hint(&mut app.canvas);
+    let hint = app.program.root().open_popup().expect("a hint");
     let bar = app.program.theme().metrics.sidebar_width;
-    for (index, name, state) in [
-        (0, "Superlight 2", "85%"),
-        (1, "K100", strings.connection_cable),
-        // Its model has none.
-        (2, strings.headset, "62%"),
-    ] {
-        let item = app.program.root().regions()[0].children()[index].rect();
-        let painted = app.painted();
-        let texts = painted.calls().iter().filter_map(|call| match call {
-            DrawCall::Text { text, rect, .. } if item.contains(rect.center()) => Some(&**text),
-            _ => None,
-        });
-        assert_eq!(texts.collect::<Vec<_>>(), [name, state]);
+    assert!(hint.rect().x >= bar, "{:?} covers the bar", hint.rect());
+    let mut canvas = RecordingCanvas::new();
+    hint.paint(&mut canvas, app.program.theme(), &Interaction::default());
+    canvas.texts().into_iter().map(str::to_owned).collect()
+}
 
-        app.event(InputEvent::PointerMoved(item.center()));
-        app.program.open_hint(&mut app.canvas);
+#[test]
+fn bar_shows_the_kind_when_there_is_no_short_name() {
+    let mut devices = devices_in(SampleState::Several);
+    let strings = Language::English.strings();
+    let names = ["Superlight 2", "K100", strings.headset];
+    let app = TestApp::new(devices.clone());
+    // The model of the headset has none.
+    for (index, name) in names.into_iter().enumerate() {
+        assert_eq!(bar_texts(&app, index)[0], name);
+    }
 
-        let hint = app.program.root().open_popup().expect("a hint");
-        assert!(hint.rect().x >= bar, "{:?} covers the bar", hint.rect());
-        let mut canvas = RecordingCanvas::new();
-        hint.paint(&mut canvas, app.program.theme(), &Interaction::default());
-        assert_eq!(canvas.texts(), [&*app.model().devices[index].name, state]);
+    for device in &mut devices {
+        device.short_name = None;
+    }
+    let app = TestApp::new(devices);
+    let kinds = [strings.mouse, strings.keyboard, strings.headset];
+    for (index, kind) in kinds.into_iter().enumerate() {
+        assert_eq!(bar_texts(&app, index)[0], kind);
+    }
+}
+
+#[test]
+fn hint_of_a_device_in_the_bar_has_its_whole_name_and_its_state_in_full_words() {
+    let mut devices = devices_in(SampleState::Bar(BarSample::AllStates));
+    devices[3].restarts = false;
+    let mut app = TestApp::new(devices);
+    app.program.resize(LARGE_WINDOW, &mut app.canvas);
+    for step in steps_in(SampleState::Bar(BarSample::AllStates)) {
+        app.worker(step);
+    }
+    let failure = "Could not change the polling rate. The device did not answer in time.";
+    let expected: [(usize, &[&str]); 5] = [
+        (
+            0,
+            &["PRO X SUPERLIGHT 2 (1)", "Wireless receiver · 85%", failure],
+        ),
+        (1, &["K100 RGB", "In use by another program"]),
+        (
+            2,
+            &[
+                "Stealth Pro II",
+                "Wireless receiver · 15%",
+                "Low battery",
+                "Microphone muted",
+            ],
+        ),
+        // The last level is there too while it is away.
+        (3, &["ALU104 Onionite (1)", "Not connected · last 36%"]),
+        (8, &["Virtuoso", "Wireless receiver", "Microphone muted"]),
+    ];
+
+    for (index, lines) in expected {
+        assert_eq!(hint_lines(&mut app, index), lines, "{index}");
+    }
+}
+
+#[test]
+fn devices_with_the_same_short_name_have_a_number_in_the_bar_the_hint_and_the_title() {
+    let mut second = mouse();
+    second.info.product_id += 1;
+    second.key = DeviceKey::new(second.info.vendor_id, second.info.product_id);
+    second.info.name = "PRO X SUPERLIGHT 2 DEX".to_owned();
+    let keyboard = steelseries_keyboard();
+    let keyboard_name = keyboard.info.name.clone();
+    let mut app = TestApp::new(vec![mouse(), keyboard, second.clone()]);
+
+    assert_eq!(bar_texts(&app, 0), ["Superlight 2", "(1)", "85%"]);
+    assert_eq!(bar_texts(&app, 1)[0], "Apex Pro");
+    assert_eq!(bar_texts(&app, 2), ["Superlight 2", "(2)", "85%"]);
+    let titles = [
+        "PRO X SUPERLIGHT 2 (1)",
+        &*keyboard_name,
+        "PRO X SUPERLIGHT 2 DEX (2)",
+    ];
+    for (index, title) in titles.into_iter().enumerate() {
+        assert_eq!(hint_lines(&mut app, index)[0], title);
+        app.click_device(index);
+        assert!(app.shows(title), "{title} is the title of the page");
+    }
+
+    // The message about the second one keeps the number when it leaves, the first one needs
+    // none any more.
+    app.worker(Msg::ApplyFailed(DeviceFailure {
+        device: second.key,
+        ..timed_out()
+    }));
+    let tells = |app: &TestApp| {
+        let texts = app.texts();
+        texts
+            .iter()
+            .any(|text| text.starts_with("PRO X SUPERLIGHT 2 DEX (2): "))
+    };
+    assert!(tells(&app));
+    app.worker(Msg::DevicesChanged(vec![mouse()]));
+    assert!(tells(&app));
+    assert_eq!(bar_texts(&app, 0), ["Superlight 2", "85%"]);
+    assert!(app.shows("PRO X SUPERLIGHT 2"));
+}
+
+#[test]
+fn failure_shows_in_the_bar_from_every_page_until_it_is_dismissed() {
+    let mut app = TestApp::new(devices_in(SampleState::Several));
+    let error = app.strings().bar_error;
+    app.worker(Msg::ApplyFailed(timed_out()));
+
+    app.click_device(2);
+    assert_eq!(bar_texts(&app, 0)[1], error);
+    go_to_settings(&mut app);
+    assert_eq!(bar_texts(&app, 0)[1], error);
+    app.click_device(2);
+    app.click(app.strings().dismiss);
+
+    assert_eq!(bar_texts(&app, 0)[1], "85%");
+}
+
+#[test]
+fn settings_and_back_keeps_the_device_and_a_tab_that_is_not_the_first() {
+    let mut app = TestApp::new(devices_in(SampleState::Bar(BarSample::Four)));
+    let strings = app.strings();
+    app.click_device(2);
+    app.click(strings.microphone);
+    assert!(app.shows(strings.noise_gate));
+    let backs: [fn(&mut TestApp); 2] = [|app| app.key(Key::Escape), |app| app.click_device(2)];
+
+    for back in backs {
+        go_to_settings(&mut app);
+        assert!(!app.shows(strings.noise_gate));
+        back(&mut app);
+
+        assert_eq!(app.model().page, Page::Main);
+        assert_eq!(app.model().selected_device, 2);
+        assert!(app.shows(strings.noise_gate), "the open tab");
     }
 }
 
@@ -1040,15 +1170,21 @@ fn message_about_a_damaged_file_goes_only_when_dismissed() {
 }
 
 #[test]
-fn search_that_finds_nothing_leaves_the_focus_on_the_item_of_the_bar() {
+fn search_that_finds_nothing_leaves_the_focus_on_the_item_that_leads_to_the_main_page() {
     let mut app = TestApp::new(Vec::new());
     app.worker(Msg::SearchingDevices);
+    go_to_settings(&mut app);
+    assert!(app.shows(app.strings().searching));
 
     assert!(keeps_focus(
         &mut app,
         &Msg::ShowPage(Page::Main),
         Msg::DevicesChanged(Vec::new())
     ));
+    assert!(app.shows(app.strings().devices));
+    app.key(Key::Activate);
+
+    assert_eq!(app.model().page, Page::Main);
 }
 
 #[test]
@@ -1292,14 +1428,44 @@ fn many_devices_wheel_over_the_bar_brings_the_last_one_into_reach() {
 }
 
 #[test]
-fn many_devices_keep_the_chosen_one_in_view() {
+fn many_devices_keep_the_one_in_view_that_is_chosen_elsewhere() {
     let mut app = app_with_many_mice();
     let last = app.model().devices.len() - 1;
 
+    // From the taskbar.
     for index in [last, 0] {
-        app.worker(Msg::SelectDevice(index));
+        let key = app.model().device_views[index].key;
+        app.worker(Msg::OpenDevice(key));
+        assert_eq!(app.model().selected_device, index);
         assert!(is_in_the_bar(&app, index), "{index}");
     }
+}
+
+#[test]
+fn many_devices_show_the_chosen_one_when_the_page_opens() {
+    let mut app = app_with_many_mice();
+    let last = app.model().devices.len() - 1;
+    app.worker(Msg::SelectDevice(last));
+    app.worker(Msg::ShowPage(Page::Settings));
+    app.event(InputEvent::PointerMoved(Point::new(40.0, 300.0)));
+    app.event(InputEvent::Wheel { notches: 100.0 });
+    assert!(!is_in_the_bar(&app, last));
+
+    app.key(Key::Escape);
+
+    assert!(is_in_the_bar(&app, last));
+}
+
+#[test]
+fn many_devices_keep_the_chosen_one_in_view_when_the_window_gets_lower() {
+    let mut app = TestApp::new(many_mice());
+    app.program.resize(LARGEST_WINDOW, &mut app.canvas);
+    let last = app.model().devices.len() - 1;
+    app.click_device(last);
+
+    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+
+    assert!(is_in_the_bar(&app, last));
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! [`folder`].
 
 mod backups;
+mod bar;
 mod stored_macros;
 
 use std::collections::BTreeMap;
@@ -50,6 +51,7 @@ use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
 
 pub use backups::BackupSample;
+pub use bar::BarSample;
 pub use stored_macros::StoredMacroState;
 
 /// Name of the sample mouse.
@@ -257,11 +259,13 @@ pub enum SampleState {
     HeadsetBackup(BackupSample),
     /// The keyboard of `KeyboardSnapTap` with a backup of its settings.
     KeyboardBackup(BackupSample),
+    /// Several devices, for the bar with them.
+    Bar(BarSample),
 }
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 105] = [
+    pub const ALL: [Self; 109] = [
         Self::Connected,
         Self::LowBattery,
         Self::Charging,
@@ -367,6 +371,10 @@ impl SampleState {
         Self::KeyboardBackup(BackupSample::Restoring),
         Self::KeyboardBackup(BackupSample::Restored),
         Self::KeyboardBackup(BackupSample::Failed),
+        Self::Bar(BarSample::One),
+        Self::Bar(BarSample::Four),
+        Self::Bar(BarSample::Ten),
+        Self::Bar(BarSample::AllStates),
     ];
 
     /// Returns the name used on the command line, e.g. `low-battery`.
@@ -445,6 +453,7 @@ impl SampleState {
             Self::HeadsetBackup(BackupSample::Failed) => "headset-backup-failed",
             Self::HeadsetBackup(_) => "headset-backup-differs",
             Self::KeyboardBackup(sample) => sample.name(),
+            Self::Bar(sample) => sample.name(),
         }
     }
 
@@ -592,9 +601,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardWireless => return vec![wireless_keyboard()],
         SampleState::KeyboardWirelessCharging => return vec![charging_keyboard()],
         SampleState::KeyboardAsleep | SampleState::KeyboardSnapTapNotRead => {
-            let mut keyboard = wireless_keyboard();
-            keyboard.connection = None;
-            return vec![keyboard];
+            return vec![asleep(wireless_keyboard())];
         }
         SampleState::KeyboardLight
         | SampleState::KeyboardLightKeysNote
@@ -617,9 +624,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
             return vec![keyboard_with_light("on key_colors 75 3 - unknown")];
         }
         SampleState::KeyboardLightAsleep => {
-            let mut keyboard = keyboard_with_light("on fountain 100 3 - unknown");
-            keyboard.connection = None;
-            return vec![keyboard];
+            return vec![asleep(keyboard_with_light("on fountain 100 3 - unknown"))];
         }
         SampleState::KeyboardLightBluetooth => {
             let mut keyboard = keyboard_with_light("on wave 100 3 right rainbow");
@@ -650,8 +655,17 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardStoredMacro(state) => return vec![stored_macros::keyboard(state)],
         SampleState::HeadsetBackup(sample) => return vec![backups::headset(sample)],
         SampleState::KeyboardBackup(sample) => return vec![backups::keyboard(sample)],
+        SampleState::Bar(sample) => return bar::devices(sample),
     }
     vec![mouse]
+}
+
+/// Returns `device` while it is not connected.
+fn asleep(device: DeviceView) -> DeviceView {
+    DeviceView {
+        connection: None,
+        ..device
+    }
 }
 
 /// Returns the wireless keyboard while it charges on its cable.
@@ -721,6 +735,7 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
         SampleState::StartBlocked => blocked_start_steps(),
         SampleState::Failure => vec![failed_change()],
         SampleState::KeyboardBackup(it) | SampleState::HeadsetBackup(it) => backups::steps(it),
+        SampleState::Bar(it) => bar::steps(it),
         _ => return None,
     })
 }

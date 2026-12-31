@@ -31,8 +31,8 @@ pub enum BarTone {
 pub struct BarState {
     text: String,
     tone: BarTone,
-    /// Before the text, in its color.
-    signs: Vec<Glyph>,
+    /// Before the text; `true` for one in the color of a warning whatever the tone.
+    signs: Vec<(Glyph, bool)>,
     /// After the text, in the color of a warning.
     warnings: Vec<Glyph>,
 }
@@ -60,7 +60,16 @@ impl BarState {
     /// of what the text says, such as a battery before its level.
     #[must_use]
     pub fn sign(mut self, glyph: Glyph) -> Self {
-        self.signs.push(glyph);
+        self.signs.push((glyph, false));
+        self
+    }
+
+    /// Returns the state with `glyph` before the text, in the color of a warning whatever
+    /// the tone: something that needs attention beside what the text says, such as a low
+    /// battery before "Error".
+    #[must_use]
+    pub fn warning_sign_before(mut self, glyph: Glyph) -> Self {
+        self.signs.push((glyph, true));
         self
     }
 
@@ -256,15 +265,17 @@ impl NavItemFace {
         };
         let style = text_style(color, theme);
         let (size, gap) = (theme.metrics.icon_size_small, theme.spacing.xs);
-        let signs = state.signs.iter().chain(&state.warnings);
-        let signs_width = signs.map(|_| size + gap).sum::<f32>();
+        let signs = state.signs.iter().map(|_| size + gap);
+        let warnings = state.warnings.iter().map(|_| size + gap);
+        let signs_width = signs.chain(warnings).sum::<f32>();
         let room = (line.width - signs_width).max(0.0);
         let width = width_of(&state.text, &style, canvas).min(room);
 
         let mut x = line.x + (line.width - signs_width - width) / 2.0;
-        for glyph in &state.signs {
+        for &(glyph, is_warning) in &state.signs {
+            let color = if is_warning { colors.warning } else { color };
             canvas.icon(
-                *glyph,
+                glyph,
                 Rect {
                     x,
                     width: size,
@@ -587,6 +598,30 @@ mod tests {
         assert_eq!(after.1.x - text.right(), theme.spacing.xs);
         assert_eq!(f32::midpoint(before.1.x, after.1.right()), WIDTH / 2.0);
         assert_eq!(before.1.center().y, text.center().y);
+    }
+
+    #[test]
+    fn nav_item_warning_sign_before_the_text_keeps_the_color_of_a_warning() {
+        let colors = Theme::dark().colors;
+        let state = BarState::new("Error")
+            .tone(BarTone::Danger)
+            .warning_sign_before(Glyph::BATTERY_LOW)
+            .warning_sign(Glyph::MIC_OFF);
+
+        let (_, canvas) = painted(mouse("Mouse").state(state));
+
+        let signs = glyphs(&canvas);
+        let found: Vec<_> = signs.iter().map(|sign| (sign.0, sign.3)).collect();
+        assert_eq!(
+            found,
+            [
+                (Glyph::BATTERY_LOW, colors.warning),
+                (Glyph::MIC_OFF, colors.warning)
+            ]
+        );
+        let (_, text, color) = texts(&canvas)[1];
+        assert_eq!(color, colors.danger);
+        assert!(signs[0].1.right() < text.x && text.right() < signs[1].1.x);
     }
 
     #[test]

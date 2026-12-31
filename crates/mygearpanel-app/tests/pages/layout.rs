@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use mygearpanel_app::app::{self, Model, Msg, Page, WINDOW_MIN_SIZE, WINDOW_SIZE};
 use mygearpanel_app::key_editor::KeysMsg;
 use mygearpanel_app::preferences::Preferences;
-use mygearpanel_app::sample::{SampleState, devices_in, steps_in};
+use mygearpanel_app::sample::{BarSample, SampleState, devices_in, steps_in};
 use mygearpanel_core::{PollingRate, Setting};
 use mygearpanel_i18n::Language;
 use mygearpanel_ui::canvas::{DrawCall, Fill, TextAlign, TextStyle};
@@ -20,8 +20,8 @@ use mygearpanel_ui::{
     TextRole, Theme,
 };
 
-use crate::sizes::WINDOWS;
-use crate::states::{mouse, states};
+use crate::sizes::{BAR_WINDOWS, WINDOWS};
+use crate::states::{State, mouse, states};
 
 /// How far something may reach over an edge, for rounding.
 const TOLERANCE: f32 = 0.5;
@@ -590,13 +590,49 @@ fn check_finds_a_control_without_size() {
     );
 }
 
+/// Returns the windows in which `state` is checked. The bar with the devices depends on
+/// the height, so its states and the smallest page also get the windows of its design.
+fn windows_of(state: &State) -> Vec<Size> {
+    if state.name.starts_with("bar-") {
+        BAR_WINDOWS.to_vec()
+    } else if state.name == "no-device" {
+        [WINDOWS, BAR_WINDOWS].concat()
+    } else {
+        WINDOWS.to_vec()
+    }
+}
+
+#[test]
+fn bar_is_roomy_tight_or_scrolls_as_the_height_of_the_window_allows() {
+    let density = |state, window| {
+        let mut model = Model::default();
+        app::update(&mut model, Msg::DevicesChanged(devices_in(state)));
+        let program = shown(&model, window);
+        let list = program.root().regions()[0];
+        let view = list.scroll_view().expect("the list is a region");
+        let end = list.children().last().expect("a device").rect().bottom();
+        (list.children()[0].rect().height, end > view.bottom())
+    };
+    let (roomy, tight, scrolls) = ((78.0, false), (64.0, false), (64.0, true));
+
+    let ten = [scrolls, scrolls, scrolls, tight, roomy, roomy, roomy, roomy];
+    for (window, ten) in BAR_WINDOWS.into_iter().zip(ten) {
+        for few in [BarSample::One, BarSample::Four] {
+            let density = density(SampleState::Bar(few), window);
+            assert_eq!(density, roomy, "{few:?}, {window:?}");
+        }
+        let density = density(SampleState::Bar(BarSample::Ten), window);
+        assert_eq!(density, ten, "{window:?}");
+    }
+}
+
 #[test]
 fn every_state_fits_in_every_language_and_window_size() {
     let mut problems = Vec::new();
     let mut seen = vec![false; KNOWN.len()];
     for language in Language::ALL {
         for state in states(language) {
-            for window in WINDOWS {
+            for window in windows_of(&state) {
                 let program = shown(&state.model, window);
                 for finding in check(program.root(), window, program.theme()) {
                     let known = KNOWN
