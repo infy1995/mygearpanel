@@ -1346,6 +1346,7 @@ fn corsair_keyboard() -> DeviceView {
 pub fn steelseries_keyboard() -> DeviceView {
     DeviceView {
         key: DeviceKey::new(0x1038, 0x1610),
+        short_name: Some("Apex Pro"),
         info: DeviceInfo {
             vendor_id: 0x1038,
             product_id: 0x1610,

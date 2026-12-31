@@ -72,6 +72,7 @@ enum ReportAge {
 pub struct CorsairKeyboard<T: Transport> {
     transport: T,
     info: DeviceInfo,
+    short_name: &'static str,
     layout: &'static KeyboardLayout,
     /// Whether the reply to the last request is still on its way. A reply does
     /// not name its property, so it could pass for the next answer.
@@ -128,6 +129,7 @@ impl<T: Transport> CorsairKeyboard<T> {
     pub fn new(transport: T, model: &Model) -> Self {
         Self {
             transport,
+            short_name: model.short_name,
             info: DeviceInfo {
                 vendor_id: crate::VENDOR_ID,
                 product_id: model.product_id,
@@ -457,6 +459,10 @@ impl<T: Transport> Device for CorsairKeyboard<T> {
             | Setting::StoredLight(_)
             | Setting::Headset(_) => Err(Error::UnsupportedSetting(setting.kind())),
         }
+    }
+
+    fn short_name(&self) -> Option<&'static str> {
+        Some(self.short_name)
     }
 
     fn connection(&self) -> Connection {

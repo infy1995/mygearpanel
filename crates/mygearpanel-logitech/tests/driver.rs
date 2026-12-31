@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Connection, Device, DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, LiftOff,
-    PollingRate, Result, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode, Transport,
-    WaitHandle,
+    MockTransport, PollingRate, Result, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode,
+    Transport, WaitHandle,
 };
 use mygearpanel_logitech::{
     LogitechMouse, MODELS, UNTESTED_MOUSE, find_mice, find_mice_except, find_mice_noting,
@@ -2564,4 +2564,22 @@ fn poll_event_captured_sleep_and_wake_is_disconnected_then_connected() {
             DeviceEvent::Battery(Battery::new(92, false).unwrap()),
         ]
     );
+}
+
+#[test]
+fn every_known_model_has_a_short_name() {
+    let short_name = |model| {
+        LogitechMouse::waiting(
+            MockTransport::new(),
+            RECEIVER_SLOT,
+            model,
+            Connection::Wireless,
+        )
+        .short_name()
+    };
+
+    let names: Vec<_> = MODELS.iter().map(short_name).collect();
+
+    assert_eq!(names, [Some("Superlight 2")]);
+    assert_eq!(short_name(&UNTESTED_MOUSE), None);
 }

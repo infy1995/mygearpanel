@@ -124,6 +124,7 @@ pub struct LogitechMouse<T: Transport> {
     /// Whether the mouse is behind a receiver whose firmware version is known to be right.
     has_known_receiver: bool,
     info: DeviceInfo,
+    short_name: Option<&'static str>,
     features: Features,
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
@@ -162,6 +163,7 @@ impl<T: Transport> LogitechMouse<T> {
             timeout: REQUEST_TIMEOUT,
             connection,
             has_known_receiver: false,
+            short_name: model.short_name,
             info: DeviceInfo {
                 vendor_id: VENDOR_ID,
                 product_id: model.product_id(),
@@ -735,6 +737,10 @@ impl<T: Transport> Device for LogitechMouse<T> {
             return Err(Error::UnsupportedSetting(kind));
         }
         self.with_time_to_wake(|mouse| mouse.set(setting))
+    }
+
+    fn short_name(&self) -> Option<&'static str> {
+        self.short_name
     }
 
     fn connection(&self) -> Connection {

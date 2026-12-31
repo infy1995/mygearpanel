@@ -50,6 +50,7 @@ const APEX_PRO_GEN1_KEY_RANGES: &[KeyIdRange] = &[
 pub const MODELS: &[Model] = &[
     Model {
         name: "Apex Pro",
+        short_name: "Apex Pro",
         product_id: 0x1610,
         kind: DeviceKind::Keyboard,
         connection: Connection::Wired,
@@ -70,6 +71,7 @@ pub const MODELS: &[Model] = &[
     },
     Model {
         name: "Arctis Nova 7 Wireless",
+        short_name: "Nova 7",
         product_id: 0x22A1,
         kind: DeviceKind::Headset,
         connection: Connection::Wireless,
@@ -113,6 +115,9 @@ impl KeyIdRange {
 pub struct Model {
     /// Name shown to the user.
     pub name: &'static str,
+    /// The name where the full one does not fit
+    /// ([`Device::short_name`](mygearpanel_core::Device::short_name)).
+    pub short_name: &'static str,
     /// USB product ID.
     pub product_id: u16,
     /// What sort of peripheral this is.

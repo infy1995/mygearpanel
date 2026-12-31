@@ -61,6 +61,7 @@ pub struct TurtleBeachHeadset<T: Transport> {
     /// For the log ([`Device::take_notes`]).
     notes: Vec<String>,
     info: DeviceInfo,
+    short_name: &'static str,
     supported: Vec<SettingKind>,
     /// ID of the next request.
     next_id: u16,
@@ -99,6 +100,7 @@ impl<T: Transport> TurtleBeachHeadset<T> {
                 "through transmitter {:04X}:{transmitter:04X}",
                 crate::VENDOR_ID
             )],
+            short_name: model.short_name,
             info: DeviceInfo {
                 vendor_id: crate::VENDOR_ID,
                 product_id: model.product_id,
@@ -386,6 +388,10 @@ impl<T: Transport> Device for TurtleBeachHeadset<T> {
             let _ = self.fetch(&[record]);
         }
         Ok(())
+    }
+
+    fn short_name(&self) -> Option<&'static str> {
+        Some(self.short_name)
     }
 
     fn connection(&self) -> Connection {

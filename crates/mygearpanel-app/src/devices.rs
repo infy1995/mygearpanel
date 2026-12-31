@@ -449,6 +449,8 @@ pub struct DeviceView {
     pub key: DeviceKey,
     /// IDs, name and kind.
     pub info: DeviceInfo,
+    /// The name of its model where the full one does not fit ([`Device::short_name`]).
+    pub short_name: Option<&'static str>,
     /// How it is connected now, or `None` if it is not connected.
     pub connection: Option<Connection>,
     /// The connection it was last found on, also while it is not connected
@@ -1298,6 +1300,7 @@ impl SettingsAccess {
 struct Slot {
     key: DeviceKey,
     info: DeviceInfo,
+    short_name: Option<&'static str>,
     /// The open driver; `None` once its handle failed.
     device: Option<Box<dyn Device + Send>>,
     /// Whether the device answers now.
@@ -2931,6 +2934,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.release_keys(index);
     }
 
+    /// Puts `slot` in the place `index` of the one it replaces, or else at the end, and
+    /// returns where it is.
+    fn place(&mut self, slot: Slot, index: Option<usize>) -> usize {
+        if let Some(index) = index {
+            self.let_go(index);
+            self.slots[index] = slot;
+            index
+        } else {
+            self.slots.push(slot);
+            self.slots.len() - 1
+        }
+    }
+
     /// Takes over a found device and brings it to its saved settings.
     fn attach(&mut self, mut device: Box<dyn Device + Send>) {
         let info = device.info().clone();
@@ -2975,6 +2991,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let old = index.map(|index| &self.slots[index]);
         let slot = Slot {
             key,
+            short_name: device.short_name(),
             connected: !waiting,
             lost_since: closed_for.map(|_| self.now),
             connection: device.connection(),
@@ -3016,14 +3033,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             info,
             device: closed_for.is_none().then_some(device),
         };
-        let index = if let Some(index) = index {
-            self.let_go(index);
-            self.slots[index] = slot;
-            index
-        } else {
-            self.slots.push(slot);
-            self.slots.len() - 1
-        };
+        let index = self.place(slot, index);
         if self.slots[index].battery.is_some() {
             self.mark_battery_oleds_dirty();
         }
@@ -3758,6 +3768,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .map(|slot| DeviceView {
                 key: slot.key,
                 info: slot.info.clone(),
+                short_name: slot.short_name,
                 connection: slot.connected.then_some(slot.connection),
                 last_connection: slot.connection,
                 keeps_settings: slot.keeps_all,
@@ -4452,6 +4463,10 @@ mod tests {
     impl Device for ScriptedDevice {
         fn info(&self) -> &DeviceInfo {
             &self.info
+        }
+
+        fn short_name(&self) -> Option<&'static str> {
+            Some("Superlight 2")
         }
 
         fn supported_settings(&self) -> &[SettingKind] {
@@ -5472,6 +5487,19 @@ mod tests {
 
         assert_eq!(lift_off_in(&harness), Some(medium));
         assert_eq!(lift_offs_sent(&script), []);
+    }
+
+    #[test]
+    fn view_of_a_device_has_the_short_name_of_its_driver() {
+        let dir = TempDir::new("short-name");
+        let (mut harness, script) = started_mixed_mouse(&dir);
+        let short_name = |harness: &Harness| harness.last_view().unwrap().short_name;
+        assert_eq!(short_name(&harness), Some("Superlight 2"));
+
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 10);
+
+        assert_eq!(harness.last_view().unwrap().connection, None);
+        assert_eq!(short_name(&harness), Some("Superlight 2"));
     }
 
     #[test]

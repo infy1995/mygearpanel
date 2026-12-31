@@ -9,8 +9,8 @@ mod tests {
 
     use mygearpanel_core::{
         Backup, BackupContents, Band, Battery, Device, Equalizer, Error, FirmwarePart, Gain,
-        GamePreset, HeadsetSetting, HeadsetSettingKind, HubLight, Level, Result, Setting,
-        SettingKind, SpareBattery, Transport, WaitHandle,
+        GamePreset, HeadsetSetting, HeadsetSettingKind, HubLight, Level, MockTransport, Result,
+        Setting, SettingKind, SpareBattery, Transport, WaitHandle,
     };
     use mygearpanel_turtlebeach::{MODELS, TurtleBeachHeadset, find_headsets_noting};
 
@@ -1381,5 +1381,18 @@ end
 
         assert!(headset.poll_event(Duration::ZERO).is_err());
         assert_eq!(headset.wait_handles(), [WaitHandle(7)]);
+    }
+
+    #[test]
+    fn every_known_model_has_a_short_name() {
+        let names: Vec<_> = MODELS
+            .iter()
+            .map(|model| {
+                let transmitter = model.transmitters[0];
+                TurtleBeachHeadset::new(MockTransport::new(), model, transmitter).short_name()
+            })
+            .collect();
+
+        assert_eq!(names, [Some("Stealth Pro II")]);
     }
 }

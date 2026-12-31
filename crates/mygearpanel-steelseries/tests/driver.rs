@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, Connection,
-    ControlCapabilities, Device, DeviceEvent, Dpi, Equalizer, Error, FirmwarePart, FirmwareVersion,
-    Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, Level, LightFrame, Lighting, MicPreset,
-    MockTransport, MuteLedBrightness, PartId, Result, RgbColor, Setting, SettingKind, Transport,
-    WaitHandle,
+    ControlCapabilities, Device, DeviceEvent, DeviceKind, Dpi, Equalizer, Error, FirmwarePart,
+    FirmwareVersion, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, Level, LightFrame,
+    Lighting, MicPreset, MockTransport, MuteLedBrightness, PartId, Result, RgbColor, Setting,
+    SettingKind, Transport, WaitHandle,
 };
 use mygearpanel_steelseries::{
     DIRECT_LIGHTING_REPORT_LEN, HEADSET_REPORT_LEN, MODELS, OLED_PIXELS_LEN, OLED_REPORT_LEN,
@@ -1510,4 +1510,20 @@ fn headset_that_is_off_has_no_curve_to_give_or_take() {
 
     assert!(matches!(read, Err(Error::Disconnected)), "{read:?}");
     assert!(matches!(written, Err(Error::Disconnected)), "{written:?}");
+}
+
+#[test]
+fn every_known_model_has_a_short_name() {
+    let names: Vec<_> = MODELS
+        .iter()
+        .map(|model| {
+            if model.kind == DeviceKind::Headset {
+                SteelSeriesHeadset::waiting(MockTransport::new(), model).short_name()
+            } else {
+                SteelSeriesKeyboard::new(MockTransport::new(), model).short_name()
+            }
+        })
+        .collect();
+
+    assert_eq!(names, [Some("Apex Pro"), Some("Nova 7")]);
 }

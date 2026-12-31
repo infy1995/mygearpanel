@@ -81,6 +81,7 @@ const UNKNOWN_KEYBOARD: &str = "unknown keyboard";
 pub struct SonixKeyboard<T: Transport> {
     channel: Channel<T>,
     info: DeviceInfo,
+    short_name: &'static str,
     /// The firmware version that it told on connect; `None` for a waiting one.
     firmware: Option<String>,
     is_waiting: bool,
@@ -114,6 +115,7 @@ impl<T: Transport> SonixKeyboard<T> {
         Ok(Self {
             channel,
             info: info_of(model),
+            short_name: model.short_name,
             is_waiting: firmware.is_none(),
             firmware,
         })
@@ -240,6 +242,10 @@ impl<T: Transport> Device for SonixKeyboard<T> {
             Setting::StoredLight(light) => self.set_light(&light),
             _ => Err(Error::UnsupportedSetting(setting.kind())),
         }
+    }
+
+    fn short_name(&self) -> Option<&'static str> {
+        Some(self.short_name)
     }
 
     fn connection(&self) -> Connection {
@@ -1080,6 +1086,7 @@ mod tests {
         SonixKeyboard {
             channel: Channel::new(transport, Link::Cable),
             info: info_of(MODELS[0]),
+            short_name: MODELS[0].short_name,
             firmware: None,
             is_waiting: false,
         }

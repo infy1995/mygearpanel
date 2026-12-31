@@ -22,6 +22,7 @@ pub const VENDOR_APP_PROCESSES: &[&str] = &["iCUE.exe"];
 /// Every known Corsair model.
 pub const MODELS: &[Model] = &[Model {
     name: "K100 RGB",
+    short_name: "K100",
     product_id: 0x1B7D,
     kind: DeviceKind::Keyboard,
     layout: &layout::K100_LAYOUT,
@@ -32,6 +33,9 @@ pub const MODELS: &[Model] = &[Model {
 pub struct Model {
     /// Name shown to the user.
     pub name: &'static str,
+    /// The name where the full one does not fit
+    /// ([`Device::short_name`](mygearpanel_core::Device::short_name)).
+    pub short_name: &'static str,
     /// USB product ID.
     pub product_id: u16,
     /// What sort of peripheral this is.
