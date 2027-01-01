@@ -491,6 +491,14 @@ pub struct Strings {
     pub preset_balanced: &'static str,
     /// Shown as the preset when the user set the bands: "Custom".
     pub preset_custom: &'static str,
+    /// Shown in place of the preset between the cups of the drawing of a headset, when the user
+    /// moved a band of a preset and another curve is saved as "Custom": "Not saved".
+    pub preset_not_saved: &'static str,
+    /// Button below the bands then, which saves them as the curve of "Custom": "Save as
+    /// Custom".
+    pub save_as_custom: &'static str,
+    /// Hint of that button: "Replaces the saved “Custom” curve".
+    pub save_as_custom_hint: &'static str,
     /// Gain of an equalizer band, given in tenths of a decibel: "+3.5".
     pub gain: fn(i32) -> String,
     /// Short name of an equalizer band, given its frequency in hertz: "250",

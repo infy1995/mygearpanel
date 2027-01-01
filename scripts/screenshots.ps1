@@ -55,6 +55,7 @@ $pages = [ordered]@{
     'headset-simple-microphone' = @('--sample-devices', 'headset-simple', '--tab', '1')
     'headset-simple-device' = @('--sample-devices', 'headset-simple', '--tab', '3')
     'headset-simple-off' = @('--sample-devices', 'headset-simple-off')
+    'headset-changed-preset' = @('--sample-devices', 'headset-changed-preset')
     settings = @('--settings')
     'settings-start-blocked' = @('--sample-devices', 'start-blocked')
     gallery = @('--gallery')

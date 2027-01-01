@@ -8,7 +8,7 @@
 //!
 //! A preset whose bands were moved looks like a curve of the user's own. So the file says
 //! whether the headset used a preset since the saved curve was last in use: what it has then
-//! never replaces the saved one.
+//! never replaces the saved one, unless the user saves it ("Save as Custom").
 //!
 //! A curve can take a second to write. The file says while it is written that the
 //! headset may have a part of it, so that such a part never replaces the whole one,
@@ -21,7 +21,10 @@ use mygearpanel_core::{
     Equalizer, GamePreset, HeadsetSetting, HeadsetSettingKind, MicPreset, Setting, SettingKind,
 };
 
-use super::{Environment, Msg, Worker, check};
+use super::{
+    ChangeError, DeviceFailure, Environment, FailedAction, Msg, Slot, Worker, check, outcome,
+};
+use crate::settings_store::DeviceKey;
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Gets ready for `setting`, a preset or "Custom" of an equalizer of the headset
@@ -109,6 +112,60 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let preset = self.slots[index].kept_value(equalizer.preset_kind());
                 if let Some(preset) = preset.filter(|&it| it != custom_of(equalizer)) {
                     self.follow_preset(index, preset);
+                }
+            }
+        }
+    }
+
+    /// Tells whether `equalizer` of the device in `slot` has a changed preset and not the
+    /// saved curve.
+    pub(super) fn is_changed_preset(&self, slot: &Slot, equalizer: Equalizer) -> bool {
+        self.store.custom_curve(slot.key, equalizer).is_some()
+            && !self.store.is_curve_in_use(slot.key, equalizer)
+            && !self.store.is_curve_unfinished(slot.key, equalizer)
+            && slot.kept_value(equalizer.preset_kind()) == Some(custom_of(equalizer))
+    }
+
+    /// Saves the changed preset that `equalizer` of the headset `key` has as the user's own
+    /// curve, which is in use then. Nothing is written to the headset. Does nothing if
+    /// it has no changed preset any more, e.g. after a backup was put back.
+    pub(super) fn save_changed_preset(&mut self, key: DeviceKey, equalizer: Equalizer) {
+        let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
+            return;
+        };
+        if !self.is_changed_preset(&self.slots[index], equalizer) {
+            return;
+        }
+        let kind = equalizer.preset_kind();
+        let curve = self
+            .check_access(index, kind)
+            .and_then(|()| self.ask_patiently(index, |device| device.custom_curve(equalizer)));
+        let result = curve.as_ref().map(|_| ());
+        self.log
+            .note(|| format!("save the curve of {kind}: {}", outcome(&result)));
+        match curve {
+            Ok(Some(curve)) => {
+                self.store.set_custom_curve(key, equalizer, curve);
+                self.store.set_curve_in_use(key, equalizer, true);
+                self.save_now();
+                self.publish();
+                self.note_success(key, FailedAction::Apply, Some(kind));
+            }
+            // It is a preset by now: the page has to show that one.
+            Ok(None) => {
+                self.read_after_change(index);
+                self.publish();
+            }
+            Err(error) => {
+                let error = ChangeError::from(error);
+                self.report_failure(DeviceFailure {
+                    device: key,
+                    action: FailedAction::Apply,
+                    setting: Some(kind),
+                    reason: error.reason(),
+                });
+                if let ChangeError::Device(error) = error {
+                    self.follow_failed_setting(index, kind, &error);
                 }
             }
         }

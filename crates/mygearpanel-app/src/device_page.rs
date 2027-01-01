@@ -566,11 +566,11 @@ fn tab_content(
             let state = DeviceTabState {
                 is_controlled: control.map(|control| control.enabled),
                 sleep: shown_sleep(model, view),
-                headset: headset_page::shown_settings(view, &asked_of_headset(model, view.key)),
+                asked_of_headset: asked_of_headset(model, view.key),
                 connection: connection_text(model, view),
                 help: model.open_help,
             };
-            device_tab::device_tab(view, state, strings)
+            device_tab::device_tab(view, &state, strings)
         }
         DeviceTab::Display => {
             let oled = model.preferences.oled_config(view.key);
@@ -590,8 +590,7 @@ fn tab_content(
         }
         DeviceTab::Sound | DeviceTab::Microphone | DeviceTab::Controls => {
             let asked = asked_of_headset(model, view.key);
-            let settings = headset_page::shown_settings(view, &asked);
-            headset_page::tab(active, view, settings, model.open_help, strings)
+            headset_page::tab(active, view, &asked, model.open_help, strings)
         }
     }
 }

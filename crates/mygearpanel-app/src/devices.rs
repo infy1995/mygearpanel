@@ -339,6 +339,9 @@ pub enum Command {
         /// What to do.
         task: RestoreTask,
     },
+    /// Save the changed preset of this equalizer as the curve of the user's own
+    /// ([`DeviceView::changed_presets`]). Nothing is written to the headset.
+    SaveCurve(DeviceKey, Equalizer),
     /// Change whether and how MyGearPanel controls a keyboard.
     SetControl(DeviceKey, ControlConfig),
     /// Control a keyboard by another profile. Unlike after a changed choice,
@@ -486,6 +489,9 @@ pub struct DeviceView {
     /// Those of them that the device may have only in part, because it did not take
     /// all of it.
     pub unfinished_curves: Vec<Equalizer>,
+    /// The equalizers that use a preset with moved bands, while a curve of the user's own is
+    /// saved: what they have is not saved.
+    pub changed_presets: Vec<Equalizer>,
     /// Its battery, if it has one and it could be read.
     pub battery: Option<Battery>,
     /// The spare battery in its charging hub, as it was read last while its page was shown;
@@ -1922,6 +1928,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         self.environment.release_telemetry();
         for (index, change) in unsent {
+            // Nothing is written to the headset, so it needs no backup.
+            if let Change::SaveCurve(equalizer) = change {
+                self.save_changed_preset(self.slots[index].key, equalizer);
+                continue;
+            }
             if let Some(reason) = self.left_out(index, &change, end) {
                 self.log
                     .note(|| format!("apply {change} at exit: left out, {reason}"));
@@ -1932,8 +1943,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 Change::KeyColors(change) => self.send_key_color_change(index, change),
                 Change::KeyPair(change) => self.send_key_pair(index, *change),
                 Change::StoredKey(change) => self.send_stored_key(index, change),
-                // Left out above.
-                Change::Macros(_) => continue,
+                // Left out or done above.
+                Change::Macros(_) | Change::SaveCurve(_) => continue,
             };
             self.log
                 .note(|| format!("apply {change} at exit: {}", outcome(&result)));
@@ -1965,6 +1976,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Change::Setting(setting) => self.chosen_curve(index, *setting).is_some(),
             Change::KeyColors(change) => change.has_colors() && !self.has_time_for_table(end),
             Change::KeyPair(_) | Change::StoredKey(_) => !self.has_time_for_table(end),
+            Change::SaveCurve(_) => false,
         };
         takes_too_long.then_some("takes too long")
     }
@@ -2249,6 +2261,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.pending.push((device, Change::Macros(task)));
             }
             Command::Restore { device, task } => self.begin_restore(device, task),
+            Command::SaveCurve(device, equalizer) => {
+                self.pending.push((device, Change::SaveCurve(equalizer)));
+            }
             Command::SetOled(key, config) => {
                 let off = config.cadence() == OledCadence::Off;
                 self.may_watch_media = true;
@@ -2346,6 +2361,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 Change::KeyPair(change) => self.change_key_pair(key, change),
                 Change::StoredKey(change) => self.change_stored_key(key, &change),
                 Change::Macros(task) => self.begin_macro_task(key, task),
+                Change::SaveCurve(equalizer) => self.save_changed_preset(key, equalizer),
             }
             if !self.take_commands(commands) {
                 return false;
@@ -3799,6 +3815,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 unfinished_curves: Equalizer::ALL
                     .into_iter()
                     .filter(|&it| self.store.is_curve_unfinished(slot.key, it))
+                    .collect(),
+                changed_presets: Equalizer::ALL
+                    .into_iter()
+                    .filter(|&it| self.is_changed_preset(slot, it))
                     .collect(),
                 battery: slot.battery,
                 spare_battery: slot.spare_battery.filter(|_| slot.connected),
@@ -16593,10 +16613,14 @@ mod tests {
                     state.preset = preset;
                 }
                 // The preset becomes a curve that is not the user's own.
-                Setting::Headset(HeadsetSetting::EqualizerBand { .. }) => {
-                    state.taken.push("band".to_owned());
+                Setting::Headset(HeadsetSetting::EqualizerBand { gain, .. }) => {
+                    let name = |text: &str| match gain.get() {
+                        0 => text.to_owned(),
+                        gain => format!("{text} {gain}"),
+                    };
+                    state.taken.push(name("band"));
                     state.preset = GamePreset::Custom;
-                    "changed".clone_into(&mut state.curve);
+                    state.curve = name("changed");
                 }
                 _ => return Err(Error::UnsupportedSetting(setting.kind())),
             }
@@ -16690,10 +16714,14 @@ mod tests {
     }
 
     fn first_band(equalizer: Equalizer) -> Setting {
+        first_band_at(equalizer, 0)
+    }
+
+    fn first_band_at(equalizer: Equalizer, tenths: i8) -> Setting {
         Setting::Headset(HeadsetSetting::EqualizerBand {
             equalizer,
             band: mygearpanel_core::Band::all().next().unwrap(),
-            gain: mygearpanel_core::Gain::ZERO,
+            gain: mygearpanel_core::Gain::new(tenths).unwrap(),
             frequency_hz: None,
         })
     }
@@ -16728,6 +16756,12 @@ mod tests {
     impl Harness {
         fn choose_preset(&mut self, preset: GamePreset, at: u64) {
             let command = Command::Apply(CURVE_KEY, game_preset(preset));
+            self.commands.send(command).unwrap();
+            self.turn_at(Duration::from_secs(at));
+        }
+
+        fn save_curve(&mut self, at: u64) {
+            let command = Command::SaveCurve(CURVE_KEY, Equalizer::Game);
             self.commands.send(command).unwrap();
             self.turn_at(Duration::from_secs(at));
         }
@@ -17117,6 +17151,135 @@ mod tests {
 
         assert!(worker.store.is_curve_in_use(CURVE_KEY, Equalizer::Game));
         assert!(!worker.store.is_curve_in_use(CURVE_KEY, Equalizer::Mic));
+    }
+
+    #[test]
+    fn saved_changed_preset_is_what_custom_brings_back() {
+        let dir = TempDir::new("curve-save");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        let changed = |harness: &Harness| {
+            let view = harness.last_view_for(CURVE_KEY).unwrap();
+            view.changed_presets
+        };
+        assert_eq!(changed(&harness), []);
+        harness.move_band(1);
+        assert_eq!(changed(&harness), [Equalizer::Game]);
+
+        harness.save_curve(2);
+
+        assert_eq!(changed(&harness), []);
+        assert_eq!(state.lock().unwrap().taken, ["band"]);
+        let text = fs::read_to_string(&harness.path).unwrap();
+        assert_eq!(text, "1038:22a1.custom_curve.game = changed\n");
+        harness.choose_preset(GamePreset::Flat, 3);
+        harness.choose_preset(GamePreset::Custom, 4);
+        assert_eq!(
+            state.lock().unwrap().taken,
+            ["band", "Flat", "curve changed"]
+        );
+    }
+
+    #[test]
+    fn saved_changed_preset_follows_the_next_band() {
+        let dir = TempDir::new("curve-save-follows");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        harness.move_band(1);
+        harness.save_curve(2);
+        // Another band, which makes another curve.
+        state.lock().unwrap().curve = "later".to_owned();
+
+        harness.choose_preset(GamePreset::Flat, 3);
+
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("later"));
+    }
+
+    /// Moves a band, saves the curve and moves the same band again, before the worker does
+    /// anything of it.
+    fn band_save_band(harness: &Harness) {
+        for command in [
+            Command::Apply(CURVE_KEY, first_band_at(Equalizer::Game, 10)),
+            Command::SaveCurve(CURVE_KEY, Equalizer::Game),
+            Command::Apply(CURVE_KEY, first_band_at(Equalizer::Game, 20)),
+        ] {
+            harness.commands.send(command).unwrap();
+        }
+    }
+
+    #[test]
+    fn saved_curve_has_the_bands_moved_before_the_click_and_no_later_one() {
+        let dir = TempDir::new("curve-save-order");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        harness.move_band(1);
+
+        band_save_band(&harness);
+        harness.turn_at(Duration::from_secs(2));
+
+        let taken = state.lock().unwrap().taken.clone();
+        assert_eq!(taken, ["band", "band 10", "band 20"]);
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("changed 10"));
+    }
+
+    #[test]
+    fn curve_saved_right_before_the_exit_has_the_bands_moved_before_the_click() {
+        let dir = TempDir::new("curve-save-exit");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        harness.move_band(1);
+        band_save_band(&harness);
+        for command in harness.receiver.try_iter() {
+            harness.worker.queue(command);
+        }
+
+        let curve = curve_in_file(&mut harness);
+
+        let taken = state.lock().unwrap().taken.clone();
+        assert_eq!(taken, ["band", "band 10", "band 20"]);
+        assert_eq!(curve.as_deref(), Some("changed 10"));
+    }
+
+    #[test]
+    fn curve_that_cannot_be_read_is_not_saved() {
+        // One lost answer is asked for again.
+        for (unanswered, curve) in [(1, "changed"), (2, "own")] {
+            let dir = TempDir::new("curve-save-silent");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+            harness.move_band(1);
+            state.lock().unwrap().unanswered = unanswered;
+
+            harness.save_curve(2);
+
+            let failures = failures(&harness.take_messages());
+            let kinds: Vec<_> = failures.iter().map(|it| it.setting).collect();
+            let kind = Some(Equalizer::Game.preset_kind());
+            assert_eq!(kinds, vec![kind; usize::from(curve == "own")]);
+            assert_eq!(curve_in_file(&mut harness).as_deref(), Some(curve));
+        }
+    }
+
+    #[test]
+    fn only_a_changed_preset_is_saved_as_the_own_curve() {
+        // A part of a curve, and a preset that came back meanwhile.
+        for is_unfinished in [true, false] {
+            let dir = TempDir::new("curve-save-other");
+            let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+            harness.move_band(1);
+            if is_unfinished {
+                let store = &mut harness.worker.store;
+                store.set_curve_unfinished(CURVE_KEY, Equalizer::Game, true);
+            } else {
+                state.lock().unwrap().preset = GamePreset::Bass;
+            }
+
+            harness.save_curve(2);
+
+            if !is_unfinished {
+                let view = harness.last_view_for(CURVE_KEY).unwrap();
+                assert_eq!(view.changed_presets, []);
+                // The button goes, because the page shows the preset.
+                assert_eq!(view.settings, [game_preset(GamePreset::Bass)]);
+            }
+            assert_eq!(failure_reasons(&harness), []);
+            assert_eq!(curve_in_file(&mut harness).as_deref(), Some("own"));
+        }
     }
 
     /// What the keyboard has stored, as a whole backup.

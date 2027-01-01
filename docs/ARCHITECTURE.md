@@ -220,7 +220,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     sample devices instead of the connected ones; states:
     `connected`, `no-devices` (the page without a device), `low-battery`, `charging`, `not-connected`, `several`, `failure`,
     `start-blocked`,
-    `headset`, `headset-attention`, `headset-spare-battery`, `headset-no-spare-battery`, `headset-off`, `headset-simple`, `headset-simple-off`,
+    `headset`, `headset-attention`, `headset-spare-battery`, `headset-no-spare-battery`, `headset-off`, `headset-simple`, `headset-simple-off`, `headset-changed-preset`,
     `keyboard`, `keyboard-controlled`,
     `keyboard-usual`, `keyboard-blend`, `keyboard-own-keys`, `keyboard-own-blend`, `keyboard-mixed-colors`, `keyboard-take-color`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
     `keyboard-indicators`,
@@ -332,7 +332,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     Once the headset reports a preset, the file marks the saved curve as not `in_use`: what
     the headset has then is that preset, also with moved bands, and it is not read and never
     replaces the saved one. "Custom", or a curve of a backup, makes it used again once the
-    headset took all of it.
+    headset took all of it. Until then such a changed preset is in `DeviceView::changed_presets`, and
+    `Command::SaveCurve` reads it and saves it as the user's own, without a write to the headset.
     The macros that the app stored in a keyboard are also in the folder `macros` beside them,
     one file per keyboard, `keyboard-<vid>-<pid>.dat` (`keyboard_macros.rs`): a keyboard does
     not tell whose macros it holds, so only those of this file count as ours. The file is

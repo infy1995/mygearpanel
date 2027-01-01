@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
 
 use mygearpanel_core::{
-    Battery, Brightness, Connection, DebounceLevel, DeviceInfo, DeviceKind, Dpi, HeadsetSetting,
-    KeyChange, KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId, RgbColor,
-    ScrollGuard, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
+    Battery, Brightness, Connection, DebounceLevel, DeviceInfo, DeviceKind, Dpi, Equalizer,
+    HeadsetSetting, KeyChange, KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId,
+    RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::TextAlign;
@@ -539,6 +539,8 @@ pub enum Msg {
     MacroTaskOver(DeviceKey),
     /// Do something with the backup of this device: a button of its group.
     Restore(DeviceKey, RestoreTask),
+    /// Save the changed preset of this equalizer as the curve of the user's own.
+    SaveCurve(DeviceKey, Equalizer),
     /// A device did not take or give a setting.
     ApplyFailed(DeviceFailure),
     /// What was reported with [`Self::ApplyFailed`] has worked since then.
@@ -675,6 +677,8 @@ pub enum Effect {
     ChangeMacros(DeviceKey, MacroTask),
     /// Send [`Command::Restore`](crate::devices::Command::Restore) to the device worker.
     Restore(DeviceKey, RestoreTask),
+    /// Send [`Command::SaveCurve`](crate::devices::Command::SaveCurve) to the device worker.
+    SaveCurve(DeviceKey, Equalizer),
     /// Send
     /// [`Command::SetStoredKeysInView`](crate::devices::Command::SetStoredKeysInView) with
     /// [`stored_keys_in_view`] to the device worker once more: what could not be read is then
@@ -872,6 +876,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::ChangeKeyPair(device, change) => change_key_pair(model, device, change),
         Msg::MacroTaskOver(device) => macro_task_over(model, device),
         Msg::Restore(device, task) => Effect::Restore(device, task),
+        Msg::SaveCurve(device, equalizer) => Effect::SaveCurve(device, equalizer),
         Msg::ApplyFailed(failure) => apply_failed(model, failure),
         Msg::FailureOver(failure) => failure_over(model, failure),
         Msg::SaveFailed(failure) => save_failed(model, failure),
@@ -2056,7 +2061,8 @@ fn undo_setting(model: &mut Model, device: DeviceKey) -> Effect {
 }
 
 /// Tells whether `setting`, "Custom" of an equalizer, changes what the page of
-/// `device` shows, or the headset has only a part of the curve, and one is saved.
+/// `device` shows, or the headset has only a part of the curve or a changed preset, and one
+/// is saved.
 fn brings_curve_back(model: &Model, device: DeviceKey, setting: Setting) -> bool {
     let mut views = model.device_views.iter();
     views.find(|view| view.key == device).is_some_and(|view| {
@@ -2064,8 +2070,10 @@ fn brings_curve_back(model: &Model, device: DeviceKey, setting: Setting) -> bool
         let Some(equalizer) = equalizer_of_custom(setting) else {
             return false;
         };
-        // A curve that the headset has only in part can be sent again.
-        let shown = if view.unfinished_curves.contains(&equalizer) {
+        // It reports "Custom" then too, but the curve can be sent.
+        let is_other = view.unfinished_curves.contains(&equalizer)
+            || view.changed_presets.contains(&equalizer);
+        let shown = if is_other {
             asked
         } else {
             headset_page::shown_settings(view, &asked)
@@ -3741,7 +3749,7 @@ fn language_picker(current: Language) -> Element<Msg> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use mygearpanel_core::{Band, ControlCapabilities, DeviceParts, Equalizer, Gain, GamePreset};
+    use mygearpanel_core::{Band, ControlCapabilities, DeviceParts, Gain, GamePreset};
     use mygearpanel_ui::canvas::DrawCall;
     use mygearpanel_ui::{RecordingCanvas, Theme};
 
@@ -4205,6 +4213,7 @@ mod tests {
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
+            changed_presets: Vec::new(),
             restarts: false,
             layout: None,
             parts: DeviceParts::default(),
@@ -4340,6 +4349,7 @@ mod tests {
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
+            changed_presets: Vec::new(),
             restarts: false,
             layout: None,
             parts: DeviceParts::default(),
@@ -4473,6 +4483,7 @@ mod tests {
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
+            changed_presets: Vec::new(),
             restarts: false,
             layout: None,
             parts: DeviceParts::default(),
@@ -4573,6 +4584,7 @@ mod tests {
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
+            changed_presets: Vec::new(),
             restarts: false,
             layout: None,
             parts: DeviceParts::default(),
@@ -5156,6 +5168,49 @@ mod tests {
         update(&mut model, Msg::DevicesChanged(vec![partly]));
         assert_ne!(choose(&mut model), Effect::None);
         assert_eq!(choose(&mut model), Effect::None);
+    }
+
+    /// Returns a model with the sample headset with changed presets on `tab`.
+    fn model_with_changed_presets(tab: DeviceTab) -> (Model, DeviceView) {
+        let headset = crate::sample::devices_in(SampleState::HeadsetChangedPreset).remove(0);
+        let mut model = model_with(headset.clone());
+        let tabs = tabs_of(&headset);
+        model.selected_tab = tabs.iter().position(|&shown| shown == tab).unwrap();
+        (model, headset)
+    }
+
+    #[test]
+    fn custom_is_sent_from_a_changed_preset_and_selected_at_once() {
+        let (mut model, headset) = model_with_changed_presets(DeviceTab::Sound);
+        let custom = Setting::Headset(HeadsetSetting::GamePreset(GamePreset::Custom));
+        let strings = model.strings();
+        // Between the cups of the drawing.
+        assert!(content_texts(&model).contains(&strings.preset_not_saved.to_owned()));
+
+        let effect = update(&mut model, Msg::ApplySetting(headset.key, custom));
+
+        assert_eq!(effect, Effect::ApplySetting(headset.key, custom));
+        assert!(!content_texts(&model).contains(&strings.preset_not_saved.to_owned()));
+        let save = Msg::SaveCurve(headset.key, Equalizer::Game);
+        assert!(!messages(&model).contains(&save));
+        let again = update(&mut model, Msg::ApplySetting(headset.key, custom));
+        assert_eq!(again, Effect::None);
+    }
+
+    #[test]
+    fn save_as_custom_asks_the_worker_for_its_own_equalizer() {
+        for (tab, equalizer) in [
+            (DeviceTab::Sound, Equalizer::Game),
+            (DeviceTab::Microphone, Equalizer::Mic),
+        ] {
+            let (mut model, headset) = model_with_changed_presets(tab);
+            let save = Msg::SaveCurve(headset.key, equalizer);
+            assert!(messages(&model).contains(&save), "{tab:?}");
+
+            let effect = update(&mut model, save);
+
+            assert_eq!(effect, Effect::SaveCurve(headset.key, equalizer));
+        }
     }
 
     #[test]
@@ -6724,6 +6779,7 @@ mod tests {
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
+            changed_presets: Vec::new(),
             restarts: false,
             layout: None,
             parts: DeviceParts::default(),
@@ -6793,6 +6849,7 @@ mod tests {
             takes_settings: true,
             custom_curves: Vec::new(),
             unfinished_curves: Vec::new(),
+            changed_presets: Vec::new(),
             restarts: false,
             layout: None,
             parts: DeviceParts::default(),

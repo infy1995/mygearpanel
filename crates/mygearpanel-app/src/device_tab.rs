@@ -40,8 +40,8 @@ pub(crate) struct DeviceTabState {
     pub is_controlled: Option<bool>,
     /// When it sleeps, if that is known.
     pub sleep: Option<SleepState>,
-    /// The settings of a headset.
-    pub headset: Vec<HeadsetSetting>,
+    /// The settings asked of a headset that it has not reported yet.
+    pub asked_of_headset: Vec<HeadsetSetting>,
     /// How it is connected, or why it is not.
     pub connection: &'static str,
     /// The explanation that is open.
@@ -51,7 +51,7 @@ pub(crate) struct DeviceTabState {
 /// Returns the tab of `view` with the settings of the device itself.
 pub(crate) fn device_tab(
     view: &DeviceView,
-    state: DeviceTabState,
+    state: &DeviceTabState,
     strings: &Strings,
 ) -> TabContent {
     let help = state.help;
@@ -65,7 +65,7 @@ pub(crate) fn device_tab(
             .sleep
             .map(|sleep| sleep_group(view, sleep, enabled, help, strings)),
     ];
-    let headset = headset_page::device_groups(view, state.headset, help, strings);
+    let headset = headset_page::device_groups(view, &state.asked_of_headset, help, strings);
     let backup = restore_group(view, help, strings);
     let is_controlled = state.is_controlled == Some(true);
     let firmware = firmware_group(view, state.connection, is_controlled, strings);

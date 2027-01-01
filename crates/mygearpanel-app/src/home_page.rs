@@ -145,8 +145,7 @@ fn control(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
         }
         DeviceKind::Headset => {
             let asked = asked_of_headset(model, view.key);
-            let settings = headset_page::shown_settings(view, &asked);
-            let page = headset_page::Page::new(view, settings, None, model.strings());
+            let page = headset_page::Page::new(view, &asked, None, model.strings());
             let switch = page.noise_cancellation_switch();
             let switch = switch.or_else(|| page.volume_limiter_switch());
             switch.map(Element::from)

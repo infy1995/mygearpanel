@@ -430,7 +430,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub(super) fn waits_for_macros(&self, key: DeviceKey, change: &Change) -> bool {
         let is_about_keys = match change {
             Change::KeyPair(_) | Change::StoredKey(_) | Change::Macros(_) => true,
-            Change::Setting(_) | Change::KeyColors(_) => false,
+            Change::Setting(_) | Change::KeyColors(_) | Change::SaveCurve(_) => false,
         };
         is_about_keys && self.is_changing_macros(key)
     }

@@ -569,6 +569,9 @@ fn handle_effect(
         Effect::Restore(device, task) => {
             background.send(Command::Restore { device, task });
         }
+        Effect::SaveCurve(device, equalizer) => {
+            background.send(Command::SaveCurve(device, equalizer));
+        }
         Effect::ReadStoredKeysAgain => {
             let shown = mygearpanel_app::app::stored_keys_in_view(model);
             background.send(Command::SetStoredKeysInView(shown));
