@@ -19,8 +19,8 @@ look comes from the layout and the palette, not from decoration:
 - the name of the device, its drawing and its tabs, which stay, and one panel on a slightly lighter
   surface with one column of groups, each under its semibold title; only the panel scrolls;
 - all devices at once on "Desk": large drawings on the window, each with one setting, no cards;
-- Settings: one column of groups on the window; the page without a device: one column of
-  borderless cards;
+- Settings: one column of groups on the window; the page without a device: one drawing and
+  what to do, in the middle of the window, no cards;
 - the values of a choice joined into one control; tabs glued to the panel whose content
   they switch;
 - neutral surfaces and controls, with a nearly white accent for what is chosen.
@@ -43,7 +43,7 @@ control has in which state is in [States](#states).
 | Purpose | Token | Use for |
 | ------- | ----- | ------- |
 | Surfaces | `background` | the window, also behind the bar with the devices: the two are one, without a line between them |
-| | `surface`, `surface_hover` | the panel with the options of a device and the open tab, the card of the page without a device, and a clickable card under the mouse. No card lies on a panel or on another card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
+| | `surface`, `surface_hover` | the panel with the options of a device and the open tab, and a `Card`, also a clickable one under the mouse. No card lies on a panel or on another card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | | `drawing_ground` | the body of a drawing of a device, darker than the window, with a `line` outline; what a drawing leaves free between and beside its parts |
 | | `drawing_shell`, `drawing_raised` | `drawing_shell` also: the ground around a drawing that is one button, under the mouse; a drawing made of shapes (`ShapeMap`): the shell of the device below, where nothing is clicked; the light end of what carries the rest (`Frame`) and of a small button that cannot be set (`Quiet`) |
 | Controls | `control`, `control_hover`, `control_pressed` | what the user operates on the panel, a card or the window. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
@@ -152,7 +152,7 @@ it keeps the family, and is measured and painted in it.
 
 | Role | Where |
 | ---- | ----- |
-| `PageTitle` | the title in the head of a page: the device name, "Settings", "Desk" |
+| `PageTitle` | the title in the head of a page: the device name, "Settings", "Desk"; what the page without a device says |
 | `SectionTitle` | the semibold title of a group or a card (body size) |
 | `Heading` | what the picked key does, at the top of its group |
 | `Body` | normal text and values |
@@ -306,8 +306,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   and reaches the lower edge of the window; inside it are `panel_top`, `spacing.xl` at the
   sides and `panel_end`.
 - **The page with all devices** ("Desk", `home_page.rs`) opens at the start when several
-  devices are found, and when the device whose page is open leaves several others; no other
-  arrival changes the page. Each device has its drawing and the setting that is changed most:
+  devices are found ([ARCHITECTURE.md](ARCHITECTURE.md) says when). Each device has its drawing
+  and the setting that is changed most:
   the DPI presets of a mouse, noise cancellation of a headset or else its volume limiter, the
   brightness of a keyboard. One without it has no other in its place. A device that is away
   has its drawing off and the last value disabled. A failed change switches nothing off: it is in
@@ -354,14 +354,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   receiver is missing, or the settings cannot be changed on Bluetooth. It takes one line in the
   smallest window, so the first control stays in view: what is wrong and what helps.
 - **Wide windows**: the content stops growing and stands in the middle of the room beside the
-  bar; what is beside it stays empty. A page without a device stops at `content_max_width`
-  (`Element::content_width`), a device by the rules of its workbench.
+  bar; what is beside it stays empty. A device stops by the rules of its workbench.
 - **Settings**: groups (`Group` in `Groups`) on `background`, without a panel, in a column
   `settings_width` wide with `spacing.m` before them and `spacing.xl` after, so 564 inside;
   `spacing.xs` above them and `spacing.xl` below. The head and the groups stand at the left
   while the room beside the bar is at most `settings_start_up_to` wide, and in the middle of a
   wider one (`Element::content_at_start`).
-- **Cards** (`Card`): on a page without a device alone, one column, all as wide as the content.
+- **The page without a device**: a plug (`PlugPicture`), what to do, a hint and the button
+  that opens the list of devices, centred, without a card. While the search runs, its text stands
+  where the title will, and there is no hint and no button; nothing moves when it ends.
+- **Cards** (`Card`): only as the parts of another widget (`StatTile`); no page has one.
 - **Inside a group or a card**: the title (with the unit, "Polling rate (Hz)"), the
   controls. A choice goes *below* its name, or beside it (`named_row`) in a group with
   several of them. A `Switch` has its

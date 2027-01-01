@@ -15,9 +15,9 @@ use mygearpanel_ui::widget::{
     DrawingButton, EDGE_LIGHTS_BODY_MARGIN, Equalizer, GradientBar, GradientStop, Group, Groups,
     HelpButton, HexField, KEYS_BODY_MARGIN, KeyCaps, Label, LevelChart, LevelLine, LevelPoint,
     MapPart, MapSign, Menu, MenuItem, NavItem, Note, Outline, PageHead, PartMap, PartTone,
-    PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Shape, ShapeLook, ShapeMap, Sidebar,
-    StatTile, Steps, Surface, SurfaceTone, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar,
-    TimeLine, Toggles,
+    PictureKind, PixelScreen, PlugPicture, ProgressBar, Readout, RingGauge, Shape, ShapeLook,
+    ShapeMap, Sidebar, StatTile, Steps, Surface, SurfaceTone, Switch, Tabs, TextField, Tile,
+    TileMap, Tiles, TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, DeskItem, Element, Glyph, Hsv, Length, Point, Rect, ScanCode, Size, Space, Step,
@@ -286,7 +286,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         strings.gallery_subtitle,
         vec![
             section("Sidebar, NavItem", devices(gallery, strings)),
-            section("DevicePicture", device_pictures()),
+            section("DevicePicture, PlugPicture", device_pictures()),
             section("Tabs", Tabs::new(sample_tabs(strings), gallery.tab).into()),
             section("StatTile, ProgressBar", stat_tiles(gallery, strings)),
             section("BatteryBadge", battery_badges()),
@@ -389,7 +389,8 @@ fn device_pictures() -> Element<Msg> {
         PictureKind::Headset,
     ];
     let pictures = kinds.map(|kind| DevicePicture::new(kind).into());
-    Element::row(pictures.into()).spacing(Space::L)
+    let plug = std::iter::once(PlugPicture.into());
+    Element::row(pictures.into_iter().chain(plug).collect()).spacing(Space::L)
 }
 
 fn stat_tiles(gallery: &Gallery, strings: &Strings) -> Element<Msg> {

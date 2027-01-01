@@ -41,11 +41,9 @@ pub struct Strings {
     /// In the hint of a headset in the bar at the left, where a sign has no word:
     /// "Microphone muted".
     pub microphone_is_muted: &'static str,
-    /// First line of the card shown when no device is connected: "No
-    /// supported devices found."
-    pub no_devices: &'static str,
-    /// Second line of that card, telling the user what to do: "Plug in a
-    /// supported mouse, keyboard or headset; it shows up here."
+    /// Title of the page without a device.
+    pub connect_device: &'static str,
+    /// Line below it: "A supported mouse, keyboard or headset shows up here by itself."
     pub no_devices_hint: &'static str,
     /// Button below it that opens the list of them in the browser: "Supported devices".
     pub supported_devices: &'static str,

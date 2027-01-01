@@ -419,6 +419,14 @@ tab or setting are in [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md). Read it and
   "Custom" when active); never hardcode a preset list in the page. Code in the
   app is needed only for a function that no device had before.
 
+The device also stands on the page with all devices (`home_page.rs`). A new model of a
+known kind needs nothing there: its drawing comes from its parts or its layout (a keyboard
+with an unknown layout gets a glyph), its name from `short_name`, and its one control from
+what it reports ([DESIGN.md](DESIGN.md#layout-and-spacing) lists which setting of which
+kind). A new kind of device needs its place in the order, a drawing without anything to
+click (`home_page::drawing`), the width that its control needs (`DeskItem`) and its control
+or none (`home_page::control`).
+
 Some elements in [the table](BUILDING_A_PAGE.md#elements) serve only one device so
 far. When yours is the second one and something in the way is tied to the first,
 move it to the shared place in its own `refactor:` commit first, then add your

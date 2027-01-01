@@ -283,7 +283,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 117] = [
+    pub const ALL: [Self; 119] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -398,7 +398,9 @@ impl SampleState {
         Self::KeyboardBackup(BackupSample::Restored),
         Self::KeyboardBackup(BackupSample::Failed),
         Self::Bar(BarSample::One),
+        Self::Bar(BarSample::Two),
         Self::Bar(BarSample::Four),
+        Self::Bar(BarSample::Six),
         Self::Bar(BarSample::Ten),
         Self::Bar(BarSample::AllStates),
     ];
@@ -1822,6 +1824,22 @@ mod tests {
     #[test]
     fn devices_in_connected_is_the_sample_devices() {
         assert_eq!(devices_in(SampleState::Connected), sample_devices());
+    }
+
+    #[test]
+    fn devices_of_six_are_three_keyboards_two_mice_and_a_muted_headset() {
+        let devices = devices_in(SampleState::Bar(BarSample::Six));
+
+        let of = |kind| devices.iter().filter(move |it| it.info.kind == kind);
+        assert_eq!(of(DeviceKind::Keyboard).count(), 3);
+        assert_eq!(of(DeviceKind::Mouse).count(), 2);
+        let away = of(DeviceKind::Mouse).filter(|it| it.connection.is_none());
+        assert_eq!(away.count(), 1);
+        let muted = Setting::Headset(HeadsetSetting::MicMuted(true));
+        assert!(of(DeviceKind::Headset).all(|it| it.settings.contains(&muted)));
+        let keys: Vec<_> = devices.iter().map(|it| it.key).collect();
+        assert!((0..keys.len()).all(|at| !keys[..at].contains(&keys[at])));
+        assert_eq!(devices.len(), 6);
     }
 
     #[test]

@@ -23,7 +23,8 @@ The page with all devices (`Page::Home`, "Desk") is built by `home_page.rs`. Eve
 belongs to the device that it stands at: use nothing there that acts on the selected device
 (`Msg::SelectTab`, `Selection`, `controlled_lights`), and read nothing from a device for it
 (its lights stand still). The setting of a kind of device there comes from
-`home_page::control`; a device without one shows none.
+`home_page::control`; a device without one shows none. Use `Element::desk` only to show
+several devices at once; one device has its page (`Element::workbench`).
 
 | Part | Built by |
 | ---- | -------- |
@@ -172,7 +173,7 @@ inside is in its doc comment.
 | ---- | --- | ---------- |
 | a group of related controls of a device | `Group` with a title, which lies on the panel without a surface; its explanation with `Group::help` (`with_help`), a switch as its title with `Group::switch`, a text at the right end with `Group::note`. `device_page.rs` puts them into `Groups`, which knows how far apart they stand; a banner above them is `Banner::in_panel` | `mouse_page.rs`, `setting_rows.rs`, `device_page.rs`, `gallery.rs` |
 | a group of related controls on the settings | `Group` with a title, in `Groups` | `app.rs` |
-| what a page without a device says | `Card` | `empty_devices_card` in `app.rs` |
+| what a page without a device says | `PlugPicture` above `Label`s and a `Button`, centred | `empty_devices` in `app.rs` |
 | a text | `Label` with a `TextRole` ([DESIGN.md](DESIGN.md#typography)) | `setting_rows.rs` |
 | a glyph next to text | `Icon` | `setting_rows.rs` |
 | a control after its name | `named_row`, `slider_row`: a control that does not fit beside its name stands below it (`Element::named`) | `setting_rows.rs` |
@@ -229,6 +230,7 @@ inside is in its doc comment.
 | moving between all devices, one device and Settings | `NavItem` in the `Sidebar` | `app.rs` |
 | several devices at once, each with its drawing and one control | `Element::desk`, with a `DeskItem` for what each drawing needs. The drawing is one `DrawingButton` that opens the device, made without messages of its own; below it `DeviceLine` (the name and the `BarState` that the bar shows) and the control, disabled while it cannot be changed | `home_page.rs`, `gallery.rs` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text | `app.rs` |
+| a rounded panel around the parts of another widget | `Card`; no page has one of its own | `gallery.rs` |
 | a problem that concerns the whole app or a device | `Banner`, with a way to dismiss it. It stands where [Frame of a page](#frame-of-a-page) says. A failure of a device shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices, on the one with all of them and on the page without devices | `device_page.rs` |
 | why the settings cannot be changed now | `Banner::warning`, or the calm `Banner::note` for what is usual (a keyboard on Bluetooth, or one that does not tell its color); one short line. What happens many times a day (a wireless keyboard sleeps, a headset is off) stands in the head in place of a notice: `PageHead::state` with its `shorter` forms, and the whole reason behind `PageHead::help` | `device_page.rs`, `stored_light_page.rs` |
 | something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on | `stored_light_page.rs` |
@@ -249,7 +251,7 @@ A page shows every state that its device can be in. None of them hides the page.
 | a file is damaged or was not saved | a banner with "Dismiss" | `device_page::banners` | `keyboard-messages` (with a failure) |
 | a value is not known | nothing is chosen, or the row or group is left out; never a made-up value | the group | `keyboard-light-unknown` |
 | not supported | the group or tab is left out | `has_tab` in `device_tabs.rs`, the group | `headset-simple` |
-| no device, or the search runs | the head "Desk" and one card | `empty_devices_card` in `app.rs` | - |
+| no device, or the search runs | the head "Desk", a plug and what to do, or that it searches, at the same place | `empty_devices` in `app.rs` | `no-devices` |
 
 ## Do and do not
 

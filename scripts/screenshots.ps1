@@ -1,7 +1,8 @@
 # Renders the main page, the main page with sample devices (`--sample-devices`,
 # no hardware needed: the mouse connected, with a low battery, charging, not
-# connected, `several` devices, and every tab of a headset), the page with all
-# devices, the settings page
+# connected, `several` devices, and every tab of a headset), the page without
+# devices, the page with all devices (two, three, six and every state), the settings
+# page
 # and the widget gallery in every language to PNG files with
 # `mygearpanel-app --screenshot`, so the look can be
 # reviewed without opening a window. CI uploads them as the "screenshots"
@@ -35,7 +36,10 @@ $pages = [ordered]@{
     'mouse-charging' = @('--sample-devices', 'charging')
     'mouse-not-connected' = @('--sample-devices', 'not-connected')
     several = @('--sample-devices', 'several')
-    desk = @('--sample-devices', 'bar-4', '--desk')
+    'no-devices' = @('--sample-devices', 'no-devices')
+    'desk-2' = @('--sample-devices', 'bar-2', '--desk')
+    'desk-3' = @('--sample-devices', 'several', '--desk')
+    'desk-6' = @('--sample-devices', 'bar-6', '--desk')
     'desk-all-states' = @('--sample-devices', 'bar-all-states', '--desk')
     failure = @('--sample-devices', 'failure')
     'bar-10' = @('--sample-devices', 'bar-10')
