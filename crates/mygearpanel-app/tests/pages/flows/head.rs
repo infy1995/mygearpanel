@@ -348,11 +348,11 @@ fn page_without_devices_has_a_head_and_the_messages_below_it() {
         });
         texts.collect::<Vec<_>>()
     };
-    assert_eq!(title(&app), [strings.devices]);
+    assert_eq!(title(&app), [strings.desk]);
 
     app.worker(Msg::SaveFailed(SaveFailure::NoLocation));
 
-    assert_eq!(title(&app), [strings.devices]);
+    assert_eq!(title(&app), [strings.desk]);
     let dismiss = sender(&app, &Msg::DismissProblem);
     assert!(HEAD < dismiss.y && dismiss.bottom() < first_surface(&app).y);
 

@@ -18,6 +18,7 @@ look comes from the layout and the palette, not from decoration:
 - a narrow bar with the devices on the left, Settings pinned at its bottom;
 - the name of the device, its drawing and its tabs, which stay, and one panel on a slightly lighter
   surface with one column of groups, each under its semibold title; only the panel scrolls;
+- all devices at once on "Desk": large drawings on the window, each with one setting, no cards;
 - Settings: one column of groups on the window; the page without a device: one column of
   borderless cards;
 - the values of a choice joined into one control; tabs glued to the panel whose content
@@ -151,7 +152,7 @@ it keeps the family, and is measured and painted in it.
 
 | Role | Where |
 | ---- | ----- |
-| `PageTitle` | the title in the head of a page: the device name, "Settings", "Devices" |
+| `PageTitle` | the title in the head of a page: the device name, "Settings", "Desk" |
 | `SectionTitle` | the semibold title of a group or a card (body size) |
 | `Heading` | what the picked key does, at the top of its group |
 | `Body` | normal text and values |
@@ -176,7 +177,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   layer, so the key and what it does are in view after every pick. A choice, another size of
   the window and a message that changes none of these leave the page where it is
   (`Element::scroll_name`).
-- **Head of a page**: the name of the device, "Settings" or "Devices" (`PageHead`), one
+- **Head of a page**: the name of the device, "Settings" or "Desk" (`PageHead`), one
   line `head_height` high that stays in view while the page scrolls below it.
   On the page of a device it is a part of the workbench (see below); on another one it
   begins in line with the content below it and ends with it (`Element::under_head`; in the
@@ -254,8 +255,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   The bar is roomy, or tight in a low window (`nav_margin_tight`, `nav_gap_tight`,
   `nav_padding_tight`, no gap below the picture). Only where it does not fit tight
   either the list scrolls, while Settings stays in place; the chosen device is kept in view.
-  Without devices the list has the item "Devices" ("Searching" at the start), which
-  leads back to the main page.
+  The first item, "Desk" with a house, leads to the page with all devices and is always there,
+  also without devices, so nothing moves when one comes.
 - **Device page**: the head, the drawing of the device, the tabs and the panel with the options
   ([parts](BUILDING_A_PAGE.md#frame-of-a-page)). The state beside the name is the
   level of the battery, or the connection where there is no battery ("not
@@ -304,6 +305,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the tabs begin as far from the edge of the panel. The panel is `surface` without a radius
   and reaches the lower edge of the window; inside it are `panel_top`, `spacing.xl` at the
   sides and `panel_end`.
+- **The page with all devices** ("Desk", `home_page.rs`) opens at the start when several
+  devices are found, and when the device whose page is open leaves several others; no other
+  arrival changes the page. Each device has its drawing and the setting that is changed most:
+  the DPI presets of a mouse, noise cancellation of a headset or else its volume limiter, the
+  brightness of a keyboard. One without it has no other in its place. A device that is away
+  has its drawing off and the last value disabled. A failed change switches nothing off: it is in
+  the words of the bar, and the page of the device says more. Keyboards come first, then mice,
+  then headsets, each kind in the order of the bar. A keyboard with an unknown layout has a large
+  glyph on an empty body. Escape in the settings goes back to the page they were opened
+  from. "Undo" stands at the end of the head, as on the page of a device.
 - **Several devices at once** (`Element::desk`): the drawings of all devices have one height,
   the largest with which they fit in one row, or in rows of keyboards and of everything else;
   where both are equally large, one row. `desk` in `arrange.rs` holds the limits. Below the

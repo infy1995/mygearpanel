@@ -9,14 +9,14 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Badge, Banner, Button, Group, Groups, PageHead, Tabs};
+use mygearpanel_ui::widget::{Badge, Banner, Button, Group, Groups, PageHead, PartMap, Tabs};
 use mygearpanel_ui::{Align, Element, Glyph, Length, Replay, Space};
 
 use crate::app::{
-    DeviceSummary, DeviceTab, HelpTopic, Model, Msg, ShownFailure, asked_of_headset, bar_number,
-    controlled_lights, device_line, failure_message, has_low_battery, is_in_use, is_left_alone,
-    last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs, shown_keys,
-    shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep, shown_stored_light,
+    DeviceSummary, DeviceTab, HelpTopic, Model, Msg, Page, ShownFailure, asked_of_headset,
+    bar_number, controlled_lights, device_line, failure_message, has_low_battery, is_in_use,
+    is_left_alone, last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs,
+    shown_keys, shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep, shown_stored_light,
     shown_works, vendor_app_texts,
 };
 use crate::battery_page::{self, BatteryState};
@@ -159,7 +159,8 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     if let Some(view) = view
         && view.supported.iter().any(|&kind| has_undo(kind))
     {
-        end.push(undo_button(model, view));
+        let undo = undo_text(model, view).map(|text| (view.key, text));
+        end.push(undo_button(undo));
     }
     if let Some(view) = view
         && let Some(profiles) = profiles_of(model, view)
@@ -187,28 +188,30 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     Element::from(head).key(&device.ids)
 }
 
-/// Returns the button that gives the setting of `view` changed last its old value back. Without
-/// one only its place is there, so nothing moves when it comes or goes.
-fn undo_button(model: &Model, view: &DeviceView) -> Element<Msg> {
+/// Returns what the step back of the setting of `view` changed last says, if there is one.
+pub(crate) fn undo_text(model: &Model, view: &DeviceView) -> Option<String> {
+    back_to(view, undoable(model, view)?, model.strings())
+}
+
+/// Returns the button that gives the setting of a device changed last its old value back, with
+/// its hint. Without `undo` only its place is there, so nothing moves when it comes or goes.
+pub(crate) fn undo_button(undo: Option<(DeviceKey, String)>) -> Element<Msg> {
     let button = Button::square(Glyph::UNDO);
-    let before = undoable(model, view);
-    match before.and_then(|before| back_to(view, before, model.strings())) {
-        Some(text) => button
-            .hint(text)
-            .on_click(Msg::UndoSetting(view.key))
-            .into(),
+    match undo {
+        Some((device, text)) => button.hint(text).on_click(Msg::UndoSetting(device)).into(),
         None => Element::from(button).only_place(),
     }
 }
 
 /// Returns the profiles of the keyboard `view`, if MyGearPanel can control it.
-fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlProfiles> {
+pub(crate) fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlProfiles> {
     let can_control = view.control.is_some();
     can_control.then(|| model.preferences.control_profiles(view.key))
 }
 
-/// Returns the messages above the options of the selected device, or above the group that no
-/// device was found, each as `place` puts it there.
+/// Returns the messages above the options of the selected device, above all devices or above
+/// the group that no device was found, each as `place` puts it there. What concerns one device
+/// of the list is said on its page alone; the line of the device with its state tells of it.
 pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> Vec<Element<Msg>> {
     let strings = model.strings();
     let apps = vendor_app_texts(model).into_iter();
@@ -233,11 +236,17 @@ pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> 
     banners
 }
 
+/// Returns whether the page shows all devices, and there are some.
+pub(crate) fn shows_all_devices(model: &Model) -> bool {
+    model.page == Page::Home && !model.device_views.is_empty()
+}
+
 /// Returns the messages about failures on the page of the selected device: its own, and
-/// those of devices that are not in the list.
+/// those of devices that are not in the list. The page with all devices has the latter alone.
 fn failure_banners(model: &Model) -> impl Iterator<Item = (DeviceKey, Banner<Msg>)> {
     let strings = model.strings();
     let selected = model.device_views.get(model.selected_device);
+    let selected = selected.filter(|_| !shows_all_devices(model));
     let selected = selected.map(|view| view.key);
     let shows = move |shown: &&ShownFailure| {
         let device = shown.failure.device;
@@ -492,18 +501,18 @@ fn still_drawing(
 ) -> Option<Drawing> {
     match view.info.kind {
         DeviceKind::Mouse => Some(mouse_page::drawing(model, view)),
-        DeviceKind::Keyboard => still_lights(model, view, profiles),
+        DeviceKind::Keyboard => still_map(model, view, profiles).map(plain_drawing),
         DeviceKind::Headset => Some(headset_page::drawing(model, view)),
     }
 }
 
 /// Returns the drawing of the keyboard `view` with its lights standing still, on which nothing
 /// can be picked. `None` if its layout is not known.
-fn still_lights(
+pub(crate) fn still_map(
     model: &Model,
     view: &DeviceView,
     profiles: Option<&ControlProfiles>,
-) -> Option<Drawing> {
+) -> Option<PartMap> {
     let layout = view.layout?;
     let frame = if let Some(effects) = stored_light_page::stored_effects(view) {
         stored_light_page::still_frame(layout, effects, &stored_state(model, view))
@@ -511,8 +520,13 @@ fn still_lights(
         let control = profiles.map(ControlProfiles::current);
         keyboard_page::still_frame(layout, shown_lighting(model, view), control.as_ref())
     };
-    let map = lights_map(layout, frame.as_ref(), &BTreeSet::new(), model.strings());
-    Some(plain_drawing(map))
+    let nothing = BTreeSet::new();
+    Some(lights_map(
+        layout,
+        frame.as_ref(),
+        &nothing,
+        model.strings(),
+    ))
 }
 
 /// Returns what the tab `active` of `view` hands over.

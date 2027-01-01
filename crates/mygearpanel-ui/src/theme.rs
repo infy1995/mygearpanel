@@ -213,6 +213,8 @@ impl Glyph {
     pub const REFRESH: Self = Self('\u{E72C}');
     /// A download arrow, for updates.
     pub const DOWNLOAD: Self = Self('\u{E896}');
+    /// A house, for the start page.
+    pub const HOME: Self = Self('\u{E80F}');
     /// A gear, for settings.
     pub const SETTINGS: Self = Self('\u{E713}');
     /// An "i" in a circle, for information.

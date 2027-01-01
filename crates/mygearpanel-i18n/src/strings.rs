@@ -12,10 +12,11 @@
 pub struct Strings {
     // Main page.
     /// The item in the bar at the left while no device is connected, at most 76 DIP wide:
-    /// "Devices".
-    pub devices: &'static str,
-    /// The same item while the devices are looked for at start: "Searching".
-    pub searching: &'static str,
+    /// The page with all devices, first in the bar at the left, at most 76 DIP wide there, and
+    /// in its head: "Desk".
+    pub desk: &'static str,
+    /// Hint of the drawing of a device on that page, which a click opens: "Open K100 RGB".
+    pub open_device: fn(&str) -> String,
     /// A mouse in the bar at the left when its model has no short name, at most 76 DIP wide:
     /// "Mouse".
     pub mouse: &'static str,

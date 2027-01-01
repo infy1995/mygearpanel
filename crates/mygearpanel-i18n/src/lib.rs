@@ -17,7 +17,7 @@
 //! let language = Language::from_tag("pl-PL").unwrap_or_default();
 //!
 //! assert_eq!(language, Language::Polish);
-//! assert_eq!(language.strings().devices, "Urządzenia");
+//! assert_eq!(language.strings().desk, "Biurko");
 //! ```
 
 #![forbid(unsafe_code)]
@@ -598,8 +598,7 @@ mod tests {
     fn strings_pl_and_en_have_texts_of_the_bar() {
         assert_translated(|strings| {
             vec![
-                strings.devices,
-                strings.searching,
+                strings.desk,
                 strings.mouse,
                 strings.keyboard,
                 strings.headset,
@@ -613,6 +612,7 @@ mod tests {
             ]
         });
         let [english, polish] = [Language::English, Language::Polish].map(Language::strings);
+        assert_ne!((english.open_device)("K100"), (polish.open_device)("K100"));
         assert_ne!(
             (english.low_battery_badge)(15),
             (polish.low_battery_badge)(15)

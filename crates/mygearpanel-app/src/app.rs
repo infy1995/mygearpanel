@@ -18,9 +18,9 @@ use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    BarState, BarTone, BatteryBadge, Button, Card, Choices, DevicePicture, Group, Groups, Icon,
-    IconTone, Label, MapPick, NavItem, PageHead, Picking, PictureKind, ProgressBar, Sidebar,
-    Switch, is_low,
+    BarState, BarTone, BatteryBadge, Button, Card, Choices, DeviceLine, DevicePicture, Group,
+    Groups, Icon, IconTone, Label, MapPick, NavItem, PageHead, Picking, PictureKind, ProgressBar,
+    Sidebar, Switch, is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole};
 
@@ -46,6 +46,7 @@ use crate::effects::{EffectKind, LightsPicture};
 use crate::effects_box::{EffectFilter, EffectsMsg};
 use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
+use crate::home_page;
 use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, KeyPress, code_of};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
@@ -90,9 +91,11 @@ pub const WINDOW_MIN_SIZE: Size = Size::new(880.0, 520.0);
 /// Which page the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Page {
-    /// The devices and their settings.
+    /// The selected device and its settings.
     #[default]
     Main,
+    /// All devices at once ("Desk" in the bar).
+    Home,
     /// Language, updates and app information (Settings in the bar).
     Settings,
     /// Every reusable widget with sample values (`--gallery`).
@@ -190,6 +193,8 @@ pub enum ProfileMenu {
 pub struct Model {
     /// The page shown.
     pub page: Page,
+    /// The page that the settings were opened from and go back to.
+    pub page_before_settings: Page,
     /// Whether the window is on the screen: not hidden and not minimized.
     pub window_visible: bool,
     /// Whether the window has the keyboard focus.
@@ -1222,6 +1227,9 @@ fn show_page(model: &mut Model, page: Page) -> Effect {
     if model.page != page {
         model.key_editor.choose(false);
         model.pair_pick.give_up();
+        if page == Page::Settings {
+            model.page_before_settings = model.page;
+        }
     }
     model.page = page;
     close_what_is_open(model);
@@ -1232,6 +1240,9 @@ fn show_page(model: &mut Model, page: Page) -> Effect {
 /// was selected.
 fn select_device(model: &mut Model, index: usize) {
     if index < model.devices.len() {
+        if model.page != Page::Main {
+            close_what_is_open(model);
+        }
         model.page = Page::Main;
         if model.selected_device != index {
             model.selected_device = index;
@@ -1522,6 +1533,8 @@ fn battery_badge(view: &DeviceView, battery: Battery) -> BatteryBadge {
 pub fn view(model: &Model) -> Element<Msg> {
     let page = match model.page {
         Page::Main => main_page(model),
+        Page::Home if model.device_views.is_empty() => no_devices_page(model),
+        Page::Home => beside_bar(model, home_page::view(model)),
         Page::Settings => settings_page(model),
         Page::Gallery => gallery::view(&model.gallery, model.strings()),
     };
@@ -1569,11 +1582,31 @@ const fn searching_devices(model: &mut Model) -> Effect {
     Effect::None
 }
 
+/// Goes from the page of a device to the one with all devices, if the new list `views` asks for
+/// it: the first one with several devices, or one without that device. The settings go back to
+/// such a page.
+fn follow_page(model: &mut Model, views: &[DeviceView]) {
+    let shown = model.device_views.get(model.selected_device);
+    let has_left = shown.is_some_and(|shown| views.iter().all(|view| view.key != shown.key));
+    let page = if model.page == Page::Settings {
+        &mut model.page_before_settings
+    } else {
+        &mut model.page
+    };
+    if *page == Page::Main && views.len() > 1 && (model.searching || has_left) {
+        *page = Page::Home;
+    }
+}
+
 /// Replaces the device list with `views`; the selection follows the device
 /// that was selected (and keeps its tab) to its new place, or goes to the
 /// first device that is no headset, and its first tab, when that device is
 /// gone. A headset that was the only device, switched off, gives way too once
 /// another device comes: it is listed as long as its transmitter is plugged in.
+///
+/// The page with all devices opens by itself in two cases alone: several devices are found at
+/// the start, and the one whose page is open leaves several others. A page that the user chose
+/// stays.
 ///
 /// Returns a notification when devices just ran low on battery: one for
 /// all of them, naming each with its level.
@@ -1590,6 +1623,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         })
         .map(|view| view.key);
     let open_tab = open_tab(model);
+    follow_page(model, &views);
     remember_names_of_leaving(model, &views);
     model.searching = false;
     model.devices = views
@@ -1604,7 +1638,14 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
             .position(|view| view.info.kind != DeviceKind::Headset)
             .unwrap_or(0);
         model.selected_tab = 0;
+        // The page with all devices offers the step back of any device that is still there.
+        let is_desk = model.page == Page::Home;
+        let undo = model.setting_undo.filter(|undo| {
+            let mut keys = views.iter().map(|view| view.key);
+            is_desk && keys.any(|key| key == undo.device())
+        });
         close_what_is_open(model);
+        model.setting_undo = undo;
         model.selection = Selection::default();
         model.lights_view = None;
         forget_color(model);
@@ -2724,8 +2765,9 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
         model.key_editor = KeyEditor::default();
         forget_color(model);
         close_help_of_lights(model);
-        model.setting_undo = None;
     }
+    let undo = model.setting_undo.filter(|undo| undo.device() != device);
+    model.setting_undo = undo;
     if model.recording.is_some_and(|(key, _)| key == device) {
         model.dropped_recording = model.recording;
     }
@@ -3350,6 +3392,17 @@ pub(crate) fn full_name(model: &Model, index: usize) -> String {
     bar_number(model, index).map_or_else(|| name.to_owned(), |number| format!("{name} ({number})"))
 }
 
+/// Returns the name of the device at `index` as in the bar, with its state beside it.
+pub(crate) fn bar_line(model: &Model, index: usize) -> DeviceLine {
+    let device = model.devices.get(index);
+    let name = device.map_or("", |device| bar_name(model, index, device));
+    let line = DeviceLine::new(name, bar_state(model, index));
+    match bar_number(model, index) {
+        Some(number) => line.number(number),
+        None => line,
+    }
+}
+
 /// Returns the item of the device at `index` in the bar.
 fn device_item(model: &Model, index: usize, device: &DeviceSummary) -> Element<Msg> {
     let mut item = NavItem::device(device_picture(device.kind), bar_name(model, index, device));
@@ -3371,26 +3424,22 @@ fn device_item(model: &Model, index: usize, device: &DeviceSummary) -> Element<M
     }
 }
 
-/// Returns the bar with the devices, and Settings below them.
+/// Returns the bar with the page of all devices, the devices, and Settings below them.
 fn sidebar(model: &Model) -> Element<Msg> {
     let strings = model.strings();
-    let devices = model.devices.iter().enumerate();
-    let mut items: Vec<Element<Msg>> = devices
-        .map(|(index, device)| device_item(model, index, device))
-        .collect();
-    if items.is_empty() {
-        let (glyph, name) = if model.searching {
-            (Glyph::REFRESH, strings.searching)
-        } else {
-            (Glyph::DEVICES, strings.devices)
-        };
-        // Clickable, so Settings can always lead back to the main page.
-        let item = NavItem::glyph(glyph, name)
-            .selected(model.page == Page::Main)
-            .on_click(Msg::ShowPage(Page::Main));
-        // The name changes when the search ends.
-        items.push(Element::from(item).key("no device"));
+    // Without devices their page says so too.
+    let is_desk =
+        model.page == Page::Home || (model.page == Page::Main && model.devices.is_empty());
+    let desk = NavItem::glyph(Glyph::HOME, strings.desk)
+        .selected(is_desk)
+        .on_click(Msg::ShowPage(Page::Home));
+    let mut desk = Element::from(desk);
+    if is_desk {
+        desk = desk.kept_in_view();
     }
+    let devices = model.devices.iter().enumerate();
+    let devices = devices.map(|(index, device)| device_item(model, index, device));
+    let items = std::iter::once(desk).chain(devices).collect();
     let settings = NavItem::glyph(Glyph::SETTINGS, strings.settings)
         .selected(model.page == Page::Settings)
         .on_click(Msg::ShowPage(Page::Settings));
@@ -3427,28 +3476,35 @@ pub(crate) fn shown_on_page(model: &Model) -> impl Hash + use<> {
 }
 
 /// Returns the messages about the running applications of vendors that concern the selected
-/// device.
+/// device. The page with all devices names those that may overwrite what is changed there; the
+/// devices of the others are left alone, and their states say so.
 pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
     let strings = model.strings();
     let mut texts = Vec::new();
     let selected = model.device_views.get(model.selected_device);
     for &app in &model.running_vendor_apps {
-        let show = match app {
+        let concerns = |view: Option<&DeviceView>| match app {
             VendorApp::LogitechGHub => {
                 let is_logitech = |view: &DeviceView| view.info.vendor_id == app.vendor_id();
                 // A headset is listed also when G HUB keeps the mouse away.
-                selected.is_none_or(|view| {
+                view.is_none_or(|view| {
                     is_logitech(view)
                         || (view.info.kind == DeviceKind::Headset
                             && !model.device_views.iter().any(is_logitech))
                 })
             }
-            VendorApp::SteelSeriesGg => selected.is_some_and(|view| {
+            VendorApp::SteelSeriesGg => view.is_some_and(|view| {
                 view.info.vendor_id == app.vendor_id() && view.info.kind == DeviceKind::Keyboard
             }),
             VendorApp::TurtleBeachSwarm | VendorApp::CorsairIcue => {
-                selected.is_some_and(|view| view.info.vendor_id == app.vendor_id())
+                view.is_some_and(|view| view.info.vendor_id == app.vendor_id())
             }
+        };
+        let show = if device_page::shows_all_devices(model) {
+            let mut views = model.device_views.iter();
+            !app.leaves_device_alone() && views.any(|view| concerns(Some(view)))
+        } else {
+            concerns(selected)
         };
         if show {
             let text = match app {
@@ -3463,21 +3519,26 @@ pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
     texts
 }
 
+/// Returns the page that says that there is no device.
+fn no_devices_page(model: &Model) -> Element<Msg> {
+    let mut cards = device_page::banners(model, Element::from);
+    cards.push(empty_devices_card(model));
+    let sections = Element::column(cards).spacing(Space::M);
+    // 24 below the card.
+    let page = scrolled(model, sections)
+        .spacing(Space::L)
+        .padding(Space::Xxl, Space::None)
+        .content_width(|theme| theme.metrics.content_max_width)
+        .under_head(PageHead::new(model.strings().desk).into());
+    beside_bar(model, page)
+}
+
+/// Returns the page of the selected device.
 fn main_page(model: &Model) -> Element<Msg> {
-    let page = if let Some(device) = model.devices.get(model.selected_device) {
-        beside_bar(model, device_page::view(model, device))
-    } else {
-        let mut cards = device_page::banners(model, Element::from);
-        cards.push(empty_devices_card(model));
-        let sections = Element::column(cards).spacing(Space::M);
-        // 24 below the card.
-        let page = scrolled(model, sections)
-            .spacing(Space::L)
-            .padding(Space::Xxl, Space::None)
-            .content_width(|theme| theme.metrics.content_max_width)
-            .under_head(PageHead::new(model.strings().devices).into());
-        beside_bar(model, page)
+    let Some(device) = model.devices.get(model.selected_device) else {
+        return no_devices_page(model);
     };
+    let page = beside_bar(model, device_page::view(model, device));
     let is_choosing = model.pair_pick.new_pair().is_some();
     if model.takes_color.is_some() {
         return page.on_escape(Msg::TakeColor(None));
@@ -3578,7 +3639,7 @@ fn settings_page(model: &Model) -> Element<Msg> {
         .content_width(|theme| theme.metrics.settings_width - 2.0 * theme.spacing.m)
         .content_at_start(|theme| theme.metrics.settings_start_up_to)
         .under_head(PageHead::new(strings.settings).into());
-    beside_bar(model, page).on_escape(Msg::ShowPage(Page::Main))
+    beside_bar(model, page).on_escape(Msg::ShowPage(model.page_before_settings))
 }
 
 fn empty_devices_card(model: &Model) -> Element<Msg> {
@@ -4103,7 +4164,8 @@ mod tests {
         let strings = model.strings();
         // Without a report of the worker the kind and the IDs, in the order of the list.
         let items = [strings.mouse, "046d:c547", strings.headset, "046d:c547"];
-        assert_eq!(texts[..5], [&items[..], &[strings.settings]].concat());
+        let items = [&[strings.desk], &items[..], &[strings.settings]].concat();
+        assert_eq!(texts[..6], items);
         assert!(!texts.contains(&"No supported devices found.".to_owned()));
     }
 
@@ -6538,23 +6600,18 @@ mod tests {
     }
 
     #[test]
-    fn view_without_devices_the_item_of_the_bar_leads_back_to_the_main_page() {
+    fn view_without_devices_the_first_item_of_the_bar_leads_to_the_desk() {
         for searching in [false, true] {
             let mut model = settings_model();
             model.searching = searching;
 
             let strings = model.strings();
-            let name = if searching {
-                strings.searching
-            } else {
-                strings.devices
-            };
-            assert_eq!(texts(&model)[..2], [name, strings.settings]);
+            assert_eq!(texts(&model)[..2], [strings.desk, strings.settings]);
 
             let messages = messages(&model);
 
             assert!(
-                messages.contains(&Msg::ShowPage(Page::Main)),
+                messages.contains(&Msg::ShowPage(Page::Home)),
                 "searching {searching}: {messages:?}"
             );
         }

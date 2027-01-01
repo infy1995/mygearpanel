@@ -25,6 +25,13 @@ pub struct SettingUndo {
     before: Setting,
 }
 
+impl SettingUndo {
+    /// Returns the device that was changed.
+    pub(crate) const fn device(self) -> DeviceKey {
+        self.device
+    }
+}
+
 /// Returns the value that `view` can get back with one step, if there is one now: its settings
 /// can be changed, and it shows another value than before the last change.
 pub(crate) fn undoable(model: &Model, view: &DeviceView) -> Option<Setting> {

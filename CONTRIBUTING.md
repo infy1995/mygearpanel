@@ -95,6 +95,7 @@ crates/
                         tabs, and what the open tab shows
     src/device_tabs.rs  which tabs a device has, and which one shows a setting
     src/device_tab.rs   the Device tab, the same for every kind of device
+    src/home_page.rs    the page with all devices, each with its state and one setting
     src/mouse_page.rs   the settings of the selected mouse on the main page
     src/keyboard_page.rs  the settings of the selected keyboard (Lighting and
                         Display tabs)

@@ -58,6 +58,7 @@ mod battery;
 mod blend;
 mod colors;
 mod debounce;
+mod desk;
 mod drawing;
 mod effects_box;
 mod firmware;
@@ -291,7 +292,8 @@ impl TestApp {
     /// Clicks the device at `index` in the bar, which has only a short name there.
     fn click_device(&mut self, index: usize) {
         let list = self.program.root().regions()[0];
-        let item = list.children()[index].rect();
+        // After the item of the page with all devices.
+        let item = list.children()[index + 1].rect();
         let view = list.scroll_view().expect("the list is a region");
         let at = item.center();
         assert!(
@@ -515,7 +517,7 @@ fn picking_another_device_shows_its_page() {
 
 /// Returns the texts of the device at `index` in the bar.
 fn bar_texts(app: &TestApp, index: usize) -> Vec<String> {
-    let item = app.program.root().regions()[0].children()[index].rect();
+    let item = app.program.root().regions()[0].children()[index + 1].rect();
     let painted = app.painted();
     let calls = painted.calls().iter();
     let texts = calls.filter_map(|call| match call {
@@ -527,7 +529,7 @@ fn bar_texts(app: &TestApp, index: usize) -> Vec<String> {
 
 /// Returns the lines of the hint of the device at `index` in the bar, which lies beside it.
 fn hint_lines(app: &mut TestApp, index: usize) -> Vec<String> {
-    let item = app.program.root().regions()[0].children()[index].rect();
+    let item = app.program.root().regions()[0].children()[index + 1].rect();
     app.event(InputEvent::PointerMoved(item.center()));
     app.program.open_hint(&mut app.canvas);
     let hint = app.program.root().open_popup().expect("a hint");
@@ -1316,21 +1318,20 @@ fn message_about_a_damaged_file_goes_only_when_dismissed() {
 }
 
 #[test]
-fn search_that_finds_nothing_leaves_the_focus_on_the_item_that_leads_to_the_main_page() {
+fn search_that_finds_nothing_leaves_the_focus_on_the_item_that_leads_to_the_desk() {
     let mut app = TestApp::new(Vec::new());
     app.worker(Msg::SearchingDevices);
     go_to_settings(&mut app);
-    assert!(app.shows(app.strings().searching));
+    assert!(app.shows(app.strings().desk));
 
     assert!(keeps_focus(
         &mut app,
-        &Msg::ShowPage(Page::Main),
+        &Msg::ShowPage(Page::Home),
         Msg::DevicesChanged(Vec::new())
     ));
-    assert!(app.shows(app.strings().devices));
     app.key(Key::Activate);
 
-    assert_eq!(app.model().page, Page::Main);
+    assert_eq!(app.model().page, Page::Home);
 }
 
 #[test]
@@ -1411,14 +1412,14 @@ fn headset_that_is_the_only_device_keeps_its_page_while_it_is_off() {
 }
 
 #[test]
-fn selected_device_gone_shows_the_first_one() {
+fn selected_device_gone_shows_the_only_one_left() {
     let mut app = TestApp::new(devices_in(SampleState::Several));
     let strings = app.strings();
     app.click_device(2);
     assert_eq!(app.model().selected_device, 2);
 
     let mut left = devices_in(SampleState::Several);
-    left.truncate(2);
+    left.truncate(1);
     app.worker(Msg::DevicesChanged(left));
 
     assert_eq!(app.model().selected_device, 0);
@@ -1568,7 +1569,7 @@ fn app_with_many_mice() -> TestApp {
 /// Tells whether all of the device at `index` is in view in the bar.
 fn is_in_the_bar(app: &TestApp, index: usize) -> bool {
     let list = app.program.root().regions()[0];
-    let item = list.children()[index].rect();
+    let item = list.children()[index + 1].rect();
     let view = list.scroll_view().expect("the list is a region");
     view.intersection(item) == Some(item)
 }
@@ -1639,13 +1640,14 @@ fn many_devices_keep_the_chosen_one_in_view_when_the_window_gets_lower() {
 }
 
 #[test]
-fn many_devices_tab_back_to_the_first_one_shows_the_top_of_the_list() {
+fn many_devices_tab_back_to_the_desk_shows_the_top_of_the_list() {
     let mut app = app_with_many_mice();
     let last = app.model().devices.len() - 1;
     app.focus(|msg| *msg == Msg::SelectDevice(last));
     assert!(app.program.scrolls()[0] > 0.0);
 
-    for _ in 0..last {
+    // The first device, and the page with all of them above it.
+    for _ in 0..=last {
         app.key(Key::BackTab);
     }
 
@@ -3422,11 +3424,11 @@ fn keyboard_of_one_color_is_drawn_in_it_and_nothing_on_it_can_be_picked() {
     let named = app.texts().into_iter().filter(|text| text == "OLED");
     assert_eq!(named.count(), 1);
     assert_eq!(app.clickables("W"), []);
-    // The three tabs, the device and Settings, two modes, the field and the strip of
+    // The three tabs, the desk, the device and Settings, two modes, the field and the strip of
     // the color, its code and parts, nine ready colors, the brightness with a field
     // and the explanation: the drawing is no stop.
     let stops = app.program.root().clickable_ids().len();
-    assert_eq!(stops, 5 + 2 + 2 + 4 + 9 + 2 + 1);
+    assert_eq!(stops, 6 + 2 + 2 + 4 + 9 + 2 + 1);
 
     // Only what this keyboard has.
     let absent = [strings.keys, strings.profile, strings.effect, "WASD"];

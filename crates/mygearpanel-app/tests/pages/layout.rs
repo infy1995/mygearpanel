@@ -626,12 +626,13 @@ fn bar_is_roomy_tight_or_scrolls_as_the_height_of_the_window_allows() {
         let list = program.root().regions()[0];
         let view = list.scroll_view().expect("the list is a region");
         let end = list.children().last().expect("a device").rect().bottom();
-        (list.children()[0].rect().height, end > view.bottom())
+        // The first device, below the page with all of them.
+        (list.children()[1].rect().height, end > view.bottom())
     };
     let (roomy, tight, scrolls) = ((78.0, false), (64.0, false), (64.0, true));
 
     let ten: [_; WINDOWS.len()] = [
-        scrolls, scrolls, scrolls, tight, roomy, roomy, roomy, roomy, tight, tight,
+        scrolls, scrolls, scrolls, tight, tight, roomy, roomy, roomy, scrolls, tight,
     ];
     for (window, ten) in WINDOWS.into_iter().zip(ten) {
         for few in [BarSample::One, BarSample::Four] {

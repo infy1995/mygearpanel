@@ -25,9 +25,9 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, ControlCapabilities,
-    DeviceInfo, DeviceKind, DeviceParts, Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer,
-    KeyPair, KeyPairs, Lighting, LightingCapabilities, OledSpec, PairRule, PartId, PlayCount,
-    RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
+    DeviceInfo, DeviceKind, DeviceParts, Dpi, Equalizer, GamePreset, HalfPair, HeadsetSetting,
+    KeyLayer, KeyPair, KeyPairs, Lighting, LightingCapabilities, OledSpec, PairRule, PartId,
+    PlayCount, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -87,11 +87,6 @@ pub fn states(language: Language) -> Vec<State> {
     let g_hub = Msg::VendorAppsRunning(vec![VendorApp::LogitechGHub]);
 
     vec![
-        ("no-device", main(Vec::new(), Vec::new())),
-        (
-            "searching",
-            model(Page::Main, language, [Msg::SearchingDevices]),
-        ),
         ("battery-0", battery(0)),
         ("battery-20", battery(20)),
         ("battery-21", battery(21)),
@@ -160,6 +155,7 @@ pub fn states(language: Language) -> Vec<State> {
     ]
     .into_iter()
     .chain(bar_states(language))
+    .chain(desk_states(language))
     .chain(mouse_states(language))
     .chain(keyboard_states(language))
     .chain(one_color_states(language))
@@ -190,6 +186,32 @@ fn bar_states(language: Language) -> [(&'static str, Model); 4] {
         let msgs = std::iter::once(found).chain(steps_in(state));
         (state.name(), model(Page::Main, language, msgs))
     })
+}
+
+/// Returns the page with all devices, from none to ten of them, also with a message and a step
+/// back, and the page that stands for it without devices.
+fn desk_states(language: Language) -> [(&'static str, Model); 8] {
+    let desk = |state, msgs: Vec<Msg>| {
+        let found = Msg::DevicesChanged(devices_in(state));
+        let msgs = [found].into_iter().chain(steps_in(state)).chain(msgs);
+        model(Page::Home, language, msgs)
+    };
+    let in_bar = |sample| desk(SampleState::Bar(sample), Vec::new());
+    let changed = vec![
+        Msg::ApplySetting(mouse().key, Setting::Dpi(Dpi::new(400).unwrap())),
+        Msg::SaveFailed(SaveFailure::NoLocation),
+    ];
+    let main = |msg| model(Page::Main, language, [msg]);
+    [
+        ("no-device", main(Msg::DevicesChanged(Vec::new()))),
+        ("searching", main(Msg::SearchingDevices)),
+        ("desk-no-device", desk(SampleState::NoDevices, Vec::new())),
+        ("desk-one", in_bar(BarSample::One)),
+        ("desk-several", desk(SampleState::Several, changed)),
+        ("desk-four", in_bar(BarSample::Four)),
+        ("desk-ten", in_bar(BarSample::Ten)),
+        ("desk-all-states", in_bar(BarSample::AllStates)),
+    ]
 }
 
 /// Returns the tabs of a mouse, also with an open explanation.

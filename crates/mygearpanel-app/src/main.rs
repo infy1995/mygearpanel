@@ -17,6 +17,7 @@
 //!
 //! - `--gallery`: show every reusable widget with sample values,
 //! - `--settings`: start on the settings page,
+//! - `--desk`: start on the page with all devices,
 //! - `--screenshot <path>`: render the page to a PNG file and exit,
 //! - `--sample-devices [state]`: with `--screenshot`, show sample devices
 //!   (`connected` by default; all states: docs/ARCHITECTURE.md, "UI") instead of the
