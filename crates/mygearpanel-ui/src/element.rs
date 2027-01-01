@@ -43,7 +43,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::arrange::{Arrangement, arrange};
+use crate::arrange::{Arrangement, DrawingRoom, arrange};
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
@@ -1002,8 +1002,8 @@ impl<Msg> Element<Msg> {
     }
 
     /// Creates the page of a device: its `head`, its `drawing`, its `tabs` and the panel with
-    /// its `options`, in this order for the keyboard. The drawing comes with its height for
-    /// each DIP of its width, and stands beside or above the options by the room there is
+    /// its `options`, in this order for the keyboard. The drawing comes with the room
+    /// that it needs, and stands beside or above the options by the room there is
     /// (`arrange` in `arrange.rs`). The elements, their order and their keys are the same in
     /// both, and with a part that is missing, so the keyboard focus, an open popup and the
     /// scroll offset outlive the change. Without tabs the panel begins where they would be.
@@ -1015,12 +1015,12 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn workbench(
         head: Self,
-        drawing: Option<(Self, f32)>,
+        drawing: Option<(Self, DrawingRoom)>,
         tabs: Option<Self>,
         options: Self,
     ) -> Self {
         let nothing = || Self::leaf(Empty);
-        let (drawing, proportion) = drawing.unzip();
+        let (drawing, drawing_room) = drawing.unzip();
         let has_tabs = tabs.is_some();
         let mut options = if options.scroll.is_some() {
             options
@@ -1042,7 +1042,7 @@ impl<Msg> Element<Msg> {
         ]);
         if let Content::Stack(stack) = &mut page.content {
             stack.role = Role::Workbench(Workbench {
-                proportion,
+                drawing: drawing_room,
                 has_tabs,
             });
         }
@@ -2714,8 +2714,8 @@ struct Strip {
 /// [`Element::workbench`]).
 #[derive(Debug, Clone, Copy)]
 struct Workbench {
-    /// The height of the drawing for each DIP of its width, if there is one.
-    proportion: Option<f32>,
+    /// What the drawing needs, if there is one.
+    drawing: Option<DrawingRoom>,
     has_tabs: bool,
 }
 
@@ -2728,7 +2728,7 @@ impl Workbench {
             drawing,
             tabs,
             options,
-        } = arrange(room, self.proportion, self.has_tabs, theme);
+        } = arrange(room, self.drawing, self.has_tabs, theme);
         [head, drawing, tabs, options]
     }
 }
@@ -3980,7 +3980,7 @@ mod tests {
         let options = Element::column(vec![block(10.0, height).on_click(5)]);
         Element::workbench(
             block(10.0, 20.0).on_click(1),
-            Some((block(10.0, 10.0).on_click(2), 1.0 / 3.0)),
+            Some((block(10.0, 10.0).on_click(2), DrawingRoom::from(1.0 / 3.0))),
             Some(tabs),
             options,
         )
@@ -4020,7 +4020,7 @@ mod tests {
             &theme,
         );
 
-        let expected = arrange(room, Some(1.0 / 3.0), true, &theme);
+        let expected = arrange(room, Some((1.0 / 3.0).into()), true, &theme);
         let moved = |rect: Rect| Rect {
             x: rect.x + 88.0,
             ..rect
@@ -4053,7 +4053,7 @@ mod tests {
 
             page.paint(&mut canvas, &theme, &Interaction::default());
 
-            let panel = arrange(size, Some(1.0 / 3.0), true, &theme).options;
+            let panel = arrange(size, Some((1.0 / 3.0).into()), true, &theme).options;
             let expected = DrawCall::FillRect {
                 rect: panel,
                 radius: 0.0,
@@ -4075,7 +4075,7 @@ mod tests {
         let page = |has_both: bool| {
             let part = |msg| block(10.0, 10.0).on_click(msg);
             let options = Element::column(vec![part(4)]);
-            let drawing = has_both.then(|| (part(2), 0.3));
+            let drawing = has_both.then(|| (part(2), 0.3.into()));
             let page = Element::workbench(part(1), drawing, has_both.then(|| part(3)), options);
             laid_out(page, size)
         };
