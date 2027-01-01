@@ -57,7 +57,7 @@ pub use capabilities::{
 };
 pub use control::{ComputerControl, ControlCapabilities, InputEvent, LightFrame, PartId, Shortcut};
 pub use device::{
-    AskSchedule, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, TableOutcome,
+    AskSchedule, Connection, Device, DeviceEvent, DeviceInfo, DeviceKind, OwnSettings, TableOutcome,
 };
 pub use error::{Error, Result};
 pub use firmware::{FirmwarePart, FirmwareVersion};

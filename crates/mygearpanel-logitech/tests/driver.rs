@@ -13,11 +13,12 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Battery, Connection, Device, DeviceEvent, DeviceParts, Dpi, Error, FirmwarePart,
-    FirmwareVersion, LiftOff, MockTransport, PollingRate, Result, ScrollGuard, Setting,
-    SettingKind, SurfaceMode, SwitchMode, Transport, WaitHandle,
+    FirmwareVersion, LiftOff, MockTransport, OwnSettings, PollingRate, Result, ScrollGuard,
+    Setting, SettingKind, SurfaceMode, SwitchMode, Transport, WaitHandle,
 };
 use mygearpanel_logitech::{
-    LogitechMouse, MODELS, UNTESTED_MOUSE, find_mice, find_mice_except, find_mice_noting,
+    LogitechMouse, MODELS, SECTOR_LEN, UNTESTED_MOUSE, find_mice, find_mice_except,
+    find_mice_noting, is_sector_whole,
 };
 
 const RECEIVER_SLOT: u8 = 0x01;
@@ -1373,6 +1374,462 @@ fn take_control_switches_onboard_mouse_back_to_host_mode() {
             long(&[0x11, 0x01, 0x0d, 0x2a]),
             long(&[0x11, 0x01, 0x0d, 0x1a, 0x02]),
         ]
+    );
+}
+
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles, sector 2
+fn test_profile() -> [u8; SECTOR_LEN] {
+    let mut sector = [0xff; SECTOR_LEN];
+    sector[..0x44].copy_from_slice(&[
+        0x04, 0x03, 0x01, 0x00, 0x20, 0x03, 0x20, 0x03, 0x02, 0xb0, 0x04, 0xb0, 0x04, 0x02, 0x40,
+        0x06, 0xa4, 0x06, 0x02, 0x60, 0x09, 0x60, 0x09, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0xff, 0x3c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3c,
+        0x00, 0x2c, 0x01, 0x80, 0x01, 0x00, 0x01, 0x80, 0x01, 0x00, 0x02, 0x90, 0x0b, 0x00, 0x00,
+        0x80, 0x02, 0x01, 0x06, 0x80, 0x03, 0x00, 0xe9,
+    ]);
+    sector[0x70..0x84].copy_from_slice(&[
+        0x90, 0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x90, 0x0b, 0x00, 0x00, 0x90, 0x03, 0x00,
+        0x00, 0x90, 0x0a, 0x00, 0x00,
+    ]);
+    sector[0xa0..].copy_from_slice(&[
+        0x50, 0x00, 0x52, 0x00, 0x4f, 0x00, 0x46, 0x00, 0x49, 0x00, 0x4c, 0x00, 0x45, 0x00, 0x5f,
+        0x00, 0x4e, 0x00, 0x41, 0x00, 0x4d, 0x00, 0x45, 0x00, 0x5f, 0x00, 0x44, 0x00, 0x45, 0x00,
+        0x46, 0x00, 0x41, 0x00, 0x55, 0x00, 0x4c, 0x00, 0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f, 0x40, 0x00, 0x00, 0x00, 0x03,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x1f, 0x40, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x1f, 0x40, 0x32, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f, 0x40, 0x32,
+        0x00, 0x00, 0x03, 0x94, 0x4d,
+    ]);
+    sector
+}
+
+// The test profile with the buttons from the factory. Built here, with its checksum.
+fn profile_with_factory_buttons() -> [u8; SECTOR_LEN] {
+    let mut sector = test_profile();
+    sector[0x38..0x44].copy_from_slice(&[
+        0x80, 0x01, 0x00, 0x04, 0x80, 0x01, 0x00, 0x08, 0x80, 0x01, 0x00, 0x10,
+    ]);
+    let checksum = (0..=u16::MAX).find(|checksum| {
+        sector[SECTOR_LEN - 2..].copy_from_slice(&checksum.to_be_bytes());
+        is_sector_whole(&sector)
+    });
+    assert!(checksum.is_some());
+    sector
+}
+
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles, function 0
+const PROFILE_MEMORY: [u8; 15] = [
+    0x11, 0x01, 0x0d, 0x0a, 0x01, 0x07, 0x01, 0x05, 0x01, 0x05, 0x10, 0x00, 0xff, 0x0a, 0x04,
+];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Sleep and wake, G HUB closed (getOnboardMode read 1 after the wake)
+const ONBOARD_MODE_ONBOARD: [u8; 5] = [0x11, 0x01, 0x0d, 0x2a, 0x01];
+// Built here: profile 2 is active, as function 4 tells it (the capture has profile 1).
+const ACTIVE_PROFILE_2: [u8; 6] = [0x11, 0x01, 0x0d, 0x4a, 0x00, 0x02];
+// capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Extended adjustable report rate (0x8061, index 0x0C) Function 2, parameter 1
+const GET_RATE_1000: [u8; 5] = [0x11, 0x01, 0x0c, 0x2a, 0x03];
+
+// The offsets a sector is read at.
+fn sector_offsets() -> impl Iterator<Item = u8> {
+    (0..=224).step_by(16).chain([239])
+}
+
+// Queues the replies that lead to profile 2, with `slot` as the DPI slot in use.
+fn push_profile_2(transport: &ScriptedTransport, slot: u8) {
+    transport.push(&ONBOARD_MODE_ONBOARD);
+    transport.push(&PROFILE_MEMORY);
+    transport.push(&ACTIVE_PROFILE_2);
+    // Built here: the capture has only slot 0.
+    transport.push(&[0x11, 0x01, 0x0d, 0xba, slot]);
+}
+
+// Returns the reply with the 16 bytes of `sector` from `offset` on.
+fn sector_reply(sector: &[u8], offset: u8) -> Vec<u8> {
+    let offset = usize::from(offset);
+    [&[0x11, 0x01, 0x0d, 0x5a], &sector[offset..offset + 16]].concat()
+}
+
+fn push_sector(transport: &ScriptedTransport, sector: &[u8]) {
+    for offset in sector_offsets() {
+        transport.push(&sector_reply(sector, offset));
+    }
+}
+
+// Queues what getDpi and getRate answer, in the order the driver asks.
+fn push_getters(transport: &ScriptedTransport) {
+    for reply in [&GET_DPI_800[..], &GET_DPI_800, &GET_DPI_800, &GET_RATE_1000] {
+        transport.push(reply);
+    }
+}
+
+fn sector_requests() -> Vec<Vec<u8>> {
+    sector_offsets()
+        .map(|offset| long(&[0x11, 0x01, 0x0d, 0x5a, 0x00, 0x02, 0x00, offset]))
+        .collect()
+}
+
+fn getter_requests() -> Vec<Vec<u8>> {
+    let get_dpi = long(&[0x11, 0x01, 0x09, 0x5a, 0x00]);
+    let get_rate = long(&[0x11, 0x01, 0x0c, 0x2a, 0x01]);
+    vec![get_dpi.clone(), get_dpi.clone(), get_dpi, get_rate]
+}
+
+fn dpi_settings(x: u32, y: u32) -> Result<[(Setting, Option<Connection>); 2]> {
+    let (x, y) = (Dpi::new(x)?, Dpi::new(y)?);
+    Ok([(Setting::Dpi(x), None), (Setting::DpiXy { x, y }, None)])
+}
+
+// What the test profile holds, with slot 2 in use.
+fn own_settings_of_the_test_profile() -> Result<OwnSettings> {
+    let mut settings = dpi_settings(1600, 1700)?.to_vec();
+    settings.extend([
+        (Setting::LiftOff(LiftOff::Medium), None),
+        (Setting::ScrollGuard(ScrollGuard::after_ms(600)?), None),
+        (
+            Setting::PollingRate(PollingRate::Hz2000),
+            Some(Connection::Wireless),
+        ),
+    ]);
+    Ok(OwnSettings {
+        settings,
+        left_out_buttons: true,
+    })
+}
+
+// What the replies of `push_getters` hold.
+fn own_settings_of_the_getters() -> Result<OwnSettings> {
+    let mut settings = dpi_settings(800, 800)?.to_vec();
+    settings.extend([
+        (Setting::LiftOff(LiftOff::Medium), None),
+        (
+            Setting::PollingRate(PollingRate::Hz1000),
+            Some(Connection::Wireless),
+        ),
+    ]);
+    Ok(OwnSettings {
+        settings,
+        left_out_buttons: false,
+    })
+}
+
+#[test]
+fn own_settings_sends_only_the_reads_that_are_known() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    push_profile_2(&transport, 2);
+    push_sector(&transport, &test_profile());
+    transport.take_timeouts();
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own, own_settings_of_the_test_profile().unwrap());
+    let mut expected = vec![
+        long(&[0x11, 0x01, 0x0d, 0x2a]),
+        long(&[0x11, 0x01, 0x0d, 0x0a]),
+        long(&[0x11, 0x01, 0x0d, 0x4a]),
+        long(&[0x11, 0x01, 0x0d, 0xba]),
+    ];
+    expected.extend(sector_requests());
+    assert_eq!(expected.len(), 20);
+    assert_eq!(transport.written()[before..], expected);
+    let timeouts = transport.take_timeouts();
+    assert!(
+        all_wait_up_to(&timeouts, Duration::from_millis(2500)),
+        "{timeouts:?}"
+    );
+}
+
+#[test]
+fn own_settings_with_factory_buttons_leave_none_out() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_profile_2(&transport, 2);
+    push_sector(&transport, &profile_with_factory_buttons());
+
+    let own = mouse.own_settings().unwrap();
+
+    let expected = OwnSettings {
+        left_out_buttons: false,
+        ..own_settings_of_the_test_profile().unwrap()
+    };
+    assert_eq!(own, expected);
+    assert_eq!(
+        mouse.take_notes(),
+        ["stored profile: format 7, 255 bytes, checksum right"]
+    );
+}
+
+#[test]
+fn own_settings_of_a_mouse_in_host_mode_asks_only_for_the_mode() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    transport.push(&ONBOARD_MODE_HOST);
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own, OwnSettings::default());
+    assert_eq!(
+        transport.written()[before..],
+        [long(&[0x11, 0x01, 0x0d, 0x2a])]
+    );
+}
+
+#[test]
+fn own_settings_reads_a_mixed_up_sector_once_more() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    push_profile_2(&transport, 2);
+    for offset in sector_offsets() {
+        // The reply for offset 32 holds the bytes of offset 16 again.
+        let taken = if offset == 32 { 16 } else { offset };
+        transport.push(&sector_reply(&test_profile(), taken));
+    }
+    push_sector(&transport, &test_profile());
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own, own_settings_of_the_test_profile().unwrap());
+    let twice = [sector_requests(), sector_requests()].concat();
+    assert_eq!(transport.written()[before + 4..], twice);
+}
+
+#[test]
+fn own_settings_skips_a_late_reply() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_profile_2(&transport, 2);
+    for offset in sector_offsets() {
+        // Built here: the software ID D is none of ours.
+        let mut late = sector_reply(&test_profile(), 0);
+        late[3] = 0x5d;
+        transport.push(&late);
+        transport.push(&sector_reply(&test_profile(), offset));
+    }
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own, own_settings_of_the_test_profile().unwrap());
+}
+
+#[test]
+fn own_settings_of_another_format_come_from_the_getters() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    transport.push(&ONBOARD_MODE_ONBOARD);
+    let mut memory = PROFILE_MEMORY;
+    memory[5] = 6;
+    transport.push(&memory);
+    push_getters(&transport);
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own, own_settings_of_the_getters().unwrap());
+    assert_eq!(transport.written()[before + 2..], getter_requests());
+    assert_eq!(
+        mouse.take_notes(),
+        ["stored profile: not used: format 6 with 255 bytes is not known"]
+    );
+}
+
+#[test]
+fn own_settings_without_a_profile_of_the_user_come_from_the_getters() {
+    // No profile, the one behind the last, and the factory one.
+    for active in [[0x00, 0x00], [0x00, 0x06], [0x01, 0x01]] {
+        let (mut mouse, transport) = connect_receiver().unwrap();
+        let before = transport.written_count();
+        transport.push(&ONBOARD_MODE_ONBOARD);
+        transport.push(&PROFILE_MEMORY);
+        transport.push(&[0x11, 0x01, 0x0d, 0x4a, active[0], active[1]]);
+        push_getters(&transport);
+
+        let own = mouse.own_settings().unwrap();
+
+        assert_eq!(own, own_settings_of_the_getters().unwrap(), "{active:02x?}");
+        assert_eq!(transport.written()[before + 3..], getter_requests());
+    }
+}
+
+#[test]
+fn own_settings_after_two_broken_checksums_come_from_the_getters() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    push_profile_2(&transport, 2);
+    let mut broken = test_profile();
+    broken[0x04] ^= 0x01;
+    push_sector(&transport, &broken);
+    push_sector(&transport, &broken);
+    push_getters(&transport);
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own, own_settings_of_the_getters().unwrap());
+    let expected = [sector_requests(), sector_requests(), getter_requests()].concat();
+    assert_eq!(transport.written()[before + 4..], expected);
+}
+
+#[test]
+fn own_settings_that_the_mouse_refuses_are_left_out() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_ONBOARD);
+    // Built here: "invalid function" for the description and for getRate.
+    transport.push(&[0x11, 0x01, 0xff, 0x0d, 0x0a, 0x07]);
+    for reply in [&GET_DPI_800; 3] {
+        transport.push(reply);
+    }
+    transport.push(&[0x11, 0x01, 0xff, 0x0c, 0x2a, 0x07]);
+
+    let own = mouse.own_settings().unwrap();
+
+    let mut expected = own_settings_of_the_getters().unwrap();
+    expected.settings.pop();
+    assert_eq!(own, expected);
+}
+
+#[test]
+fn own_settings_ask_a_busy_mouse_once_more() {
+    // Built here: "busy" for the mode, for one part of the sector and for getDpi.
+    let busy = |index, function| [0x11, 0x01, 0xff, index, function, 0x08];
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    transport.push(&busy(0x0d, 0x2a));
+    push_profile_2(&transport, 4);
+    transport.push(&busy(0x0d, 0x5a));
+    push_sector(&transport, &test_profile());
+    transport.push(&busy(0x09, 0x5a));
+    push_getters(&transport);
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own.settings.len(), 5);
+    assert_eq!(transport.written_count(), before + 23 + 3);
+}
+
+#[test]
+fn own_settings_of_a_mouse_that_stays_busy_fail_after_the_second_answer() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    for _ in 0..3 {
+        // Built here: "busy" for the mode.
+        transport.push(&[0x11, 0x01, 0xff, 0x0d, 0x2a, 0x08]);
+    }
+
+    let result = mouse.own_settings();
+
+    assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+    assert_eq!(transport.written_count(), before + 2);
+}
+
+#[test]
+fn own_settings_with_a_dpi_slot_that_is_off_or_missing_ask_for_its_values() {
+    // Slot 4 of the test profile is off; there is no slot 5.
+    for slot in [4, 5] {
+        let (mut mouse, transport) = connect_receiver().unwrap();
+        let before = transport.written_count();
+        push_profile_2(&transport, slot);
+        push_sector(&transport, &test_profile());
+        // Built here: the last of them has the lift-off distance "high".
+        let mut high = GET_DPI_800;
+        high[13] = 0x03;
+        for reply in [&GET_DPI_800, &GET_DPI_800, &high] {
+            transport.push(reply);
+        }
+
+        let own = mouse.own_settings().unwrap();
+
+        // The scroll filter and the report rate of the profile stay.
+        let mut expected = own_settings_of_the_test_profile().unwrap();
+        expected.settings.drain(..3);
+        expected.settings.extend(dpi_settings(800, 800).unwrap());
+        let high = (Setting::LiftOff(LiftOff::High), None);
+        expected.settings.push(high);
+        assert_eq!(own, expected, "{slot}");
+        assert_eq!(transport.written()[before + 20..], getter_requests()[..3]);
+    }
+}
+
+#[test]
+fn own_settings_on_the_cable_have_the_rate_over_the_air_and_none_for_the_cable() {
+    let (mut mouse, transport) = connect_cable().unwrap();
+    push_profile_2(&transport, 2);
+    push_sector(&transport, &test_profile());
+    for reply in &mut transport.0.borrow_mut().replies {
+        reply[1] = CABLE;
+    }
+
+    let own = mouse.own_settings().unwrap();
+
+    // Its 2000 Hz are not offered on the cable.
+    assert_eq!(own, own_settings_of_the_test_profile().unwrap());
+}
+
+#[test]
+fn own_settings_outside_the_limits_of_the_mouse_are_not_taken_from_the_profile() {
+    let transport = ScriptedTransport::default();
+    // Built here: a mouse with 100 to 1000 DPI and, over the air, at most 1000 Hz.
+    let dpi_list = [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x64, 0xe0, 0x01, 0x03, 0xe8,
+    ];
+    push_connect(
+        &transport,
+        RECEIVER_SLOT,
+        &[&dpi_list],
+        &on(RECEIVER_SLOT, &RATE_LIST_CABLE),
+    );
+    let mut mouse = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    )
+    .unwrap();
+    push_profile_2(&transport, 2);
+    push_sector(&transport, &test_profile());
+    transport.push(&GET_DPI_800);
+    transport.push(&GET_DPI_800);
+
+    let own = mouse.own_settings().unwrap();
+
+    let mut expected = own_settings_of_the_test_profile().unwrap();
+    // Its DPI and its report rate.
+    expected.settings.drain(..2);
+    expected.settings.pop();
+    expected.settings.extend(dpi_settings(800, 800).unwrap());
+    assert_eq!(own, expected);
+}
+
+#[test]
+fn own_settings_of_a_sleeping_mouse_fail_as_disconnected() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Receiver, ping to slot 1
+    // while the mouse was asleep; here for function 2 of 0x8100.
+    transport.push_short(&[0x10, 0x01, 0x8f, 0x0d, 0x2a, 0x08, 0x00]);
+
+    let result = mouse.own_settings();
+
+    assert!(matches!(result, Err(Error::Disconnected)), "{result:?}");
+}
+
+#[test]
+fn own_settings_whose_read_breaks_off_fail_and_ask_no_more() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    push_profile_2(&transport, 2);
+    transport.push(&sector_reply(&test_profile(), 0));
+
+    let result = mouse.own_settings();
+
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    assert_eq!(transport.written_count(), before + 6);
+}
+
+#[test]
+fn note_of_a_stored_profile_has_no_bytes_of_it() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    push_profile_2(&transport, 2);
+    push_sector(&transport, &test_profile());
+
+    mouse.own_settings().unwrap();
+
+    assert_eq!(
+        mouse.take_notes(),
+        ["stored profile: format 7, 255 bytes, checksum right; left out: buttons"]
     );
 }
 
