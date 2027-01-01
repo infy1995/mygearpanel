@@ -18,7 +18,7 @@ use mygearpanel_ui::{Align, Color, Element, Hsv, Length, Space, TextRole};
 use crate::app::Msg;
 use crate::keyboard_page::ui_color;
 use crate::preferences::MAX_LAST_COLORS;
-use crate::setting_rows::{HeldKey, centered};
+use crate::setting_rows::{HeldKey, centered, row_name};
 use crate::settings_store::DeviceKey;
 
 /// Ready colors, before the one for no light.
@@ -394,7 +394,7 @@ impl ColorPicker<'_> {
         let last = self.last_colors.iter().copied().map(swatch);
         let free = (self.last_colors.len()..MAX_LAST_COLORS).map(|_| swatch(BLACK).only_place());
         let name = strings.lighting_last_colors;
-        let label = Element::from(Label::new(name));
+        let label = row_name(name, self.enabled);
         let label = label.width_from_theme(|theme| theme.metrics.row_label_width_narrow);
         let last = Element::named(label, row(last.chain(free).collect())).key(name);
         let last = if self.last_colors.is_empty() {

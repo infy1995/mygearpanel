@@ -445,7 +445,11 @@ impl<'a> KeysPicker<'a> {
             KeysFill::OneColor => self.one_color.view(strings),
             KeysFill::Blend => {
                 let directions = self.directions(strings);
-                left.push(named_row(strings.effect_direction, directions));
+                left.push(named_row(
+                    strings.effect_direction,
+                    directions,
+                    self.one_color.enabled,
+                ));
                 let field = self.chosen_picker().view(strings);
                 Element::column(vec![self.bar_row(strings), field]).spacing(Space::M)
             }

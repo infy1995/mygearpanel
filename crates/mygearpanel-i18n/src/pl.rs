@@ -38,6 +38,7 @@ pub(crate) const PL: Strings = Strings {
     low_battery_badge,
     not_answering: "Nie odpowiada",
     press_any_key: "naciśnij dowolny klawisz",
+    move_mouse: "porusz myszą",
     switch_on_headset: "włącz słuchawki",
     turn_on_headset: "Włącz słuchawki, aby zmienić ustawienia.",
     headset_silent: "Słuchawki nie odpowiadają: są wyłączone, poza zasięgiem albo połączone \

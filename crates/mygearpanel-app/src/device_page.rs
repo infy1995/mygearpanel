@@ -227,8 +227,8 @@ fn failure_banners(model: &Model) -> impl Iterator<Item = (DeviceKey, Banner<Msg
     })
 }
 
-/// Returns what helps with the device `view`, a wireless keyboard or a headset that does not
-/// answer, in a few words, and the whole reason why it may not. The head says it, because it
+/// Returns what helps with the device `view`, a wireless keyboard or mouse or a headset that
+/// does not answer, in a few words, and the whole reason why it may not. The head says it, because it
 /// happens many times a day and nothing may move then.
 ///
 /// `None` if it answers, restarts or is left alone while the application of its vendor runs
@@ -249,6 +249,9 @@ fn silence(
             Some((strings.switch_on_headset, strings.headset_silent))
         }
         DeviceKind::Headset => Some((strings.switch_on_headset, strings.turn_on_headset)),
+        DeviceKind::Mouse if view.capabilities.battery => {
+            Some((strings.move_mouse, strings.not_connected_hint))
+        }
         DeviceKind::Keyboard | DeviceKind::Mouse => None,
     }
 }
@@ -267,11 +270,9 @@ fn notice(
 ) -> Option<Banner<Msg>> {
     let is_battery = tab == DeviceTab::Battery;
     match view.info.kind {
-        // Nothing on that tab needs the mouse.
-        DeviceKind::Mouse if is_battery => None,
         DeviceKind::Mouse => {
-            let is_away = view.connection.is_none();
-            is_away.then(|| Banner::warning(strings.not_connected_hint))
+            let says = view.connection.is_none() && !view.capabilities.battery;
+            says.then(|| Banner::warning(strings.not_connected_hint))
         }
         DeviceKind::Keyboard => match view.connection {
             None => keyboard_away(view, left_alone, strings),

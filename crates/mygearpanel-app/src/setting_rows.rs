@@ -92,13 +92,13 @@ pub(crate) fn level_row(name: &str, level: Level) -> Element<Msg> {
     ])
     .spacing(Space::M)
     .align(Align::Center);
-    named_row(name, shown.width(Length::Fill))
+    named_row(name, shown.width(Length::Fill), true)
 }
 
 /// Returns `slider` after its name. All names are equally wide, so the
-/// sliders of a page start in one line.
-pub(crate) fn slider_row(name: &str, slider: Element<Msg>) -> Element<Msg> {
-    named_row(name, slider.width(Length::Fill))
+/// sliders of a page start in one line. `enabled` as in [`named_row`].
+pub(crate) fn slider_row(name: &str, slider: Element<Msg>, enabled: bool) -> Element<Msg> {
+    named_row(name, slider.width(Length::Fill), enabled)
 }
 
 /// The numbers that [`steps_row`] offers: from `min` to `max`, each a `step` from the
@@ -165,14 +165,25 @@ pub(crate) fn steps_row(
     .enabled(enabled)
     .once_per_press()
     .with_field(field, move |position| steps.at(position));
-    slider_row(name, slider)
+    slider_row(name, slider, enabled)
 }
 
 /// Returns `control` after its name. All names are equally wide, so the
 /// controls of a group start in one line; one that does not fit beside its name stands
-/// below it ([`Element::named`]).
-pub(crate) fn named_row(name: &str, control: Element<Msg>) -> Element<Msg> {
-    Element::named(Label::new(name).into(), control).key(name)
+/// below it ([`Element::named`]). The name is muted unless `enabled`: while nothing
+/// of the control can be changed. What only tells something is always `enabled`.
+pub(crate) fn named_row(name: &str, control: Element<Msg>, enabled: bool) -> Element<Msg> {
+    Element::named(row_name(name, enabled), control).key(name)
+}
+
+/// Returns the name of a row, `enabled` as in [`named_row`], for a row of another width.
+pub(crate) fn row_name(name: &str, enabled: bool) -> Element<Msg> {
+    let role = if enabled {
+        TextRole::Body
+    } else {
+        TextRole::Muted
+    };
+    Label::new(name).role(role).into()
 }
 
 /// Returns `rows` that are short: one below the other, or in two columns where a group is as
@@ -243,7 +254,7 @@ pub(crate) fn stepped_percent_row(
     on_set: impl Fn(u8) -> Msg + Copy + 'static,
 ) -> Element<Msg> {
     let slider = percent_slider(value, steps, enabled, held, None, on_set);
-    slider_row(&format!("{name} (%)"), slider)
+    slider_row(&format!("{name} (%)"), slider, enabled)
 }
 
 /// Returns the slider of [`stepped_percent_row`] with its field, without a name and short

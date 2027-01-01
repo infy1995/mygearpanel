@@ -226,7 +226,7 @@ A page shows every state that its device can be in. None of them hides the page.
 | State | What the page does | Where it comes from | Sample |
 | ----- | ------------------ | ------------------- | ------ |
 | connected | everything works | - | `connected` |
-| not connected | keeps the last values, controls disabled, a notice says why in one line; a wireless keyboard or a headset says it in the head, with the whole reason behind its help button; a tab without groups, because nothing was read yet, shows the reason too | `notice` and `silence` in `device_page.rs` | `not-connected`, `keyboard-away`; `keyboard-asleep`, `headset-off` |
+| not connected | keeps the last values, controls disabled, a notice says why in one line; a wireless keyboard or mouse or a headset says it in the head, with the whole reason behind its help button; a tab without groups, because nothing was read yet, shows the reason too | `notice` and `silence` in `device_page.rs` | `not-connected`, `keyboard-away`; `keyboard-asleep`, `headset-off` |
 | restarting | as not connected, but only the head and the bar say it | `connection_text` in `mouse_page.rs` | `keyboard-restarting` |
 | no settings on this connection | values stay, controls disabled, a note says why | `DeviceView::can_change`, `notice` | `keyboard-light-bluetooth` |
 | the program of its vendor runs | a banner; "In use" for a device that stores its settings itself and is away | `vendor_app_texts`, `is_in_use` in `app.rs` | `keyboard-in-use` |

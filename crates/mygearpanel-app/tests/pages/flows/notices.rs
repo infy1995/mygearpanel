@@ -1,11 +1,12 @@
-//! What a device page says while its device does not answer. A keyboard that sleeps and a
-//! headset that is off say it in the head, so nothing below it moves; any other reason
+//! What a device page says while its device does not answer. A keyboard or a mouse that
+//! sleeps and a headset that is off say it in the head, so nothing below it moves; any other reason
 //! stands in one line above the settings.
 
 use super::*;
 
 /// The devices that do not answer often, and by themselves.
-const SILENT: [SampleState; 3] = [
+const SILENT: [SampleState; 4] = [
+    SampleState::NotConnected,
     SampleState::KeyboardAsleep,
     SampleState::HeadsetOff,
     SampleState::HeadsetSimple,
@@ -28,6 +29,7 @@ fn silent(state: SampleState) -> Vec<DeviceView> {
 /// Returns what helps with the device of `state`, and the whole reason why it is silent.
 fn said_about(state: SampleState, strings: &Strings) -> (&'static str, &'static str) {
     match state {
+        SampleState::NotConnected => (strings.move_mouse, strings.not_connected_hint),
         SampleState::HeadsetOff => (strings.switch_on_headset, strings.headset_silent),
         SampleState::HeadsetSimple => (strings.switch_on_headset, strings.turn_on_headset),
         _ => (strings.press_any_key, strings.keyboard_asleep),
@@ -101,7 +103,7 @@ fn open_reason_does_not_come_back_with_the_next_silence() {
     for state in SILENT {
         let mut away = silent(state);
         // A headset that is off keeps the page only beside another device.
-        away.push(mouse());
+        away.push(devices_in(SampleState::Keyboard).remove(0));
         let mut back = away.clone();
         back[0].connection = Some(back[0].last_connection);
         let is_away = Msg::DevicesChanged(away.clone());
@@ -172,5 +174,100 @@ fn first_control_is_in_view_below_a_failure_and_a_notice() {
         });
         let end = first.expect("a control");
         assert!(end <= WINDOW_MIN_SIZE.height, "{place}: ends at {end}");
+    }
+}
+
+/// Returns the mouse, away.
+fn mouse_away() -> DeviceView {
+    devices_in(SampleState::NotConnected).remove(0)
+}
+
+#[test]
+fn mouse_that_is_away_says_so_in_the_head_on_every_tab() {
+    let mut app = TestApp::new(vec![mouse_away()]);
+    let strings = app.strings();
+    for tab in 0..tab_count(&app) {
+        app.worker(Msg::SelectTab(tab));
+        assert!(says_silent(&app, strings.move_mouse), "{tab}");
+        assert!(!app.shows(strings.not_connected_hint), "{tab}");
+    }
+    let setting = Setting::PollingRate(PollingRate::Hz1000);
+    assert!(!app.can_send(&Msg::ApplySetting(mouse().key, setting)));
+}
+
+#[test]
+fn mouse_without_a_battery_that_is_away_keeps_its_notice() {
+    let mut wired = mouse_away();
+    wired.capabilities.battery = false;
+    wired.battery = None;
+    let mut app = TestApp::new(vec![wired]);
+    let strings = app.strings();
+    for tab in 0..tab_count(&app) {
+        app.worker(Msg::SelectTab(tab));
+        assert!(app.shows(strings.not_connected_hint), "{tab}");
+        assert!(!says_silent(&app, strings.move_mouse), "{tab}");
+    }
+}
+
+#[test]
+fn nothing_moves_when_a_mouse_falls_asleep_and_wakes() {
+    let asleep = mouse_away();
+    let mut awake = asleep.clone();
+    awake.connection = Some(awake.last_connection);
+    for window in WINDOWS {
+        let mut app = app_in(window, &awake, false);
+        let places = |app: &TestApp| {
+            let texts = app.painted().calls().to_vec().into_iter();
+            let texts = texts.filter_map(|call| match call {
+                DrawCall::Text { rect, .. } => Some(rect),
+                _ => None,
+            });
+            // The head, in the first line, and the bar with the devices say it. What the tab
+            // "Battery" says instead of the time left takes the same line, as the connection on the
+            // tab "Device" does.
+            let bar = app.program.theme().metrics.sidebar_width;
+            let below = texts.filter(|rect| rect.x > bar && rect.y > 56.0);
+            below
+                .map(|rect| (rect.y, rect.height))
+                .collect::<Vec<(f32, f32)>>()
+        };
+        for tab in 0..tab_count(&app) {
+            app.worker(Msg::SelectTab(tab));
+            let before = places(&app);
+            assert!(before.len() > 5, "{tab}");
+            for view in [&asleep, &awake] {
+                app.worker(Msg::DevicesChanged(vec![view.clone()]));
+                assert_eq!(places(&app), before, "{window:?}, {tab}");
+            }
+        }
+    }
+}
+
+#[test]
+fn names_of_sliders_are_muted_while_the_device_is_away() {
+    let strings = Language::English.strings();
+    let percent = |name: &str| format!("{name} (%)");
+    let [mouse, headset] = [
+        vec![strings.exact_value.to_owned()],
+        vec![
+            percent(strings.noise_cancellation_level),
+            percent(strings.hearing_boost_level),
+        ],
+    ];
+    for (on, off, names) in [
+        (SampleState::Connected, SampleState::NotConnected, mouse),
+        (SampleState::Headset, SampleState::HeadsetOff, headset),
+    ] {
+        let colors = Theme::dark().colors;
+        for (state, expected) in [(on, colors.text), (off, colors.text_muted)] {
+            let app = TestApp::new(devices_in(state));
+            for name in &names {
+                let shown = app.painted().calls().iter().find_map(|call| match call {
+                    DrawCall::Text { text, style, .. } if text == name => Some(style.color),
+                    _ => None,
+                });
+                assert_eq!(shown, Some(expected), "{state:?}, {name}");
+            }
+        }
     }
 }

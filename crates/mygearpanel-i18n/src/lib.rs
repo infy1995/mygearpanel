@@ -815,6 +815,7 @@ mod tests {
                 strings.turn_on_headset,
                 strings.not_answering,
                 strings.press_any_key,
+                strings.move_mouse,
                 strings.switch_on_headset,
                 strings.headset_silent,
                 strings.values_kept_by_headset,

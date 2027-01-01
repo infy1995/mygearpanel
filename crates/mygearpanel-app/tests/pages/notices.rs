@@ -49,13 +49,13 @@ nothing
   K100 RGB, Restarts: Lighting, Keys, Device
   K100 RGB, AppRunsRestarts: Lighting, Keys, Device
   PRO X SUPERLIGHT 2, Connected: Sensor, Buttons, Battery, Device
-  PRO X SUPERLIGHT 2, Away: Battery
+  PRO X SUPERLIGHT 2, Away: Sensor, Buttons, Battery, Device
   PRO X SUPERLIGHT 2, AppRuns: Sensor, Buttons, Battery, Device
-  PRO X SUPERLIGHT 2, AppRunsAway: Battery
+  PRO X SUPERLIGHT 2, AppRunsAway: Sensor, Buttons, Battery, Device
   PRO X Wireless, Connected: Sensor, Buttons, Battery, Device
-  PRO X Wireless, Away: Battery
+  PRO X Wireless, Away: Sensor, Buttons, Battery, Device
   PRO X Wireless, AppRuns: Sensor, Buttons, Battery, Device
-  PRO X Wireless, AppRunsAway: Battery
+  PRO X Wireless, AppRunsAway: Sensor, Buttons, Battery, Device
   Stealth Pro II, Connected: Sound, Microphone, Controls, Battery, Device
   Stealth Pro II, Away: Sound, Microphone, Controls, Battery, Device
   Stealth Pro II, AppRuns: Sound, Microphone, Controls, Battery, Device
@@ -72,10 +72,6 @@ warning: The device is asleep, off or out of range. These values are applied whe
   Apex Pro, AppRunsAway: Lighting, Display, Device
   K100 RGB, Away: Device in several and failure
   K100 RGB, AppRunsAway: Device in several and failure
-  PRO X SUPERLIGHT 2, Away: Sensor, Buttons, Device
-  PRO X SUPERLIGHT 2, AppRunsAway: Sensor, Buttons, Device
-  PRO X Wireless, Away: Sensor, Buttons, Device
-  PRO X Wireless, AppRunsAway: Sensor, Buttons, Device
 warning: The keyboard is not connected.
   K100 RGB, Away: Lighting, Keys, Device
 "#;

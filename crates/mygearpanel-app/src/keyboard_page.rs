@@ -1027,6 +1027,7 @@ fn effect_rows(
         movement.push(named_row(
             strings.effect_speed,
             choices(Vec::from(speeds), speed),
+            enabled,
         ));
     }
     if effect.kind.has_direction() {
@@ -1048,6 +1049,7 @@ fn effect_rows(
         movement.push(named_row(
             strings.effect_direction,
             choices(directions.into(), direction),
+            enabled,
         ));
     }
     if effect.kind.has_rainbow() {
@@ -1064,6 +1066,7 @@ fn effect_rows(
         colors.push(named_row(
             strings.effect_colors,
             choices(waves.into(), wave),
+            enabled,
         ));
     }
     let shown = effect.shown_colors();
@@ -1129,7 +1132,7 @@ fn slot_row(
         .samples(samples)
         .enabled(enabled);
     let choices = Element::from(choices).key("color slot");
-    named_row(strings.color_to_change, choices)
+    named_row(strings.color_to_change, choices, enabled)
 }
 
 /// Returns the row that chooses what the lights show that are no keys.
@@ -1145,8 +1148,12 @@ fn edge_row(view: &DeviceView, chosen: EdgeLight, strings: &Strings) -> Element<
     });
     let selected = EdgeLight::ALL.iter().position(|&edge| edge == chosen);
     let choices = Choices::new(options, selected.unwrap_or(usize::MAX));
-    let choices = choices.enabled(view.connection.is_some());
-    named_row(strings.edge_lights, choices.into())
+    let enabled = view.connection.is_some();
+    named_row(
+        strings.edge_lights,
+        choices.enabled(enabled).into(),
+        enabled,
+    )
 }
 
 pub(crate) const fn effect_name(kind: EffectKind, strings: &Strings) -> &'static str {
@@ -1291,7 +1298,11 @@ fn oled_group(
         // Close, so all of them stand in one line.
         Element::from(toggles).spacing(Space::Xs),
     ]);
-    let interval = named_row(strings.oled_refresh_interval, interval_picker.into());
+    let interval = named_row(
+        strings.oled_refresh_interval,
+        interval_picker.into(),
+        enabled && config.enabled,
+    );
     let mut group = Group::new().title(strings.oled_display);
     if let Some(screen) = screen {
         group = group.child(screen);

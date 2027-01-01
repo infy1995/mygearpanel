@@ -999,6 +999,26 @@ fn is_swatch_marked(app: &TestApp, color: RgbColor) -> bool {
 }
 
 #[test]
+fn name_of_the_last_colors_is_muted_while_the_device_is_away() {
+    for place in PLACES {
+        let mut app = place.app();
+        let name = app.strings().lighting_last_colors;
+        let blue = hue(&app, 240.0);
+        press(&mut app, blue);
+        release(&mut app, blue);
+        let colors = Theme::dark().colors;
+        assert_eq!(text_color(&app, name), Some(colors.text), "{place:?}");
+
+        let mut keyboard = app.model().device_views[0].clone();
+        keyboard.connection = None;
+        app.worker(Msg::DevicesChanged(vec![keyboard]));
+
+        let muted = Some(colors.text_muted);
+        assert_eq!(text_color(&app, name), muted, "{place:?}");
+    }
+}
+
+#[test]
 fn color_used_last_is_offered_on_every_page_and_saved() {
     for place in PLACES {
         let mut app = place.app();

@@ -789,7 +789,11 @@ impl<'a> Page<'a> {
                 };
                 Msg::ChooseLight(key, light)
             });
-            rows.push(named_row(strings.effect_speed, steps.enabled(works).into()));
+            rows.push(named_row(
+                strings.effect_speed,
+                steps.enabled(works).into(),
+                works,
+            ));
         }
         if !options.directions.is_empty() {
             let directions = options.directions.iter();
@@ -806,7 +810,7 @@ impl<'a> Page<'a> {
                 .position(|&direction| Some(direction) == shown.light.direction);
             let choices = Choices::new(choices, at.unwrap_or(usize::MAX)).enabled(works);
             let choices = HeldKey::MovesOnce.choices(choices);
-            rows.push(named_row(strings.effect_direction, choices.into()));
+            rows.push(named_row(strings.effect_direction, choices.into(), works));
         }
         rows
     }
@@ -827,7 +831,11 @@ impl<'a> Page<'a> {
         };
         let kinds = Choices::new(kinds, at).enabled(self.can_change);
         let kinds = HeldKey::MovesOnce.choices(kinds);
-        let mut rows = vec![named_row(strings.effect_colors, kinds.into())];
+        let mut rows = vec![named_row(
+            strings.effect_colors,
+            kinds.into(),
+            self.can_change,
+        )];
         if color == StoredColor::Rainbow {
             return rows;
         }

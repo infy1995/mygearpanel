@@ -228,16 +228,17 @@ fn firmware_group(
     } else {
         strings.connection_and_settings
     };
-    let mut group = Group::new()
-        .title(title)
-        .child(named_row(strings.connection, muted(connection)));
+    let mut group =
+        Group::new()
+            .title(title)
+            .child(named_row(strings.connection, muted(connection), true));
     if let Some(kept) = kept {
-        group = group.child(named_row(strings.settings, muted(kept)));
+        group = group.child(named_row(strings.settings, muted(kept), true));
     }
     for (part, name) in parts {
         let known = view.firmware.iter().find(|known| known.part == part);
         if let Some(known) = known {
-            group = group.child(named_row(name, muted(&known.version)));
+            group = group.child(named_row(name, muted(&known.version), true));
         }
     }
     group.into()
