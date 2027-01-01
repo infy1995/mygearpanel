@@ -168,7 +168,7 @@ structure" in CONTRIBUTING.md):
 
 Add the device to `models.rs`: vendor ID, product ID, name, kind, supported
 settings and limits. No per-model code elsewhere. Then regenerate the
-table in [DEVICES.md](DEVICES.md) (the way is written there); a test fails
+table in [DEVICES.md](DEVICES.md) (the command is in a comment under "Tested"); a test fails
 while it is out of date. Add the name to the table in the main
 [README.md](../README.md#supported-devices) by hand.
 
@@ -397,30 +397,19 @@ them. Check the result with `mygearpanel-cli list` and `mygearpanel-cli get`
 Every device, of any kind, is built like the ones before it. Somebody who knows
 the page of one mouse, headset or keyboard finds their way on the page of the next.
 
-How a page is put together, which element to take for what and the steps for a new
-tab or setting are in [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md). Read it and
-[DESIGN.md](DESIGN.md) before a change of the UI.
+Read [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md) and [DESIGN.md](DESIGN.md), then follow
+[Page of a new device](BUILDING_A_PAGE.md#page-of-a-new-device).
 
-- **Start from the finished pages, not from an empty one.** Look at them first:
-  `cargo run -p mygearpanel-app -- --sample-devices keyboard --screenshot page.png`,
-  other samples in `sample.rs`, all widgets with `--gallery`.
-- **The same thing looks and works the same everywhere**: the same group, the same
-  order, the same words. If an existing part nearly fits, extend it for all
-  devices. Do not make a second one beside it.
-- **What devices share goes into shared code**: types and rules about devices into
-  `mygearpanel-core`, widgets into `mygearpanel-ui`, groups and texts into the shared
-  pages of `mygearpanel-app` and into `mygearpanel-i18n`. A driver crate has only the
-  protocol and the facts about its models.
-- **What only one device has, only that device shows.** The driver says that the
-  device has it (`Device::capabilities`, `Device::supported_settings` or an optional
-  trait such as `ComputerControl`); a page never asks for a vendor or a model.
-  Build it so that the next device with it needs no new page code.
-  This holds for every kind of device: the driver says what the device can do
-  (`Device::supported_settings`) and within which limits (`Capabilities`), and the
-  pages follow. For headset equalizers, the page shows exactly the preset list
-  that the driver reports in `EqualizerSpec::presets` (in that order, plus
-  "Custom" when active); never hardcode a preset list in the page. Code in the
-  app is needed only for a function that no device had before.
+- A driver crate has only the protocol and the facts about its models.
+- **What only one device has, only that device shows.** The driver says what the
+  device can do (`Device::capabilities`, `Device::supported_settings` or an optional
+  trait such as `ComputerControl`) and within which limits (`Capabilities`), and the
+  pages follow; a page never asks for a vendor or a model. Build it so that the next
+  device with it needs no new page code. Code in the app is needed only for a function
+  that no device had before.
+- For headset equalizers, the page shows exactly the preset list that the driver
+  reports in `EqualizerSpec::presets` (in that order, plus "Custom" while it is active or a curve is saved);
+  never hardcode a preset list in the page.
 
 The device also stands on the page with all devices (`home_page.rs`). A new model of a
 known kind needs nothing there: its drawing comes from its parts or its layout (a keyboard
@@ -456,6 +445,7 @@ device.
 - [ ] `discovery.rs` written and registered in `mygearpanel-devices`
 - [ ] Pages built from the shared elements (step 11,
       [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md)); what is new is reusable too
+- [ ] Sample, page states and screenshots, if step 11 applies
 - [ ] [DEVICES.md](DEVICES.md) regenerated
 - [ ] Name added to the table in the main [README.md](../README.md#supported-devices)
 - [ ] `scripts/check.ps1` passes every step

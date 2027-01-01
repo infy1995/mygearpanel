@@ -26,6 +26,11 @@ look comes from the layout and the palette, not from decoration:
 - neutral surfaces and controls, with a nearly white accent for what is chosen.
   Strong color belongs to the devices and to success, warning and failure.
 
+A page or a widget looks finished, not only correct: one main visual, icons where a
+common sign exists, a live preview instead of words, only the options that apply, and
+the same group, order and words as on every other device. Look at its screenshot
+critically before you call it done.
+
 What we avoid, so the app does not look like other tools:
 
 - device pills along the top of the window;
@@ -37,17 +42,18 @@ Show less, not more: one idea per group, no ornament, no second accent color.
 
 ## Colors
 
-Colors are roles in `Colors`; pick by meaning, never by look. Which of them a
+There is one theme, dark. Colors are roles in `Colors`; pick by meaning, never by
+look. Which of them a
 control has in which state is in [States](#states).
 
 | Purpose | Token | Use for |
 | ------- | ----- | ------- |
 | Surfaces | `background` | the window, also behind the bar with the devices: the two are one, without a line between them |
-| | `surface`, `surface_hover` | the panel with the options of a device and the open tab, and a `Card`, also a clickable one under the mouse. No card lies on a panel or on another card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
+| | `surface`, `surface_hover` | the panel with the options of a device and the open tab; `surface_hover`: a clickable `Card` under the mouse. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | | `drawing_ground` | the body of a drawing of a device, darker than the window, with a `line` outline; what a drawing leaves free between and beside its parts |
 | | `drawing_shell`, `drawing_raised` | `drawing_shell` also: the ground around a drawing that is one button, under the mouse; a drawing made of shapes (`ShapeMap`): the shell of the device below, where nothing is clicked; the light end of what carries the rest (`Frame`) and of a small button that cannot be set (`Quiet`) |
-| Controls | `control`, `control_hover`, `control_pressed` | what the user operates on the panel, a card or the window. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
-| | `control_outline` | the outline of a control without a fill; cards never have one |
+| Controls | `control`, `control_hover`, `control_pressed` | what the user operates on the panel or the window. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
+| | `control_outline` | the outline of a control without a fill |
 | | `track` | the unfilled part of sliders, gauges and equalizer bands |
 | | `scroll_bar` | the scroll bar at rest |
 | Lines | `line` | thin lines that are no control: the grid of a chart, the edge of a swatch, of a small screen, of a key cap and of the window; the outline of a disabled control |
@@ -129,7 +135,7 @@ the mouse.
 ## Shapes and sizes
 
 - `radii.medium`: controls, tiles, banners and focus rings (but that of a tab,
-  which has the shape of the tab). `radii.large`: cards, items of the bar with
+  which has the shape of the tab). `radii.large`: items of the bar with
   the devices, popups and the badge on the taskbar. `radii.drawing`: the body of a
   drawing. `radii.small`: values inside a trough, keys and other small parts. A tab
   is round with `radii.large` at the top and straight down to the panel.
@@ -153,13 +159,13 @@ it keeps the family, and is measured and painted in it.
 | Role | Where |
 | ---- | ----- |
 | `PageTitle` | the title in the head of a page: the device name, "Settings", "Desk"; what the page without a device says |
-| `SectionTitle` | the semibold title of a group or a card (body size) |
+| `SectionTitle` | the semibold title of a group (body size) |
 | `Heading` | what the picked key does, at the top of its group |
 | `Body` | normal text and values |
 | `Muted` | explanations and notes, the state of a device beside its name |
 | `Warning` | a short warning about the chosen value, next to a warning icon |
 | `Caption` | the name and the state of a device in the bar (centred), group captions |
-| `Display` | one large number, e.g. a DPI value in a tile |
+| `Display` | one large number: the outlook of the Battery tab, the sensitivity on the drawing of a mouse |
 | `Control`, `ControlSelected` | text inside buttons, choices and tabs (the selected one is semibold) |
 | `Link` | clickable text: as neutral as other text, always underlined, with a face under the mouse like a button without a fill, `spacing.xs` wider than the text on each side |
 
@@ -187,6 +193,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   with such a setting, then the profiles) stands at the right end. Where the room ends, the
   state gets an ellipsis first and then the name; the number of an equal name, the badges and
   the controls stay whole. A message never changes the head and never moves the tabs.
+- **"Undo"** of a simple setting (`setting_undo.rs`): on every tab of a device with such a
+  setting. Its hint names the setting and the old value, on "Desk" also the device. It goes
+  with another tab, device, page or profile, when the old value is set by hand, and while the
+  device is away. It follows the value that the page shows, also one that the device has not
+  reported yet. The colors of keys have their own "Undo", on the tab "Lighting" alone.
 - **Two densities**: a part of the window whose height counts
   (`Element::tightens`) is roomy where all of it fits, and tight where it would be
   higher than its place; only below that it scrolls. Both have the same elements in
@@ -265,7 +276,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   last 36% · press any key") and has the whole reason behind a help button right after it
   (`PageHead::help`), so nothing below the head moves when it falls asleep or wakes. Where
   the room ends the level goes first, then what helps (`PageHead::shorter`). A low battery stands there as a
-  badge in place of the level, and a muted microphone as a badge beside it. The tab row
+  badge in place of the level (filled, without a sign), and a muted microphone, like other
+  things to know, as a sign in the warning color beside it. The tab row
   appears only when the device has two or more tabs; a page with one tab has
   no row. A tab stands for the part of the device whose behaviour is changed there. How
   strictly a keyboard filters double presses belongs to its keys: it is the last group on
@@ -283,6 +295,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   "Connection and settings" if it has the row "Settings", else the group
   "Connection": the title and the value alone, without the name of a row. The order of the
   tabs and the tab of every setting are in `device_tabs.rs` alone.
+- **Number of tabs**: a device has at most five tabs, and all of them fit the smallest window
+  in every language. A new setting goes on the tab of its subject; the row never scrolls,
+  shrinks or gets a "more" menu.
 - **A drawing and its options** (`Element::workbench`, the page of every device): the head,
   the drawing of the device, the tabs and one panel with the options. Only the options
   scroll. `arrange` in `mygearpanel-ui/src/arrange.rs` places them, by the room and the shape
@@ -363,8 +378,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **The page without a device**: a plug (`PlugPicture`), what to do, a hint and the button
   that opens the list of devices, centred, without a card. While the search runs, its text stands
   where the title will, and there is no hint and no button; nothing moves when it ends.
-- **Cards** (`Card`): only as the parts of another widget (`StatTile`); no page has one.
-- **Inside a group or a card**: the title (with the unit, "Polling rate (Hz)"), the
+- **Cards**: `Card` is only a part of `StatTile`; no page uses either.
+- **Inside a group**: the title (with the unit, "Polling rate (Hz)"), the
   controls. A choice goes *below* its name, or beside it (`named_row`) in a group with
   several of them. A `Switch` has its
   name on the left and the track at the right edge; as the only setting of a
@@ -396,7 +411,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the place is kept (`Element::room_for`, `Element::only_place`), so a text or a button that
   comes moves nothing. Only what went wrong gets no room kept: its text may make the row higher, and the
   button beside it stays where it is (the row that saves a macro). A button that can do
-  nothing now is not shown, except as an item of a menu; where buttons
+  nothing now is not shown, except as an item of a menu; some stay and are off: "Clear own
+  keys", "Save in the keyboard" while it cannot save, an update button while it works, and
+  a control of a device that is away. Where buttons
   come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
   own place: a double click must not answer the question. The exception is a
@@ -471,16 +488,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   color of their own keep it. Below the pictures always stands the button
   "Clear own keys", off while there are none, while keys are picked and while the keyboard is
   away. On a keyboard whose keys have nothing in common the words "Changes all keys" take its
-  place; nothing below it moves. The own keys are every key that differs from the last fill of
-  the whole keyboard, and those that a new fill only happens to match; the app remembers that
-  for each keyboard and profile. After a start of the app, after a change that the keyboard
-  refused, or when something else changed its colors, it is told from the colors alone
-  (`own_keys.rs`). Of a blend
+  place; nothing below it moves. Of a blend
   follows its direction, as four pictures without words. The bar with its colors stands above
   the field. The marked picture and the picker always agree: with nothing picked both follow
   what the keyboard shows, with several keys the picture chosen last, and one key always has
-  one color. The color on the picture "One color" does not go to "Last used", because nobody
-  chose it.
+  one color.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the options belong to the
   picked part: names in a column on the left, controls beside them. A part with
@@ -531,7 +543,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   a help button beside the name (`Group::help`) opens the text in a popup, so
   nothing on the page moves. One is open at a time; a click elsewhere, Escape,
   Tab or scrolling closes it. The sign of a tile also opens it while the mouse
-  rests there; a click keeps it open. Never put a grey sentence under a control.
+  rests there; a click keeps it open. Never put a grey sentence under a control. The one
+  exception is on the settings page, under the switch that keeps the app running when its
+  window is closed: do not copy it.
 - **Warnings** show only while they apply: one line with an icon under the
   control (`warning` in `setting_rows.rs`) that says what the choice costs,
   e.g. while a high polling rate is chosen. The sign of a warning or notice, a banner's
@@ -547,8 +561,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Spacing** comes from the `Space` scale, never from numbers:
   `Xs` between lines of one text block and between the items of the bar; `S`
   between a title and its controls, between the rows of a group and between separate buttons
-  of a choice; `M` between controls inside a group or a card, between cards and between a name and its
-  control; `L` inside a card (padding); `Xxl` and `Xl`
+  of a choice; `M` between controls inside a group and between a name and its
+  control; `L` between looser parts of one group; `Xxl` and `Xl`
   for the page margin (the head brings the space above the page). Use the same step for the same job on every page.
 - **Large windows** show everything larger, text and controls alike, on top of the scale
   of the screen: 8/7 from 2200x1200 on, 9/7 from 3200x1800 on (DIPs of the screen, both
@@ -592,6 +606,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   nothing. A `PartMap` to pick on is one stop: the arrow
   keys move inside it, Space picks and Escape drops the selection.
 - Meaning is never carried by color alone (see [Colors](#colors)).
+- A screen reader can say a name for every control, and no two of one kind have the same
+  one. A failure that the page shows is told at once. No serial number, unit ID or address
+  is ever told. How: [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md#elements).
 
 ## Wording
 
@@ -706,7 +723,14 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.drawing_gap_below` | `10` |
 | `metrics.settings_width` | `600` |
 | `metrics.settings_start_up_to` | `1900` |
+| `metrics.row_label_width` | `152` |
 | `metrics.row_label_width_narrow` | `96` |
+| `metrics.content_max_width` | `760` |
+| `metrics.popup_max_width` | `360` |
+| `metrics.key_sample_width` | `52` |
+| `metrics.color_field_height` | `160` |
+| `metrics.color_strip_width` | `24` |
+| `metrics.color_numbers_width` | `148` |
 | `metrics.head_slider_width` | `160` |
 | `metrics.pick_button_width` | `134` |
 | `metrics.kind_tile_width` | `73` |

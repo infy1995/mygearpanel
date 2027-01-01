@@ -5,10 +5,13 @@
 ## Tested
 
 These models were used with MyGearPanel on real hardware. Each vendor table is
-generated from `MODELS` in its driver crate; a test fails when the two differ.
-After changing a vendor's `MODELS`, regenerate its table with
-`MYGEARPANEL_BLESS=1 cargo test -p mygearpanel-<vendor> --test devices_doc` and
-commit the file.
+made from the list of models in the app itself.
+
+<!-- Each vendor table is generated from `MODELS` in its driver crate; a test fails when the
+two differ. After changing a vendor's `MODELS`, regenerate its table with
+(PowerShell)
+`$env:MYGEARPANEL_BLESS=1; cargo test -p mygearpanel-<vendor> --test devices_doc; Remove-Item Env:MYGEARPANEL_BLESS`
+and commit the file. -->
 
 The drawing of a keyboard shows the keys that Windows gets: a key with other work shows
 that work, and with two keyboards a press on one also shows on the page of the other.
@@ -112,11 +115,10 @@ stay as they are, and a backup made then does not hold them. If you used MyGearP
 it made backups, yours holds the settings from the first change after that update. A change made right
 before you close MyGearPanel is dropped if there is no backup yet.
 
-The app has a page with all of them. The protocol behind them:
+The protocol behind the headset:
 [protocols/turtle-beach.md](protocols/turtle-beach.md).
 
-The headset stores its settings itself, so MyGearPanel reads them. Only
-your own curve of an equalizer goes into `settings.ini` when you choose a preset,
+Only your own curve of an equalizer goes into `settings.ini` when you choose a preset,
 which overwrites it in the headset. "Custom" brings the saved curve back. A preset whose
 bands you move does not replace it until you click "Save as Custom" below the bands.
 While Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one
@@ -130,8 +132,8 @@ of the two programs can get its answers.
 | K100 RGB | keyboard | cable (USB `1B1C:1B7D`) | polling rate, brightness |
 <!-- devices:corsair:end -->
 
-The app has a page with both settings; the `mygearpanel-cli` command
-([CLI.md](CLI.md)) changes them too. The protocol behind them:
+The app has a page for it; the `mygearpanel-cli` command ([CLI.md](CLI.md))
+changes the polling rate and brightness. The protocol behind it:
 [protocols/corsair.md](protocols/corsair.md).
 
 The keyboard stores its settings itself, so MyGearPanel reads them and saves
@@ -208,7 +210,7 @@ without MyGearPanel, and the tab "Lighting" chooses the effect, its speed, direc
 and the brightness. It also gives each key a color of its own, which the keyboard stores beside
 the effect. The `mygearpanel-cli` command ([CLI.md](CLI.md)) can only read the light, the
 sleep time, the debounce level and the battery, not the colors or the pairs of the keys. The
-driver is `mygearpanel-sonix`, after the maker of the controller. The protocol behind it:
+protocol behind it:
 [protocols/sonix.md](protocols/sonix.md).
 
 It works on its 2.4 GHz receiver and on the cable, with the switch on the keyboard in the

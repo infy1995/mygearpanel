@@ -38,18 +38,10 @@ follows, and where to find the rest.
 - MyGearPanel stays light. Before changing work in the background or adding a
   dependency, read CONTRIBUTING.md "Stay light": no polling, and measure.
 - Before a change of the UI read
-  [docs/BUILDING_A_PAGE.md](docs/BUILDING_A_PAGE.md) and
-  [docs/DESIGN.md](docs/DESIGN.md).
-- When you build or change a page or a widget, make it look finished, not
-  only correct: one main visual, icons where a common sign exists, a live
-  preview instead of words, and only the options that apply. Stay within
-  [docs/DESIGN.md](docs/DESIGN.md), and look at a screenshot critically
-  before you call it done.
-- Pages of all devices (keyboards, headsets, mice) are built from the same
-  shared elements. Add a new element only for something a device has extra
-  and no existing element fits, and make it a reusable widget too
-  (CONTRIBUTING.md, "UI: reuse elements"; the list of what exists:
-  docs/BUILDING_A_PAGE.md, "Elements").
+  [docs/BUILDING_A_PAGE.md](docs/BUILDING_A_PAGE.md) (the shared
+  [elements](docs/BUILDING_A_PAGE.md#elements) that every page is built from) and
+  [docs/DESIGN.md](docs/DESIGN.md) (also when a page counts as
+  [finished](docs/DESIGN.md#character)).
 - Never write firmware-related code.
 - Everything on GitHub and in the repository is in English, also when you
   talk to the owner in another language (CONTRIBUTING.md, "Language").

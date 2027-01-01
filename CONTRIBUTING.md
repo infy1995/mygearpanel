@@ -19,36 +19,44 @@ conflict, lightness wins or the owner decides.
   notification, a command). A delay or a retry is fine when an event started
   it and it ends by itself after a few steps.
 - **Ask on a timer only a device that never reports on its own.** Its protocol
-  notes must show that with a measurement. Ask at most twice a second while
-  its page is visible, and at most once a minute otherwise, only for a value
-  shown elsewhere (the battery). A device that reports everything but its battery
-  level is asked for that alone: at most once a minute, every 20 seconds while
-  the window is shown (or the taskbar shows it, if its report that it fell asleep can be
-  missing), or every 5 seconds while its page is visible, and only if
-  the notes show that this does not keep it awake. A setting that can be changed on the
-  device without a report may be read with it while the page shows that setting,
-  but only for a short while if that keeps the device awake.
-  Away from its page a question may
-  come up to a quarter of that time early, to share a wakeup with another device.
-  Where its receiver keeps the changes until they are fetched, they may be fetched twice
-  a second while the window is shown, if that sends the device nothing. Do none of this
-  while the device is absent or asleep (one that cannot report that it is back may be
-  asked on, with one try at a time; one whose report can be missing may be asked
-  every 10 seconds whether it is back, while the user sees it, with one request that
-  waits for no answer and is left out while nobody uses the computer), the session is locked, the computer sleeps or the
-  vendor application runs. The only other timers are the refresh of an OLED display that
-  the user turned on, a macro while it plays (not while it only holds its
-  keys down), its replay on the page or the example of a pair of
-  keys (at most 1.5 seconds each), a lighting effect that the
-  user chose while it moves (at most 20 pictures a second), the same effect on the drawing
-  of the keyboard while the tab Lighting has it in view in the active window, the preview of an effect on its
-  small tile there while the user points at it (the mouse, or the ring of the focus; at most 20
-  pictures a second), the sign of life for a
-  keyboard that the user gave to MyGearPanel, if it needs one (the K100 RGB every 50
-  seconds; without it the keyboard takes the control back), and a clicked or shortly
-  pressed key of a drawing until it comes back or the ball beside a pair of keys until it
-  lies still (150 ms each). Only the replay, the example and the ball get about 60 pictures a second,
-  because they end by themselves; what is in view with them is painted along until then.
+  notes must show that with a measurement.
+  - At most twice a second while its page is visible, and at most once a minute
+    otherwise, only for a value shown elsewhere (the battery).
+  - A device that reports everything but its battery level is asked for that alone:
+    at most once a minute, every 20 seconds while the window is shown (or the
+    taskbar shows it, if its report that it fell asleep can be missing), or every
+    5 seconds while its page is visible, and only if the notes show that this does
+    not keep it awake.
+  - A setting that can be changed on the device without a report may be read with it
+    while the page shows that setting, but only for a short while if that keeps the
+    device awake.
+  - Away from its page a question may come up to a quarter of that time early, to
+    share a wakeup with another device.
+  - Where its receiver keeps the changes until they are fetched, they may be fetched
+    twice a second while the window is shown, if that sends the device nothing.
+  - Do none of this while the device is absent or asleep, the session is locked,
+    the computer sleeps or the vendor application runs. One that cannot report that
+    it is back may be asked on, with one try at a time; one whose report can be
+    missing may be asked every 10 seconds whether it is back, while the user sees
+    it, with one request that waits for no answer and is left out while nobody uses
+    the computer.
+- **The only other timers:**
+  - the refresh of an OLED display that the user turned on;
+  - a macro while it plays (not while it only holds its keys down);
+  - its replay on the page, and the example of a pair of keys (at most 1.5 seconds
+    each);
+  - a lighting effect that the user chose, while it moves (at most 20 pictures a
+    second), and the same effect on the drawing of the keyboard while the tab
+    Lighting has it in view in the active window;
+  - the preview of an effect on its small tile there while the user points at it
+    (the mouse, or the ring of the focus; at most 20 pictures a second);
+  - the sign of life for a keyboard that the user gave to MyGearPanel, if it needs
+    one (without it the keyboard takes the control back);
+  - a clicked or shortly pressed key of a drawing until it comes back, and the ball
+    beside a pair of keys until it lies still (at most 150 ms each).
+
+  Only the replay, the example and the ball get about 60 pictures a second, because
+  they end by themselves; what is in view with them is painted along until then.
 - **Pay only for what is used.** No work for a hidden window, an absent
   device or a feature that is off.
 - **One small process.** No helper services, no web engine, no account, no
@@ -73,51 +81,17 @@ Cargo.toml              workspace: shared versions, dependencies and lints
 crates/
   mygearpanel-core/     types and traits only; no OS calls, no vendor code
   mygearpanel-ui/       platform independent UI: theme, layout, widgets, input
-    src/theme.rs        design tokens: colors, spacing, radii, fonts, icons
-    src/canvas.rs       the drawing API (`Canvas`) + `RecordingCanvas` for tests
-    src/element.rs      the element tree: layout, paint, hit testing
-    src/program.rs      the Elm-style loop: model, update, view, input
-    src/widget/*.rs     the reusable widgets, one file each
   mygearpanel-i18n/     every user-visible text, in every language
-    src/strings.rs      `Strings`: one field per text
-    src/en.rs, pl.rs    `const EN`, `const PL`: the texts of one language
-  mygearpanel-win/      Windows backend: window, Direct2D, DirectWrite, taskbar
-                        widgets and tray, HID transports, PNG screenshots,
-                        native telemetry (`telemetry.rs`), the
-                        Windows language; the only crate with `unsafe`
-  mygearpanel-app/      the desktop app `mygearpanel-app` (Velopack updates)
-    build.rs, mygearpanel-app.rc  embed the app icon into the exe
-    src/app.rs          model, messages, update and the main page
-    src/settings_store.rs, preferences.rs  the saved device settings and the
-                        choices of the app
-    src/gallery.rs      the `--gallery` page: every widget with sample values
-    src/devices.rs      the device worker: the thread that talks to devices
-    src/device_page.rs  the page of the selected device, the same for every kind: head,
-                        tabs, and what the open tab shows
-    src/device_tabs.rs  which tabs a device has, and which one shows a setting
-    src/device_tab.rs   the Device tab, the same for every kind of device
-    src/home_page.rs    the page with all devices, each with its state and one setting
-    src/mouse_page.rs   the settings of the selected mouse on the main page
-    src/keyboard_page.rs  the settings of the selected keyboard (Lighting and
-                        Display tabs)
-    src/stored_light_page.rs  the Lighting tab of a keyboard that computes its
-                        effects itself
-    src/keys_page.rs    the Keys tab, drawn from a view of the keys; programmed_keys.rs
-                        makes it for a keyboard that stores what they do,
-                        controlled_keys.rs for one that MyGearPanel controls
-    src/snap_tap_page.rs  the Snap Tap tab: pairs of keys of which not both work
-    src/oled.rs         128×40 monochrome OLED configuration and bitmap renderer
-    src/sample.rs       sample devices in named states: screenshots and tests
-    src/simulated.rs    simulated devices for the device worker (`--sample-devices`)
-    src/main.rs         starts Velopack and the window (or a screenshot)
-    tests/pages/        whole pages without a window: named states, layout
-                        checks, flows by mouse and keyboard
+  mygearpanel-win/      Windows backend: window, drawing, taskbar and tray, HID
+                        transports; the only crate with `unsafe`
+  mygearpanel-app/      the desktop app `mygearpanel-app` (its modules:
+                        docs/ARCHITECTURE.md)
   mygearpanel-devices/  `connected_devices`: the one list of connected devices,
                         the only crate that knows every driver
   mygearpanel-cli/      the `mygearpanel-cli` binary (documented in docs/CLI.md)
   mygearpanel-<vendor>/ one driver crate per vendor protocol
-                        (`mygearpanel-corsair`: K100 RGB polling rate and
-                        brightness; `mygearpanel-logitech`: HID++ 2.0;
+                        (`mygearpanel-corsair`: K100 RGB;
+                        `mygearpanel-logitech`: HID++ 2.0;
                         `mygearpanel-sonix`: Dark Project ALU104 Onionite
                         keyboard; `mygearpanel-steelseries`: Apex OLED, RGB
                         lighting and Arctis Nova 7 headset;
@@ -125,19 +99,7 @@ crates/
 assets/icon/            the app icon: SVG sources and the generated ICO and PNG
 assets/licenses/        license texts of crates that ship none, notices of Velopack
 assets/screenshots/     the pictures in README.md
-docs/
-  README.md             the map: which doc to read for which task
-  DEVICES.md            the supported devices (table generated from the code)
-  ARCHITECTURE.md       layers and updates
-  DESIGN.md             the look and layout rules of the UI
-  CLI.md                the `mygearpanel-cli` command: every command, exit codes, errors
-  ADDING_A_DEVICE.md    the recipe for supporting a new device
-  REVIEWING.md          how to review a pull request or your own branch
-  RELEASING.md          how to publish a release
-  protocols/            protocol research (layout: protocols/README.md)
-    README.md           rules and templates
-    <vendor>.md         the protocol: facts, byte layouts, sources
-    captures/<vendor>-<model>.md  recorded request/reply bytes
+docs/                   the docs; the map: docs/README.md
 .github/workflows/
   ci.yml                checks on pull requests and main (Linux) + Windows build
                         + guardrails (see "Guardrails")
@@ -291,13 +253,7 @@ ad hoc in the app. Before a change of the UI read
   in [docs/DESIGN.md](docs/DESIGN.md#values) with the theme. A text that must
   stay on one line (a device name in the bar) is drawn with
   `Canvas::text_trimmed`.
-- **A new element is a new widget file** with tests (at least one paint test
-  with `RecordingCanvas` and one hit test, see the existing widgets) **and an
-  entry in the `--gallery` page** (`mygearpanel-app/src/gallery.rs`), the living
-  catalogue of all widgets. It also gets a row in the table of
-  [docs/BUILDING_A_PAGE.md](docs/BUILDING_A_PAGE.md#elements), which a test
-  (`mygearpanel-ui/tests/page_guide.rs`) checks. Check the look with
-  `cargo run -p mygearpanel-app -- --screenshot target\screenshots\gallery.png --gallery`.
+- **A new element is a new widget** ([New widget](docs/BUILDING_A_PAGE.md#new-widget)).
 - **Rule of two applies to widgets**: when a second widget needs the same
   drawing (e.g. the card background `Surface`), it moves into its own
   widget that both use.
@@ -589,6 +545,8 @@ that fits our architecture.
 - Taskbar, tray icon and Explorer are a case in the optional
   `scripts/ui-check.ps1`: a new case is one `Add-Case` block there. How to run
   either script: the comment at its top.
+- A type that a test of `tests/pages` needs is public in a public module of `lib.rs`,
+  or re-exported by one (as `devices.rs` does).
 - Every bug fix comes with a test that fails without the fix.
 - Tests may use `unwrap()`/`expect()`; prefer `assert_eq!` over `assert!` so
   failures show both values.
@@ -758,7 +716,7 @@ problem instead.
 
 | Check | Where it runs | Run it locally |
 |-------|---------------|----------------|
-| fmt, clippy | pre-commit and pre-push hooks; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1 --quick` |
+| fmt, clippy | pre-commit and pre-push hooks; CI: fmt in `checks` (Linux), clippy in `checks` and `windows` | `.\scripts\check.ps1 --quick` |
 | test, doc, docs (links, DEVICES.md) | pre-push hook; CI `checks` (Linux) and `windows` | `.\scripts\check.ps1` |
 | The summaries of CI (numbers of tests, memory and wakeups) are right | pre-push hook; CI `windows` | `.\scripts\summaries-check.ps1` |
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |

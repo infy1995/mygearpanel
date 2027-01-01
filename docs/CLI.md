@@ -12,9 +12,7 @@ Build and run it from the repository:
 cargo run -p mygearpanel-cli -- list
 ```
 
-`mygearpanel-cli --help` prints the same commands as this page; a unit test
-(`crates/mygearpanel-cli/src/main.rs`) checks that every command of the help
-is described here. A new or changed command updates this page.
+`mygearpanel-cli --help` prints the same commands as this page.
 
 ## Device settings
 
