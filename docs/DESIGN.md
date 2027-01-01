@@ -402,7 +402,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **What a picked key does**: its name and sign, then the kinds of work as `Tiles`, four in a
   row and eight where each gets `kind_tile_width`; their names are never cut. Below them only
   what belongs to the chosen kind, in the same order and with the same names on every keyboard:
-  less before more (quieter, louder; dimmer, brighter), previous before next. With nothing picked the hint stands at the top of the group.
+  less before more (quieter, louder; dimmer, brighter), previous before next. With nothing
+  picked the hint stands at the top of the group.
 - **Only what applies**: a group shows the controls that belong to what is
   chosen now, never greyed out ones for something else (the options of a
   lighting effect, the kinds of work of a key). It is as high as what it shows and

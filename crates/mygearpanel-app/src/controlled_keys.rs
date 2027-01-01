@@ -4,32 +4,22 @@
 use std::collections::BTreeMap;
 
 use mygearpanel_core::{
-    KeyWorkKind, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey, Modifiers, PartId,
-    PartKind, Shortcut,
+    KeyboardFunction, KeyboardLayout, KeyboardPart, PartId, PartKind, Shortcut,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 
+use crate::action_picker::ActionPicker;
 use crate::app::Msg;
 use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
-use crate::key_actions::{FUNCTIONS, KeyAction, MODIFIERS, key_parts};
-use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
+use crate::key_actions::{FUNCTIONS, KINDS, KeyAction, key_parts};
+use crate::key_editor::{ActionKind, KeyEditor};
 use crate::keyboard_page::part_label;
 use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::macro_rows::{macro_line, picked_press};
 use crate::macros::{MacroReplay, PlayMode};
-use crate::work_names::{self, function_name, media_name, told_work_name, work_glyph};
-
-/// The kinds of work that a key can get, in the order of the page.
-const KINDS: [ActionKind; 6] = [
-    ActionKind::Usual,
-    ActionKind::Press,
-    ActionKind::Macro,
-    ActionKind::Media,
-    ActionKind::Keyboard,
-    ActionKind::Nothing,
-];
+use crate::work_names::{self, told_work_name, wheel_action_name, work_glyph};
 
 /// Everything the view of the keys is made from.
 #[derive(Debug, Clone, Copy)]
@@ -149,7 +139,8 @@ impl ControlledKeys<'_> {
         }
         let own = self.control.keys.get(&part.id).copied();
         let opened = self.editor.opened();
-        let kind = opened.unwrap_or_else(|| kind_of(own));
+        let kind =
+            opened.unwrap_or_else(|| own.map_or(ActionKind::Usual, |action| action.kind().into()));
         PickedKey {
             names,
             work: self.work_name(part.id),
@@ -173,46 +164,29 @@ impl ControlledKeys<'_> {
     /// Returns the kinds of work for `part`, with `kind` chosen, and the
     /// options it has.
     fn key_rows(&self, part: PartId, kind: ActionKind, is_lock: bool) -> Vec<KeyRow> {
-        let kinds = KINDS.map(|kind| {
-            let msg = match kind {
-                ActionKind::Usual => self.change_key(part, None),
-                ActionKind::Press => Msg::Keys(KeysMsg::Choose(true)),
-                ActionKind::Macro => self.change_key(part, Some(KeyAction::Macro(()))),
-                ActionKind::Media | ActionKind::Mouse | ActionKind::Keyboard => {
-                    Msg::Keys(KeysMsg::Open(kind))
-                }
-                ActionKind::Nothing => self.change_key(part, Some(KeyAction::Nothing)),
-            };
-            (kind, msg)
-        });
-        let kinds = KeyRow::Kinds {
-            kinds: kinds.into(),
-            chosen: Some(kind),
+        let own = self.control.keys.get(&part).copied();
+        let functions = FUNCTIONS
+            .into_iter()
+            .filter(|&function| function != KeyboardFunction::ShortcutLock || self.can_lock());
+        let picker = ActionPicker {
+            kinds: &KINDS,
+            functions: &functions.collect::<Vec<_>>(),
+            action: own,
+            open: Some(kind),
+            press: match own {
+                Some(KeyAction::Press { modifiers, key }) => Some((modifiers, key)),
+                _ => None,
+            },
+            macro_tile: self.change_key(part, Some(KeyAction::Macro(()))),
+            change: &|action| self.change_key(part, action),
+            layout: self.layout,
+            strings: self.strings,
         };
-        let options = match kind {
-            ActionKind::Press => Some(self.press_row(part)),
-            ActionKind::Macro => Some(self.macro_row(part)),
-            ActionKind::Media => {
-                let keys =
-                    MediaKey::ALL.map(|key| (KeyAction::Media(key), media_name(key, self.strings)));
-                Some(self.functions(part, keys.into_iter()))
-            }
-            ActionKind::Keyboard => {
-                let works = |function: &KeyboardFunction| {
-                    *function != KeyboardFunction::ShortcutLock || self.can_lock()
-                };
-                let functions = FUNCTIONS.into_iter().filter(works).map(|function| {
-                    let name = function_name(function, self.strings);
-                    (KeyAction::Keyboard(function), name)
-                });
-                Some(self.functions(part, functions))
-            }
-            // It has no work of a mouse.
-            ActionKind::Usual | ActionKind::Mouse | ActionKind::Nothing => None,
-        };
-        let has_lock = is_lock && matches!(kind, ActionKind::Usual | ActionKind::Keyboard);
-        let lock = has_lock.then(|| self.lock_row());
-        [Some(kinds), options, lock].into_iter().flatten().collect()
+        let mut rows = picker.rows(|| vec![self.macro_row(part)]);
+        if is_lock && matches!(kind, ActionKind::Usual | ActionKind::Keyboard) {
+            rows.push(self.lock_row());
+        }
+        rows
     }
 
     /// Returns the sign beside what `part` does now.
@@ -233,56 +207,6 @@ impl ControlledKeys<'_> {
             Some(action) => work_names::work_name(action, self.layout, strings),
             None if self.layout.is_silent(part) => strings.wheel_nothing.to_owned(),
             None => strings.key_as_usual.to_owned(),
-        }
-    }
-
-    /// Returns the buttons of `functions`, each with its name, for `part`.
-    fn functions(
-        &self,
-        part: PartId,
-        functions: impl Iterator<Item = (KeyAction, &'static str)>,
-    ) -> KeyRow {
-        let own = self.control.keys.get(&part);
-        let options = functions.map(|(action, name)| KeyOption {
-            name,
-            icon: Some(work_glyph(action)),
-            is_chosen: own == Some(&action),
-            msg: self.change_key(part, Some(action)),
-        });
-        KeyRow::Buttons(options.collect())
-    }
-
-    /// Returns the modifiers and the key of the shortcut of `part`.
-    fn press_row(&self, part: PartId) -> KeyRow {
-        let Some(&KeyAction::Press { modifiers, key }) = self.control.keys.get(&part) else {
-            return KeyRow::Press {
-                modifiers: Vec::new(),
-                key: None,
-            };
-        };
-        let options = MODIFIERS.map(|held| {
-            let toggled = modifiers.toggled(held.modifier);
-            let action = KeyAction::Press {
-                modifiers: toggled,
-                key,
-            };
-            KeyOption {
-                name: held.name,
-                icon: None,
-                is_chosen: modifiers.has(held.modifier),
-                msg: self.change_key(part, Some(action)),
-            }
-        });
-        KeyRow::Press {
-            modifiers: options.into(),
-            key: Some(work_names::work_name(
-                KeyAction::Press {
-                    modifiers: Modifiers::NONE,
-                    key,
-                },
-                self.layout,
-                self.strings,
-            )),
         }
     }
 
@@ -343,30 +267,6 @@ impl ControlledKeys<'_> {
     }
 }
 
-/// Returns the kind of what the user chose for a key, if anything.
-fn kind_of(own: Option<KeyAction>) -> ActionKind {
-    own.map_or(ActionKind::Usual, |action| match action.kind() {
-        KeyWorkKind::Press => ActionKind::Press,
-        KeyWorkKind::Macro => ActionKind::Macro,
-        KeyWorkKind::Media => ActionKind::Media,
-        KeyWorkKind::Mouse => ActionKind::Mouse,
-        KeyWorkKind::Keyboard => ActionKind::Keyboard,
-        KeyWorkKind::Nothing => ActionKind::Nothing,
-    })
-}
-
-const fn wheel_action_name(action: WheelAction, strings: &'static Strings) -> &'static str {
-    match action {
-        WheelAction::KeyBrightness => strings.wheel_key_brightness,
-        WheelAction::Volume => strings.wheel_volume,
-        WheelAction::Tracks => strings.wheel_tracks,
-        WheelAction::Scroll => strings.wheel_scroll,
-        WheelAction::ScrollSideways => strings.wheel_scroll_sideways,
-        WheelAction::Zoom => strings.wheel_zoom,
-        WheelAction::Nothing => strings.wheel_nothing,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use mygearpanel_i18n::Language;
@@ -374,6 +274,7 @@ mod tests {
 
     use super::*;
     use crate::key_actions::parse_action;
+    use crate::key_editor::KeysMsg;
     use crate::macros::Pauses;
     use crate::sample::{SampleState, devices_in};
 
@@ -384,7 +285,16 @@ mod tests {
 
     /// Returns the view of the K100 with `control` and `part` picked.
     fn view_of(control: &ControlConfig, part: PartId, opened: Option<ActionKind>) -> KeysView {
-        let device = devices_in(SampleState::Keyboard).remove(0);
+        view_on(&devices_in(SampleState::Keyboard)[0], control, part, opened)
+    }
+
+    /// Returns the view of `device` with `control` and `part` picked.
+    fn view_on(
+        device: &DeviceView,
+        control: &ControlConfig,
+        part: PartId,
+        opened: Option<ActionKind>,
+    ) -> KeysView {
         let layout = device.controlled_layout().unwrap();
         let index = key_parts(layout).position(|key| key.id == part);
         let mut editor = KeyEditor::default();
@@ -394,7 +304,7 @@ mod tests {
             editor.open(kind);
         }
         let keys = ControlledKeys {
-            device: &device,
+            device,
             layout,
             control,
             editor: &editor,
@@ -412,6 +322,11 @@ mod tests {
     fn changed(part: PartId, action: &str) -> ControlConfig {
         let action = parse_action(action).unwrap();
         ControlConfig::default().with(ControlChange::Key(part, Some(action)))
+    }
+
+    fn chosen_in(options: &[KeyOption]) -> Vec<&'static str> {
+        let chosen = options.iter().filter(|option| option.is_chosen);
+        chosen.map(|option| option.name).collect()
     }
 
     /// Returns the change that `msg` asks for.
@@ -447,13 +362,18 @@ mod tests {
 
         assert_eq!((&*picked.names[0], &*picked.work), ("A", "Nothing"));
         assert_eq!(picked.is_pressing, None);
-        let [KeyRow::Kinds { kinds, chosen }] = &picked.rows[..] else {
+        let [KeyRow::Tiles(kinds)] = &picked.rows[..] else {
             panic!("{:?}", picked.rows);
         };
-        assert_eq!(*chosen, Some(ActionKind::Nothing));
-        assert!(kinds.iter().map(|(kind, _)| *kind).eq(KINDS));
-        assert_eq!(change_in(&kinds[0].1), &ControlChange::Key(A, None));
-        assert_eq!(kinds[1].1, Msg::Keys(KeysMsg::Choose(true)));
+        assert_eq!(chosen_in(kinds), ["Nothing"]);
+        let names: Vec<_> = kinds.iter().map(|kind| kind.name).collect();
+        let all = ["Default", "Key", "Macro", "Media", "Keyboard", "Nothing"];
+        assert_eq!(names, all);
+        assert_eq!(change_in(&kinds[0].msg), &ControlChange::Key(A, None));
+        assert_eq!(kinds[1].msg, Msg::Keys(KeysMsg::Choose(true)));
+        // One click gives the key its macro.
+        let plays = ControlChange::Key(A, Some(KeyAction::Macro(())));
+        assert_eq!(change_in(&kinds[2].msg), &plays);
     }
 
     #[test]
@@ -489,12 +409,29 @@ mod tests {
         let picked = picked_of(&changed(A, "mute"), A, Some(ActionKind::Keyboard));
 
         assert_eq!(picked.work, "Mute sound");
-        let [KeyRow::Kinds { chosen, .. }, KeyRow::Buttons(options)] = &picked.rows[..] else {
+        let [KeyRow::Tiles(kinds), KeyRow::Buttons(options)] = &picked.rows[..] else {
             panic!("{:?}", picked.rows);
         };
-        assert_eq!(*chosen, Some(ActionKind::Keyboard));
+        assert_eq!(chosen_in(kinds), ["Keyboard"]);
         assert!(options.iter().all(|option| !option.is_chosen));
         assert_eq!(options.len(), FUNCTIONS.len());
+    }
+
+    #[test]
+    fn lock_is_offered_only_where_the_keyboard_can_lock() {
+        let mut device = devices_in(SampleState::Keyboard).remove(0);
+        for can_lock in [true, false] {
+            device.control.as_mut().unwrap().shortcut_lock = can_lock;
+            let control = ControlConfig::default();
+            let view = view_on(&device, &control, A, Some(ActionKind::Keyboard));
+
+            let rows = view.picked.unwrap().rows;
+            let [_, KeyRow::Buttons(options)] = &rows[..] else {
+                panic!("{rows:?}");
+            };
+            let lock = Language::English.strings().shortcut_lock;
+            assert_eq!(options.iter().any(|it| it.name == lock), can_lock);
+        }
     }
 
     #[test]
@@ -548,7 +485,7 @@ mod tests {
         };
         assert_eq!(options.iter().filter(|option| option.is_chosen).count(), 1);
         assert_eq!(pressing.is_pressing, Some(true));
-        assert!(matches!(pressing.rows[..], [KeyRow::Kinds { .. }]));
+        assert!(matches!(pressing.rows[..], [KeyRow::Tiles(_)]));
     }
 
     #[test]

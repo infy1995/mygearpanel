@@ -534,7 +534,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`asked_keys.rs`), which drops a replaced change by the same rule as the worker, because that never
   answers it. `keys_page.rs` draws a `KeysView`, which `programmed_keys.rs` makes from the
   `StoredKeysSpec` and these works (`ShownWorks` in `stored_works.rs`), and `controlled_keys.rs` for a
-  keyboard that MyGearPanel controls. Both say what a key does with one type,
+  keyboard that MyGearPanel controls. What can be chosen for a key comes from one builder for both
+  (`action_picker.rs`). Both say what a key does with one type,
   `Action` in `mygearpanel-core`: `KeyWork` for stored keys names a macro in the memory of the
   keyboard, `KeyAction` (`key_actions.rs`) plays the one recorded for the key. The macros that stored
   keys play (`Command::ChangeMacros`,

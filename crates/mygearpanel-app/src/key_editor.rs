@@ -1,6 +1,6 @@
 //! Which key the user changes on the drawing of a keyboard.
 
-use mygearpanel_core::{KeyLayer, KeyboardLayout, PartId};
+use mygearpanel_core::{KeyLayer, KeyWorkKind, KeyboardLayout, PartId};
 use mygearpanel_ui::widget::MapPick;
 
 use crate::key_actions::key_parts;
@@ -23,6 +23,19 @@ pub enum ActionKind {
     Keyboard,
     /// Nothing.
     Nothing,
+}
+
+impl From<KeyWorkKind> for ActionKind {
+    fn from(kind: KeyWorkKind) -> Self {
+        match kind {
+            KeyWorkKind::Press => Self::Press,
+            KeyWorkKind::Macro => Self::Macro,
+            KeyWorkKind::Media => Self::Media,
+            KeyWorkKind::Mouse => Self::Mouse,
+            KeyWorkKind::Keyboard => Self::Keyboard,
+            KeyWorkKind::Nothing => Self::Nothing,
+        }
+    }
 }
 
 /// Something the user did on the drawing of the keys.
