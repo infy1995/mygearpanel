@@ -219,14 +219,14 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
         let position = slider.position;
         let enabled = slider.enabled;
         let on_change = slider.on_change;
-        let element = Self::leaf(Face {
+        let face = Face {
             position,
             scale,
             enabled,
-            shown: slider.shown,
-        })
-        .key("slider")
-        .width(Length::Fill);
+            shown: slider.shown.map(Rc::new),
+        };
+        let values = face.clone();
+        let element = Self::leaf(face).key("slider").width(Length::Fill);
         let element = match slider.longest {
             Some(width) => element.max_width_from_theme(width),
             None => element,
@@ -234,10 +234,12 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
         if !enabled {
             return element;
         }
+        let set = Rc::clone(&on_change);
         let element = element.on_adjust(move |adjust| {
             let new = scale.adjust(position, adjust);
             (new != position.min(scale.last)).then(|| on_change(new))
         });
+        let element = element.on_number(move |number| values.nearest(number).map(|new| set(new)));
         let element = match slider.on_drag {
             Some((preview, cancelled)) => {
                 let preview = move |drag| match drag {
@@ -270,33 +272,58 @@ pub(super) const fn thumb_color(enabled: bool, colors: &Colors, state: State) ->
 }
 
 /// What a [`Slider`] looks like.
+#[derive(Clone)]
 struct Face {
     position: usize,
     scale: Scale,
     enabled: bool,
     /// See [`Slider::shown`].
-    shown: Option<Shown>,
+    shown: Option<Rc<Shown>>,
 }
 
 impl Face {
+    /// Returns the value at `position`.
+    fn value_at(&self, position: usize) -> f64 {
+        let value = self.shown.as_ref().map(|shown| (shown.at)(position));
+        f64::from(value.unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX)))
+    }
+
+    /// Returns the position whose value is nearest to `number`; `None` if that is the value now.
+    fn nearest(&self, number: f64) -> Option<usize> {
+        let Range {
+            value: now,
+            min,
+            max,
+            ..
+        } = self.range();
+        // Far away from all of them every distance would be the same.
+        let number = number.max(min).min(max);
+        let distance = |position: &usize| (self.value_at(*position) - number).abs();
+        let positions = 0..=self.scale.last;
+        let nearest = positions.min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let is_now = is_same(number, now) || is_same(self.value_at(nearest), now);
+        (!is_now).then_some(nearest)
+    }
+
     /// Returns the values of the slider as its field shows them.
     fn range(&self) -> Range {
-        let value_at = |position: usize| {
-            let value = self.shown.as_ref().map(|shown| (shown.at)(position));
-            f64::from(value.unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX)))
-        };
         let last = self.scale.last;
         let position = self.position.min(last);
         // The steps of a list can differ: the one from here counts.
         let from = position.min(last.saturating_sub(1));
         let number = self.shown.as_ref().map(|shown| f64::from(shown.number));
         Range {
-            value: number.unwrap_or_else(|| value_at(position)),
-            min: value_at(0),
-            max: value_at(last),
-            step: value_at((from + 1).min(last)) - value_at(from),
+            value: number.unwrap_or_else(|| self.value_at(position)),
+            min: self.value_at(0),
+            max: self.value_at(last),
+            step: self.value_at((from + 1).min(last)) - self.value_at(from),
         }
     }
+}
+
+/// Returns whether two values of a slider, which are whole numbers, are the same.
+fn is_same(one: f64, other: f64) -> bool {
+    (one - other).abs() < 0.5
 }
 
 impl Draw for Face {

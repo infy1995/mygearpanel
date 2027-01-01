@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure};
-use crate::element::{Draw, Edit, Element, State};
+use crate::element::{Draft, Draw, Edit, Element, State};
 use crate::geometry::{Rect, Size};
-use crate::tell::{Kind, Telling, with_unit};
+use crate::tell::{Kind, Telling, whole, with_unit};
 use crate::theme::{TextRole, Theme};
 use crate::widget::face::OutlinedFace;
 
@@ -121,9 +121,16 @@ impl<Msg: 'static> From<NumberField<Msg>> for Element<Msg> {
             return element;
         };
         let on_step = field.on_step;
+        let set = Rc::clone(&on_commit);
         let element = element.on_edit(value, digits, move |edit| match edit {
             Edit::Commit(value) => on_commit(value),
             Edit::Step(steps) => on_step.as_ref().and_then(|on_step| on_step(steps)),
+        });
+        // No more digits than can be typed.
+        let most = (0..digits.clamp(1, Draft::MAX_DIGITS)).fold(0, |most, _| most * 10 + 9);
+        let element = element.on_number(move |number| {
+            let new = u32::try_from(whole(number, 0, most)).unwrap_or_default();
+            (new != value).then(|| set(new)).flatten()
         });
         if field.once_per_press {
             element.once_per_press()

@@ -644,8 +644,9 @@ impl<'a> Page<'a> {
         let spec = self.capabilities.equalizer(equalizer);
         let max_gain = spec.map_or(Gain::MAX, |spec| spec.max_gain);
         let gain = strings.gain;
-        let mut bands =
-            widget::Equalizer::new(i32::from(max_gain), GAIN_STEP, gain).enabled(self.enabled);
+        let mut bands = widget::Equalizer::new(i32::from(max_gain), GAIN_STEP, gain)
+            .per_decibel(10)
+            .enabled(self.enabled);
         let mut found = false;
         for setting in &self.settings {
             let HeadsetSetting::EqualizerBand {

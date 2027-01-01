@@ -847,7 +847,9 @@ fn level_chart(strings: &Strings) -> Element<Msg> {
 fn equalizers(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let equalizer = |enabled| {
         gallery.gains.iter().zip(FREQUENCIES).enumerate().fold(
-            Equalizer::new(90, 5, strings.gain).enabled(enabled),
+            Equalizer::new(90, 5, strings.gain)
+                .per_decibel(10)
+                .enabled(enabled),
             |equalizer, (band, (&gain, hertz))| {
                 equalizer.band((strings.frequency)(hertz), gain, move |tenths| {
                     gallery_msg(GalleryMsg::SetGain(band, tenths))

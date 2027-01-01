@@ -6,7 +6,7 @@ use crate::canvas::{Canvas, Fill, LinearGradient, TextMeasure};
 use crate::element::{Adjust, Drag, Draw, Element, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::hsv::Hsv;
-use crate::tell::{Kind, Range, Telling, hex_of};
+use crate::tell::{Kind, Range, Telling, hex_of, whole};
 use crate::theme::Theme;
 use crate::widget::color_field::{END, OnPick, Picking, STEP, dim, paint_mark, percent, scaled};
 
@@ -80,7 +80,12 @@ impl<Msg: Clone + 'static> From<ColorStrip<Msg>> for Element<Msg> {
         let with = move |value: u8| Hsv::new(color.hue(), color.saturation(), value);
         let cancelled = on_pick(color, Picking::Cancelled);
         let preview = Rc::clone(&on_pick);
+        let set = Rc::clone(&on_pick);
         let element = element
+            .on_number(move |number| {
+                let new = with(u8::try_from(whole(number, 0, 100)).unwrap_or_default());
+                (new != color).then(|| set(new, Picking::Released))
+            })
             .on_adjust(move |adjust| {
                 let steps = match adjust {
                     Adjust::To(fraction) => {
