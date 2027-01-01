@@ -659,7 +659,7 @@ fn settings_and_back_keeps_the_device_and_a_tab_that_is_not_the_first() {
     let mut app = TestApp::new(devices_in(SampleState::Bar(BarSample::Four)));
     let strings = app.strings();
     app.click_device(2);
-    app.click(strings.microphone);
+    app.click_at(sender(&app, &Msg::SelectTab(1)).center());
     assert!(app.shows(strings.noise_gate));
     let backs: [fn(&mut TestApp); 2] = [|app| app.key(Key::Escape), |app| app.click_device(2)];
 
@@ -4088,7 +4088,7 @@ fn stored_light_is_off_only_for_a_typed_0() {
 #[test]
 fn level_of_a_headset_that_is_typed_goes_to_the_nearest_one_also_to_0() {
     let mut app = TestApp::new(devices_in(SampleState::HeadsetSimple));
-    app.click(app.strings().microphone);
+    app.click_at(sender(&app, &Msg::SelectTab(1)).center());
     for (typed, expected) in [("5", 0), ("10", 14)] {
         app.click_field(0);
         app.type_text(typed);

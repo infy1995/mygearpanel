@@ -775,6 +775,10 @@ pub enum HelpTopic {
     Microphone,
     /// The noise gate of the microphone.
     NoiseGate,
+    /// What the wheel of a headset changes.
+    Wheel,
+    /// What the button of a headset does.
+    Button,
     /// Why a device does not answer.
     Away,
 }
@@ -5098,7 +5102,8 @@ mod tests {
     fn view_headset_says_that_the_microphone_is_muted() {
         let (mut model, mut headset) = model_with_headset(DeviceTab::Microphone);
         let text = model.strings().mic_muted.to_owned();
-        // Beside the headset in the bar, beside its name and on the group of the microphone.
+        // Beside the headset in the bar, beside its name, on its drawing and on the group of the
+        // microphone.
         let is_mark = |call: &&DrawCall| matches!(call, DrawCall::Icon { glyph, .. } if *glyph == Glyph::MIC_OFF);
         let marks = |model: &Model| painted(model).calls().iter().filter(is_mark).count();
         assert_eq!(marks(&model), 0);
@@ -5111,9 +5116,9 @@ mod tests {
 
         update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
         assert!(content_texts(&model).contains(&text));
-        assert_eq!(marks(&model), 3);
+        assert_eq!(marks(&model), 4);
         update(&mut model, Msg::SelectTab(0));
-        assert_eq!(marks(&model), 2);
+        assert_eq!(marks(&model), 3);
 
         update(&mut model, Msg::SelectTab(1));
         headset.connection = None;

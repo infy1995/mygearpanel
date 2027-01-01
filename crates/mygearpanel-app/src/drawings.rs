@@ -12,8 +12,10 @@ use crate::device_tabs::tabs_of;
 use crate::devices::DeviceView;
 use crate::keyboard_page::Drawing;
 
+pub(crate) mod headset;
 pub(crate) mod mouse;
 
+pub(crate) use headset::{HeadsetShapes, headset};
 pub(crate) use mouse::mouse;
 
 /// What a drawing lies on.
@@ -100,7 +102,8 @@ const fn shape(
 #[cfg(test)]
 mod tests {
     use mygearpanel_core::DeviceParts;
-    use mygearpanel_ui::Step;
+    use mygearpanel_ui::theme::Theme;
+    use mygearpanel_ui::{InputEvent, Program, RecordingCanvas, Size, Step};
 
     use super::*;
 
@@ -164,5 +167,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Returns every headset that the shapes can show.
+    fn every_headset() -> impl Iterator<Item = HeadsetShapes> {
+        let microphones = [None, Some(false), Some(true)].into_iter();
+        let all = microphones.flat_map(|it| (0..4_u8).map(move |bits| (it, bits)));
+        all.map(|(microphone, bits)| HeadsetShapes {
+            microphone,
+            wheel: bits & 1 != 0,
+            button: bits & 2 != 0,
+            cups: Some(headset::CUPS),
+        })
+    }
+
+    /// Returns the middle of everything that `shape` covers.
+    fn middle(shape: &Shape) -> Point {
+        let points = points(shape);
+        let (xs, ys): (Vec<f32>, Vec<f32>) = points.into_iter().unzip();
+        let middle = |all: &[f32]| {
+            let least = all.iter().copied().fold(f32::MAX, f32::min);
+            least.midpoint(all.iter().copied().fold(f32::MIN, f32::max))
+        };
+        Point::new(middle(&xs), middle(&ys))
+    }
+
+    /// Returns the parts that a click at `at` on `shapes` picks.
+    fn clicked(shapes: &[Shape], at: Point) -> Vec<usize> {
+        let units = headset::SHEET.units;
+        let map = ShapeMap::new(units, shapes.to_vec());
+        let view = move |_: &Vec<usize>| map.clone().on_part(Some);
+        let pick = |picked: &mut Vec<usize>, part| picked.push(part);
+        let mut program = Program::new(Vec::new(), pick, view, Theme::dark());
+        let mut text = RecordingCanvas::new();
+        program.resize(Size::new(units.width, units.height), &mut text);
+        let at = Point::new(at.x - units.x, at.y - units.y);
+        program.handle(InputEvent::PointerPressed(at), &mut text);
+        program.handle(InputEvent::PointerReleased(at), &mut text);
+        program.model().clone()
+    }
+
+    #[test]
+    fn every_combination_of_headset_parts_can_be_drawn() {
+        for parts in every_headset() {
+            let shapes = headset(parts);
+
+            assert_inside(&shapes, &headset::SHEET);
+            // The cup covers the inner ends of the wheel and the button.
+            for (part, is_there, seen) in [
+                (
+                    headset::MICROPHONE,
+                    parts.microphone.is_some(),
+                    (73.0, 435.0),
+                ),
+                (headset::WHEEL, parts.wheel, (237.0, 350.0)),
+                (headset::BUTTON, parts.button, (244.5, 296.0)),
+            ] {
+                let found = shapes.iter().filter(|it| it.part == Some(part));
+                assert_eq!(found.count(), usize::from(is_there), "{part}, {parts:?}");
+                if is_there {
+                    let at = Point::new(seen.0, seen.1);
+                    assert_eq!(clicked(&shapes, at), [part], "{parts:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn left_of_the_wearer_is_right_of_the_middle() {
+        let shapes = headset(HeadsetShapes {
+            microphone: Some(false),
+            wheel: true,
+            button: true,
+            ..HeadsetShapes::default()
+        });
+
+        let with_part = shapes.iter().filter(|shape| shape.part.is_some());
+        let sides: Vec<bool> = with_part.map(|shape| middle(shape).x > 0.0).collect();
+
+        assert_eq!(sides, [true; 3]);
     }
 }

@@ -28,7 +28,7 @@ above each other, and how it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
 | tabs | `device_page::view`; which: `tabs_of` and `tab_of` in `device_tabs.rs` |
 | banners | `device_page::banners` |
 | notice | `device_page::notice`, else the `notice` of the `TabContent` |
-| drawing | the `drawing` of the `TabContent`; without one, the drawing of its kind (`device_page::still_drawing`): the still lights of a keyboard, or `mouse_page::drawing` with the shapes of `drawings.rs` |
+| drawing | the `drawing` of the `TabContent`; without one, the drawing of its kind (`device_page::still_drawing`): the still lights of a keyboard, or `mouse_page::drawing` and `headset_page::drawing` with the shapes of `drawings.rs` |
 | groups | `device_page::tab_content` calls the function of the tab, which returns a `TabContent` |
 
 A tab builds no head, no tabs and no page margins.
@@ -163,7 +163,7 @@ inside is in its doc comment.
 | a text | `Label` with a `TextRole` ([DESIGN.md](DESIGN.md#typography)) | `setting_rows.rs` |
 | a glyph next to text | `Icon` | `setting_rows.rs` |
 | a control after its name | `named_row`, `slider_row`: a control that does not fit beside its name stands below it (`Element::named`) | `setting_rows.rs` |
-| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`: the values joined into one control, side by side in a shared trough. It goes on in a next line only where even the whole width is too narrow, which a page must not come to: all labels must fit the smallest window in every language. `Choices::samples` puts a small smooth picture of colors before each label (which color of an effect is changed); those wrap. `Choices::samples_alone` leaves the labels to the hints (the direction of a blend). | `mouse_page.rs`, `keys_page.rs`, `blend_picker.rs` |
+| one of a few fixed values (DPI presets, polling rates, lift-off) | `Choices`: the values joined into one control, side by side in a shared trough. It goes on in a next line only where even the whole width is too narrow, which a page must not come to: all labels must fit the smallest window in every language (only the presets of a headset with "Custom" and its times until it switches off take two lines, in windows narrower than 1000). `Choices::samples` puts a small smooth picture of colors before each label (which color of an effect is changed); those wrap. `Choices::samples_alone` leaves the labels to the hints (the direction of a blend). | `mouse_page.rs`, `keys_page.rs`, `blend_picker.rs` |
 | a choice whose values need more than one line (the functions of a keyboard), or one in a row that a page puts together by itself (keys held with another one, pairs of keys) | separate `ChoiceButton`s, in an `Element::wrapping_row` where they need more lines: never several troughs, which would look like several settings, and never a `Button` that is primary while chosen | `keys_page.rs` |
 | several of a few things, such as the values on a small display | `Toggles`: like `Choices`, with a check mark or a plus before each label | `keyboard_page.rs` |
 | on or off | `Switch`, for a setting of its own | `mouse_page.rs` |
