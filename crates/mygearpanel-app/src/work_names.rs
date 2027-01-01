@@ -1,15 +1,15 @@
-//! What the work of a stored key is called, and its sign on the drawing.
+//! What the work of a key is called, and its sign: the same on every keyboard.
 
 use mygearpanel_core::{
-    Action, KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey, Modifiers,
-    MouseAction, PartId, PartLabel,
+    Action, KeyUsage, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey, Modifiers,
+    MouseAction, PartLabel,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::MapSign;
 
-use crate::key_actions::ModifierKey;
-use crate::key_names::{full_name, key_part, name_after, told_name};
+use crate::key_actions::{ModifierKey, code_name, code_of_usage};
+use crate::key_names::{full_name, key_with_usage, name_after, told_name};
 use crate::keyboard_page::part_label;
 
 /// Returns what `work` is called on a keyboard with `layout`.
@@ -22,14 +22,12 @@ pub(crate) fn work_name<M: Copy>(
         Action::Press { modifiers, key } => {
             let held = ModifierKey::among(modifiers);
             let mut names: Vec<_> = held.map(|held| held.name.to_owned()).collect();
-            let part = key_part(layout, PartId(key.0));
-            names.extend(part.map(|part| {
-                if names.is_empty() {
-                    full_name(layout, part, strings)
-                } else {
-                    name_after(layout, part, strings)
-                }
-            }));
+            names.push(match key_with_usage(layout, key) {
+                Some(part) if names.is_empty() => full_name(layout, part, strings),
+                Some(part) => name_after(layout, part, strings),
+                // No drawing has F13 to F24.
+                None => code_name(code_of_usage(key).unwrap_or_default(), layout),
+            });
             names.join(" + ")
         }
         Action::Media(key) => media_name(key, strings).to_owned(),
@@ -42,12 +40,16 @@ pub(crate) fn work_name<M: Copy>(
 
 /// Returns [`work_name`] as a screen reader is told: a key that is a punctuation mark in
 /// words.
-pub(crate) fn told_work_name(work: KeyWork, layout: &KeyboardLayout, strings: &Strings) -> String {
+pub(crate) fn told_work_name<M: Copy>(
+    work: Action<M>,
+    layout: &KeyboardLayout,
+    strings: &Strings,
+) -> String {
     let name = work_name(work, layout, strings);
-    let KeyWork::Press { key, .. } = work else {
+    let Action::Press { key, .. } = work else {
         return name;
     };
-    let Some(part) = key_part(layout, PartId(key.0)) else {
+    let Some(part) = key_with_usage(layout, key) else {
         return name;
     };
     match name.strip_suffix(&full_name(layout, part, strings)) {
@@ -120,14 +122,15 @@ pub(crate) const fn media_icon(key: MediaKey) -> Glyph {
 }
 
 /// Returns what stands for `work` on a key of a drawing.
-pub(crate) fn work_sign(work: KeyWork, layout: &KeyboardLayout, strings: &Strings) -> MapSign {
+pub(crate) fn work_sign<M: Copy>(
+    work: Action<M>,
+    layout: &KeyboardLayout,
+    strings: &Strings,
+) -> MapSign {
     match work {
-        KeyWork::Press { modifiers, key } => press_sign(modifiers, key, layout, strings),
-        KeyWork::Media(key) => MapSign::Icon(media_icon(key)),
-        KeyWork::Mouse(_) => MapSign::Icon(Glyph::MOUSE),
-        KeyWork::Keyboard(function) => function_sign(function),
-        KeyWork::Macro { .. } => MapSign::Icon(Glyph::RECORD),
-        KeyWork::Nothing => MapSign::Icon(Glyph::CROSS),
+        Action::Press { modifiers, key } => press_sign(modifiers, key, layout, strings),
+        Action::Keyboard(function) => function_sign(function),
+        _ => MapSign::Icon(work_glyph(work)),
     }
 }
 
@@ -162,7 +165,7 @@ fn press_sign(
     layout: &KeyboardLayout,
     strings: &Strings,
 ) -> MapSign {
-    match key_part(layout, PartId(key.0)) {
+    match key_with_usage(layout, key) {
         Some(part) if modifiers == Modifiers::NONE => {
             MapSign::Text(part_label(part.label, strings).to_owned())
         }
@@ -207,10 +210,43 @@ const fn function_glyph(function: KeyboardFunction) -> Glyph {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_devices::ALU104_LAYOUT as LAYOUT;
+    use std::collections::BTreeSet;
+
+    use mygearpanel_core::KeyWork;
+    use mygearpanel_devices::{ALU104_LAYOUT as LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
     use mygearpanel_i18n::Language;
 
     use super::*;
+    use crate::key_actions::{key_parts, usage_of_part};
+    use crate::key_names::is_typing_key;
+
+    #[test]
+    fn every_action_has_one_name_and_one_sign_on_every_keyboard() {
+        let others = MediaKey::ALL.map(Action::Media).into_iter();
+        let others = others
+            .chain(MouseAction::ALL.map(Action::Mouse))
+            .chain(KeyboardFunction::ALL.map(Action::Keyboard))
+            .chain([Action::Macro(()), Action::Nothing]);
+        for layout in [&LAYOUT, &APEX_PRO_LAYOUT, &K100_LAYOUT] {
+            let keys = key_parts(layout).filter(|part| is_typing_key(part));
+            let presses = keys.flat_map(|part| {
+                let key = usage_of_part(part.id);
+                [Modifiers::NONE, Modifiers::CTRL].map(|modifiers| Action::Press { modifiers, key })
+            });
+            let works: Vec<Action<()>> = presses.chain(others.clone()).collect();
+            for language in Language::ALL {
+                let strings = language.strings();
+                let mut names = BTreeSet::new();
+                for &work in &works {
+                    let name = work_name(work, layout, strings);
+                    assert!(!name.is_empty() && !name.contains('?'), "{work:?}: {name}");
+                    let sign = work_sign(work, layout, strings);
+                    assert_ne!(sign, MapSign::Text(String::new()), "{name}");
+                    assert!(names.insert(name.clone()), "two are called {name}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn work_name_tells_every_modifier_and_which_key_it_is() {
@@ -225,6 +261,48 @@ mod tests {
         assert_eq!(name(Modifiers::NONE, 0xE5), "Prawy Shift");
         assert_eq!(name(Modifiers::WIN, 0xE5), "Win + prawy Shift");
         assert_eq!(name(Modifiers::NONE, 89), "Num 1");
+    }
+
+    #[test]
+    fn modifiers_of_the_k100_are_named_by_their_side() {
+        let name = |modifiers, key| {
+            let key = KeyUsage(key);
+            let work = Action::<()>::Press { modifiers, key };
+            work_name(work, &K100_LAYOUT, Language::English.strings())
+        };
+
+        for (key, expected) in [
+            (0xE0, "Left Ctrl"),
+            (0xE1, "Left Shift"),
+            (0xE2, "Left Alt"),
+            (0xE3, "Win"),
+            (0xE4, "Right Ctrl"),
+            (0xE5, "Right Shift"),
+            (0xE6, "Right Alt"),
+        ] {
+            assert_eq!(name(Modifiers::NONE, key), expected);
+        }
+        assert_eq!(name(Modifiers::ALT, 0xE1), "Alt + left Shift");
+        assert_eq!(name(Modifiers::CTRL, 0x4C), "Ctrl + Delete");
+        // The drawing has only the one on the left.
+        assert_eq!(name(Modifiers::NONE, 0xE7), "?");
+    }
+
+    #[test]
+    fn f13_has_a_name() {
+        for layout in [&LAYOUT, &APEX_PRO_LAYOUT, &K100_LAYOUT] {
+            // The K100 has its modifiers and its lock at the numbers of some of them.
+            for (number, usage) in (13..=24).zip(0x68..) {
+                let key = KeyUsage(usage);
+                let name = |modifiers| {
+                    let work = KeyWork::Press { modifiers, key };
+                    told_work_name(work, layout, Language::English.strings())
+                };
+
+                assert_eq!(name(Modifiers::NONE), format!("F{number}"));
+                assert_eq!(name(Modifiers::CTRL), format!("Ctrl + F{number}"));
+            }
+        }
     }
 
     #[test]

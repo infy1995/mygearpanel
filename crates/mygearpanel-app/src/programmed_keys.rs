@@ -27,17 +27,6 @@ use crate::work_names::{
     function_name, media_icon, media_name, mouse_name, told_work_name, work_glyph, work_name,
 };
 
-/// The media keys in the order of the page.
-const MEDIA: [MediaKey; 7] = [
-    MediaKey::VolumeUp,
-    MediaKey::VolumeDown,
-    MediaKey::Mute,
-    MediaKey::PlayPause,
-    MediaKey::PreviousTrack,
-    MediaKey::NextTrack,
-    MediaKey::Calculator,
-];
-
 /// Everything the view of the keys is made from.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProgrammedKeys<'a> {
@@ -398,7 +387,7 @@ impl ProgrammedKeys<'_> {
                 macros.map_or_default(|macros| macros.rows(works.layer(), part, stored))
             }
             Some(ActionKind::Media) => {
-                let media = MEDIA.map(|key| {
+                let media = MediaKey::ALL.map(|key| {
                     let icon = Some(media_icon(key));
                     (KeyWork::Media(key), media_name(key, self.strings), icon)
                 });

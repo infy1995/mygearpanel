@@ -1415,10 +1415,6 @@ pub struct Strings {
     pub previous_track: &'static str,
     /// Key function: "Next track".
     pub next_track: &'static str,
-    /// Key function: brighter lights of the keyboard.
-    pub brighter_keys: &'static str,
-    /// Key function: dimmer lights of the keyboard.
-    pub dimmer_keys: &'static str,
     /// Key function: the next profile of the keyboard.
     pub next_profile: &'static str,
     /// The lock of Windows shortcuts, a group and a key function.
@@ -1743,7 +1739,8 @@ pub struct Strings {
     pub part_logo: &'static str,
     /// The key that opens the calculator, on the drawing: "Calculator".
     pub part_calculator: &'static str,
-    /// The mute button on the drawing: "Mute".
+    /// Key function, also the name of its key on the drawing: "Mute sound". Not "Mute"
+    /// alone, which beside a headset reads as its microphone.
     pub part_mute: &'static str,
     /// The stop button on the drawing: "Stop".
     pub part_stop: &'static str,

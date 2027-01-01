@@ -147,7 +147,7 @@ nothing. While Corsair iCUE runs, MyGearPanel leaves the keyboard alone: only on
 of the two programs can control it.
 
 The colors of the lights and other work for keys (another key, a shortcut, a
-macro, the sound, the music), each picked on a drawing of the US keyboard, the
+macro, the sound, the music, the calculator), each picked on a drawing of the US keyboard, the
 function of the wheel, the G keys (as the keys F13 to F18 until you change them)
 and the lock of Windows shortcuts work while MyGearPanel controls the keyboard. On
 an ISO keyboard the two extra keys cannot be picked, and Fn cannot be changed.

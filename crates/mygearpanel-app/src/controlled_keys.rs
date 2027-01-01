@@ -13,13 +13,13 @@ use mygearpanel_ui::theme::Glyph;
 use crate::app::Msg;
 use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
-use crate::key_actions::{FUNCTIONS, KeyAction, MODIFIERS, key_parts, press_name, told_press_name};
+use crate::key_actions::{FUNCTIONS, KeyAction, MODIFIERS, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::part_label;
 use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::macro_rows::{macro_line, picked_press};
 use crate::macros::{MacroReplay, PlayMode};
-use crate::work_names::{self, media_name, work_glyph};
+use crate::work_names::{self, function_name, media_name, told_work_name, work_glyph};
 
 /// The kinds of work that a key can get, in the order of the page.
 const KINDS: [ActionKind; 6] = [
@@ -81,10 +81,10 @@ impl ControlledKeys<'_> {
         let turns = self.control.wheel;
         if self.is_wheel(part) && turns != ControlConfig::default().wheel {
             wheel_action_name(turns, self.strings).to_owned()
-        } else if let Some(KeyAction::Press { modifiers, key }) =
+        } else if let Some(press @ KeyAction::Press { .. }) =
             self.control.action_of(self.layout, part)
         {
-            told_press_name(modifiers, key, self.layout, self.strings)
+            told_work_name(press, self.layout, self.strings)
         } else {
             self.work_name(part)
         }
@@ -193,11 +193,9 @@ impl ControlledKeys<'_> {
             ActionKind::Press => Some(self.press_row(part)),
             ActionKind::Macro => Some(self.macro_row(part)),
             ActionKind::Media => {
-                // The calculator is not offered yet.
-                let keys = MediaKey::ALL.into_iter();
-                let keys = keys.filter(|&key| key != MediaKey::Calculator);
-                let keys = keys.map(|key| (KeyAction::Media(key), media_name(key, self.strings)));
-                Some(self.functions(part, keys))
+                let keys =
+                    MediaKey::ALL.map(|key| (KeyAction::Media(key), media_name(key, self.strings)));
+                Some(self.functions(part, keys.into_iter()))
             }
             ActionKind::Keyboard => {
                 let works = |function: &KeyboardFunction| {
@@ -232,8 +230,6 @@ impl ControlledKeys<'_> {
             Some(KeyAction::Keyboard(KeyboardFunction::ShortcutLock)) if !self.can_lock() => {
                 strings.wheel_nothing.to_owned()
             }
-            Some(KeyAction::Press { modifiers, key }) => press_name(modifiers, key, self.layout),
-            Some(KeyAction::Keyboard(function)) => function_name(function, strings).to_owned(),
             Some(action) => work_names::work_name(action, self.layout, strings),
             None if self.layout.is_silent(part) => strings.wheel_nothing.to_owned(),
             None => strings.key_as_usual.to_owned(),
@@ -279,7 +275,14 @@ impl ControlledKeys<'_> {
         });
         KeyRow::Press {
             modifiers: options.into(),
-            key: Some(press_name(Modifiers::NONE, key, self.layout)),
+            key: Some(work_names::work_name(
+                KeyAction::Press {
+                    modifiers: Modifiers::NONE,
+                    key,
+                },
+                self.layout,
+                self.strings,
+            )),
         }
     }
 
@@ -361,14 +364,6 @@ const fn wheel_action_name(action: WheelAction, strings: &'static Strings) -> &'
         WheelAction::ScrollSideways => strings.wheel_scroll_sideways,
         WheelAction::Zoom => strings.wheel_zoom,
         WheelAction::Nothing => strings.wheel_nothing,
-    }
-}
-
-const fn function_name(function: KeyboardFunction, strings: &'static Strings) -> &'static str {
-    match function {
-        KeyboardFunction::Brighter => strings.brighter_keys,
-        KeyboardFunction::Dimmer => strings.dimmer_keys,
-        _ => work_names::function_name(function, strings),
     }
 }
 
@@ -493,7 +488,7 @@ mod tests {
     fn view_of_an_opened_kind_shows_its_options_and_the_work_of_now() {
         let picked = picked_of(&changed(A, "mute"), A, Some(ActionKind::Keyboard));
 
-        assert_eq!(picked.work, "Mute");
+        assert_eq!(picked.work, "Mute sound");
         let [KeyRow::Kinds { chosen, .. }, KeyRow::Buttons(options)] = &picked.rows[..] else {
             panic!("{:?}", picked.rows);
         };
