@@ -13,8 +13,8 @@ use mygearpanel_core::{
     DebounceLevel, Device, DeviceEvent, DeviceInfo, Error, FirmwarePart, FirmwareVersion,
     KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyTable, KeyTableChanges, KeyWork,
     KeyboardLayout, LightingCapabilities, MacroId, MacroSlot, MacroState, MacroWriteError, PartId,
-    Result, Setting, SettingKind, StoredColor, StoredKeys, StoredLight, StoredMacros, StoredWork,
-    TableOutcome, Transport, WaitHandle, backup_text,
+    Result, Setting, SettingKind, StoredColor, StoredKeys, StoredLight, StoredMacro, StoredMacros,
+    StoredWork, TableOutcome, Transport, WaitHandle, backup_text,
 };
 
 use crate::key_colors::{check_parts, decode_key_colors, has_key_colors, with_key_colors};
@@ -403,7 +403,7 @@ impl<T: Transport> Device for SonixKeyboard<T> {
     fn change_key(&mut self, change: &KeyChange) -> Result<TableOutcome> {
         check_change(change)?;
         let needed = match change.wanted {
-            Some(KeyWork::Macro { id, .. }) => Some(id),
+            Some(KeyWork::Macro(StoredMacro { id, .. })) => Some(id),
             _ => None,
         };
         // Every write makes the keyboard blink, so an ordinary change that is stored already is

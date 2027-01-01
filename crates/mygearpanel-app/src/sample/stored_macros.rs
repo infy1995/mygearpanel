@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{KeyLayer, KeyWork, MacroId, MacroPlay, StoredWork};
+use mygearpanel_core::{KeyLayer, KeyWork, MacroId, MacroPlay, StoredMacro, StoredWork};
 use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode};
 
 use super::{KEY_G, KEY_PAUSE, LONGER_MACRO, SHORT_MACRO, keyboard_with_stored_keys, keys_steps};
@@ -203,10 +203,10 @@ pub(super) fn steps(state: StoredMacroState) -> Vec<Msg> {
 }
 
 /// The work of a key that plays a macro.
-const PLAYS: StoredWork = StoredWork::Set(KeyWork::Macro {
+const PLAYS: StoredWork = StoredWork::Set(KeyWork::Macro(StoredMacro {
     id: MacroId(0),
     play: MacroPlay::Once,
-});
+}));
 
 const fn keys(msg: KeysMsg) -> Msg {
     Msg::Keys(msg)

@@ -19,7 +19,7 @@ use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode};
 
 use crate::app::{DeviceTab, Model, is_typed_here, tab_in_view};
 use crate::devices::{DeviceView, MacrosState};
-use crate::key_actions::code_of;
+use crate::key_actions::{WINDOWS_KEYS, code_of};
 #[cfg(doc)]
 use crate::key_editor::KeysMsg;
 use crate::macro_drafts::{self, can_change_keys};
@@ -27,9 +27,6 @@ use crate::macros::{Macro, Recorder, steps_in};
 use crate::scan_codes::scan_code_of;
 use crate::settings_store::DeviceKey;
 use crate::stored_works::stored_keys_of;
-
-/// The virtual-key codes of the left and the right Windows key.
-const WINDOWS_KEYS: [u16; 2] = [0x5B, 0x5C];
 
 /// Those of Shift and Ctrl, each left and right.
 const SHIFT_AND_CTRL_KEYS: [u16; 4] = [0xA0, 0xA1, 0xA2, 0xA3];

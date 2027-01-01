@@ -4450,7 +4450,7 @@ mod tests {
     use crate::control::{ControlChange, WHEEL_GATHER, WheelAction};
     use crate::effects::{EdgeLight, EffectKind, LightEffect};
     use crate::indicators::{Indicator, Indicators};
-    use crate::key_actions::KeyAction;
+    use crate::key_actions::{KeyAction, parse_action};
     use crate::macros::{MAX_RECORDING, MAX_STEPS, PressChange};
     use crate::preferences::Preferences;
     use crate::profiles::ProfileMsg;
@@ -11500,9 +11500,27 @@ mod tests {
     fn with_key(part: PartId, action: &str) -> ControlConfig {
         ControlConfig {
             enabled: true,
-            keys: [(part, action.parse().unwrap())].into(),
+            keys: [(part, parse_action(action).unwrap())].into(),
             ..ControlConfig::default()
         }
+    }
+
+    #[test]
+    fn changed_key_opens_the_calculator_once_however_long_it_is_held() {
+        let dir = TempDir::new("control-calculator");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        harness.send_control(with_key(PartId(57), "calculator"));
+        harness.turn_at(Duration::from_secs(2));
+        harness.take_outputs();
+
+        let down = [InputEvent::Down(PartId(57))];
+        play(&mut harness, &state, &down, Duration::from_secs(3));
+        harness.turn_at(Duration::from_secs(4));
+
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0xB7), Output::KeyUp(0xB7)]
+        );
     }
 
     #[test]
@@ -11571,8 +11589,8 @@ mod tests {
         harness.send_control(ControlConfig {
             enabled: true,
             keys: [
-                (g1, "key:ctrl+43".parse().unwrap()),
-                (g2, "key:ctrl+56".parse().unwrap()),
+                (g1, parse_action("key:ctrl+43").unwrap()),
+                (g2, parse_action("key:ctrl+56").unwrap()),
             ]
             .into(),
             ..ControlConfig::default()
@@ -12004,7 +12022,7 @@ mod tests {
             wheel: WheelAction::Volume,
             keys: keys
                 .iter()
-                .map(|&(part, _)| (part, KeyAction::Macro))
+                .map(|&(part, _)| (part, KeyAction::Macro(())))
                 .collect(),
             macros: keys
                 .iter()
@@ -12116,7 +12134,7 @@ mod tests {
         let mut config = with_macros(&[(G1, endless)]);
         config
             .keys
-            .insert(CAPS_LOCK, "key:ctrl+43".parse().unwrap());
+            .insert(CAPS_LOCK, parse_action("key:ctrl+43").unwrap());
         harness.send_control(config.clone());
         harness.turn_at(Duration::from_secs(3));
         harness.take_outputs();
@@ -12219,7 +12237,7 @@ mod tests {
     fn recording_takes_every_key_and_types_nothing() {
         let dir = TempDir::new("macro-record");
         let mut keys = with_macros(&[(CAPS_LOCK, "once quick 41+0 41-0")]);
-        keys.keys.insert(G2, "mute".parse().unwrap());
+        keys.keys.insert(G2, parse_action("mute").unwrap());
         let (mut harness, state) = macro_harness(&dir, &[]);
         harness.send_control(keys);
         harness.turn_at(Duration::from_millis(2500));
@@ -12994,7 +13012,7 @@ mod tests {
     fn held_key_makes_no_locked_shortcut_with_a_macro() {
         let dir = TempDir::new("macro-locked-repeat");
         let mut config = with_macros(&[(G1, "until_pressed recorded 41+0 41-900 a4+0 a4-9000")]);
-        config.keys.insert(G2, "key:09".parse().unwrap());
+        config.keys.insert(G2, parse_action("key:09").unwrap());
         config.shortcuts = [Shortcut::AltTab].into();
         let (mut harness, state) = macro_harness(&dir, &[]);
         harness.send_control(config);
@@ -14462,7 +14480,7 @@ mod tests {
         let dir = TempDir::new("glow-action");
         let (mut harness, state) = effect_harness(&dir, "glow 2");
         let mut config = with_effect("glow 2");
-        config.keys.insert(A, "mute".parse().unwrap());
+        config.keys.insert(A, parse_action("mute").unwrap());
         harness.send_control(config);
 
         play(
@@ -14543,7 +14561,7 @@ mod tests {
         let dir = TempDir::new("glow-recording");
         let (mut harness, state) = effect_harness(&dir, "glow #ff0000 2");
         let mut config = with_effect("glow #ff0000 2");
-        config.keys.insert(CAPS_LOCK, "mute".parse().unwrap());
+        config.keys.insert(CAPS_LOCK, parse_action("mute").unwrap());
         harness.show(Shown::Device(KEPT_KEY));
         harness.send_control(config);
         harness.turn_at(Duration::from_millis(2500));
@@ -18104,7 +18122,7 @@ mod tests {
             let dir = TempDir::new("caps-lock-sent");
             let (mut harness, state) = caps_lock_harness(&dir, "static");
             let mut config = with_caps_lock("static");
-            config.keys.insert(key, action.parse().unwrap());
+            config.keys.insert(key, parse_action(action).unwrap());
             if !recorded.is_empty() {
                 config.macros.insert(key, recorded.parse().unwrap());
             }

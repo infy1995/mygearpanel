@@ -2287,9 +2287,10 @@ fn stored_key_that_cannot_be_changed_sends_nothing() {
     let nothing = Some(KeyWork::Nothing);
     let shortcut = WorkChange::Shortcut.change();
     let reconnect = Some(KeyWork::Keyboard(KeyboardFunction::ConnectAgain));
+    let next_profile = Some(KeyWork::Keyboard(KeyboardFunction::NextProfile));
     for change in [
-        // Fn, F1 with Fn, a part that is not there, a key of a pair, and a function
-        // that is not offered.
+        // Fn, F1 with Fn, a part that is not there, a key of a pair, a function
+        // that is not offered, and one that the keyboard does not have.
         KeyChange {
             part: PartId(0xF0),
             ..shortcut
@@ -2310,6 +2311,10 @@ fn stored_key_that_cannot_be_changed_sends_nothing() {
         },
         KeyChange {
             wanted: reconnect,
+            ..shortcut
+        },
+        KeyChange {
+            wanted: next_profile,
             ..shortcut
         },
     ] {

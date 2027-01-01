@@ -1,33 +1,27 @@
 //! What the work of a stored key is called, and its sign on the drawing.
 
 use mygearpanel_core::{
-    KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey, Modifiers,
+    Action, KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey, Modifiers,
     MouseAction, PartId, PartLabel,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::MapSign;
 
-use crate::key_actions::Modifier;
+use crate::key_actions::ModifierKey;
 use crate::key_names::{full_name, key_part, name_after, told_name};
 use crate::keyboard_page::part_label;
 
-/// Every modifier in the order of the page, with that of a stored key.
-pub(crate) const MODIFIERS: [(Modifier, Modifiers); 4] = [
-    (Modifier::Ctrl, Modifiers::CTRL),
-    (Modifier::Shift, Modifiers::SHIFT),
-    (Modifier::Alt, Modifiers::ALT),
-    (Modifier::Win, Modifiers::WIN),
-];
-
 /// Returns what `work` is called on a keyboard with `layout`.
-pub(crate) fn work_name(work: KeyWork, layout: &KeyboardLayout, strings: &Strings) -> String {
+pub(crate) fn work_name<M: Copy>(
+    work: Action<M>,
+    layout: &KeyboardLayout,
+    strings: &Strings,
+) -> String {
     match work {
-        KeyWork::Press { modifiers, key } => {
-            let held = MODIFIERS
-                .iter()
-                .filter(|(_, modifier)| modifiers.has(*modifier));
-            let mut names: Vec<_> = held.map(|(held, _)| held.name().to_owned()).collect();
+        Action::Press { modifiers, key } => {
+            let held = ModifierKey::among(modifiers);
+            let mut names: Vec<_> = held.map(|held| held.name.to_owned()).collect();
             let part = key_part(layout, PartId(key.0));
             names.extend(part.map(|part| {
                 if names.is_empty() {
@@ -38,11 +32,11 @@ pub(crate) fn work_name(work: KeyWork, layout: &KeyboardLayout, strings: &String
             }));
             names.join(" + ")
         }
-        KeyWork::Media(key) => media_name(key, strings).to_owned(),
-        KeyWork::Mouse(action) => (strings.mouse_work)(mouse_name(action, strings)),
-        KeyWork::Keyboard(function) => function_name(function, strings).to_owned(),
-        KeyWork::Macro { .. } => strings.key_macro.to_owned(),
-        KeyWork::Nothing => strings.wheel_nothing.to_owned(),
+        Action::Media(key) => media_name(key, strings).to_owned(),
+        Action::Mouse(action) => (strings.mouse_work)(mouse_name(action, strings)),
+        Action::Keyboard(function) => function_name(function, strings).to_owned(),
+        Action::Macro(_) => strings.key_macro.to_owned(),
+        Action::Nothing => strings.wheel_nothing.to_owned(),
     }
 }
 
@@ -107,6 +101,8 @@ pub(crate) const fn function_name(function: KeyboardFunction, strings: &Strings)
         KeyboardFunction::LockCommandKey => strings.function_lock_command,
         KeyboardFunction::SwitchPairs => strings.function_snap_tap,
         KeyboardFunction::OpenMakerPage => strings.function_maker_page,
+        KeyboardFunction::ShortcutLock => strings.shortcut_lock,
+        KeyboardFunction::NextProfile => strings.next_profile,
     }
 }
 
@@ -137,14 +133,14 @@ pub(crate) fn work_sign(work: KeyWork, layout: &KeyboardLayout, strings: &String
 
 /// Returns the picture beside the name of `work`, also where a few letters stand for
 /// it on a key.
-pub(crate) const fn work_glyph(work: KeyWork) -> Glyph {
+pub(crate) const fn work_glyph<M: Copy>(work: Action<M>) -> Glyph {
     match work {
-        KeyWork::Press { .. } => Glyph::SHORTCUT,
-        KeyWork::Media(key) => media_icon(key),
-        KeyWork::Mouse(_) => Glyph::MOUSE,
-        KeyWork::Keyboard(function) => function_glyph(function),
-        KeyWork::Macro { .. } => Glyph::RECORD,
-        KeyWork::Nothing => Glyph::CROSS,
+        Action::Press { .. } => Glyph::SHORTCUT,
+        Action::Media(key) => media_icon(key),
+        Action::Mouse(_) => Glyph::MOUSE,
+        Action::Keyboard(function) => function_glyph(function),
+        Action::Macro(_) => Glyph::RECORD,
+        Action::Nothing => Glyph::CROSS,
     }
 }
 
@@ -200,7 +196,10 @@ const fn function_glyph(function: KeyboardFunction) -> Glyph {
         | KeyboardFunction::Bluetooth2
         | KeyboardFunction::Bluetooth3
         | KeyboardFunction::ConnectAgain => Glyph::BLUETOOTH,
-        KeyboardFunction::LockWindowsKey | KeyboardFunction::LockCommandKey => Glyph::LOCK,
+        KeyboardFunction::LockWindowsKey
+        | KeyboardFunction::LockCommandKey
+        | KeyboardFunction::ShortcutLock => Glyph::LOCK,
+        KeyboardFunction::NextProfile => Glyph::PROFILE,
         KeyboardFunction::SwitchPairs => Glyph::PAIR,
         KeyboardFunction::OpenMakerPage => Glyph::OPEN,
     }

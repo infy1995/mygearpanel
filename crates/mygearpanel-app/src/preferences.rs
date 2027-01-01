@@ -45,7 +45,7 @@ use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_dat
 use crate::effects::{EdgeLight, LightEffect, parse_color};
 use crate::gradient::Gradient;
 use crate::indicators::Indicators;
-use crate::key_actions::KeyAction;
+use crate::key_actions::{KeyAction, action_text, parse_action};
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, MAX_PROFILES};
 use crate::settings_store::DeviceKey;
@@ -779,7 +779,7 @@ fn write_profile(text: &mut String, start: &str, config: &ControlConfig) {
         let keys: Vec<String> = config
             .keys
             .iter()
-            .map(|(part, action)| format!("{}:{action}", part.0))
+            .map(|(part, &action)| format!("{}:{}", part.0, action_text(action)))
             .collect();
         let _ = writeln!(text, "{start}.keys = {}", keys.join(" "));
     }
@@ -800,7 +800,7 @@ fn parse_keys(text: &str) -> BTreeMap<PartId, KeyAction> {
     text.split_whitespace()
         .filter_map(|entry| {
             let (part, action) = entry.split_once(':')?;
-            Some((PartId(part.parse().ok()?), action.parse().ok()?))
+            Some((PartId(part.parse().ok()?), parse_action(action)?))
         })
         .collect()
 }
@@ -1034,9 +1034,9 @@ mod tests {
             indicators: "caps_lock shortcut_lock".parse().unwrap(),
             wheel: crate::control::WheelAction::Zoom,
             keys: [
-                (PartId(57), "key:ctrl+43".parse().unwrap()),
+                (PartId(57), parse_action("key:ctrl+43").unwrap()),
                 (PartId(131), KeyAction::Nothing),
-                (PartId(132), KeyAction::Macro),
+                (PartId(132), KeyAction::Macro(())),
             ]
             .into(),
             macros: [
@@ -1322,6 +1322,20 @@ mod tests {
         let change = ControlChange::Indicator(Indicator::ShortcutLock, true);
         preferences.set_control_config(keyboard, config.with(change));
         let line = "control.1b1c:1b7d.indicators = caps_lock shortcut_lock num_lock\n";
+        assert!(preferences.to_text().contains(line));
+    }
+
+    #[test]
+    fn unknown_action_leaves_the_other_keys() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let text = "control.1b1c:1b7d.keys = \
+                    4:launch 5:key:ctrl+01 6:left 57:key:ctrl+43 131:macro 300:mute 114:mute\n";
+
+        let mut preferences = Preferences::parse(text);
+        let config = preferences.control_config(keyboard);
+        preferences.set_control_config(keyboard, config.with(ControlChange::Key(PartId(4), None)));
+
+        let line = "control.1b1c:1b7d.keys = 57:key:ctrl+43 114:mute 131:macro\n";
         assert!(preferences.to_text().contains(line));
     }
 

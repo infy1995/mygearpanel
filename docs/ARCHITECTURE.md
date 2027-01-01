@@ -534,7 +534,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`asked_keys.rs`), which drops a replaced change by the same rule as the worker, because that never
   answers it. `keys_page.rs` draws a `KeysView`, which `programmed_keys.rs` makes from the
   `StoredKeysSpec` and these works (`ShownWorks` in `stored_works.rs`), and `controlled_keys.rs` for a
-  keyboard that MyGearPanel controls. The macros that such keys play (`Command::ChangeMacros`,
+  keyboard that MyGearPanel controls. Both say what a key does with one type,
+  `Action` in `mygearpanel-core`: `KeyWork` for stored keys names a macro in the memory of the
+  keyboard, `KeyAction` (`key_actions.rs`) plays the one recorded for the key. The macros that stored
+  keys play (`Command::ChangeMacros`,
   `devices/key_macros.rs`) are changed in up to eight calls of the driver, one in each turn of the
   worker, so that other devices are served in between; the other changes of the keys of that
   keyboard wait until the last one. A key that plays a macro is always changed this way. No call
@@ -578,7 +581,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`devices/controlled.rs`): it shows a `LightFrame` when that changes, turns the
   G keys, the keys the user changed (`key_actions.rs`; the keyboard stops typing
   these itself) and the wheel into input for Windows
-  (`mygearpanel_win::send_input`) and gives the keyboard a sign of life every 50
+  (`mygearpanel_win::send_input`). An action names a key by its USB usage; that
+  becomes a Windows code only in `app.ini` and when it is sent. The worker also
+  gives the keyboard a sign of life every 50
   seconds while it is in control; one that needs none
   (`ComputerControl::keep_alive_every`) gets no timer. It asks a keyboard only for
   what its driver says it can do (`ComputerControl::control_capabilities`). The

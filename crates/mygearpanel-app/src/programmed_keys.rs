@@ -16,7 +16,7 @@ use mygearpanel_ui::widget::{MapSign, PartTone};
 
 use crate::app::Msg;
 use crate::devices::DeviceView;
-use crate::key_actions::key_parts;
+use crate::key_actions::{MODIFIERS, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_names::{full_name, key_part, told_name};
 use crate::keys_page::{KeyFace, KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
@@ -24,8 +24,7 @@ use crate::macro_rows::MacroRows;
 use crate::shortcut_list::shortcut_lines;
 use crate::stored_works::ShownWorks;
 use crate::work_names::{
-    MODIFIERS, function_name, media_icon, media_name, mouse_name, told_work_name, work_glyph,
-    work_name,
+    function_name, media_icon, media_name, mouse_name, told_work_name, work_glyph, work_name,
 };
 
 /// The media keys in the order of the page.
@@ -452,12 +451,12 @@ impl ProgrammedKeys<'_> {
             };
         };
         let name = key_part(self.layout, PartId(key.0));
-        let options = MODIFIERS.map(|(modifier, bit)| {
-            let modifiers = modifiers.toggled(bit);
+        let options = MODIFIERS.map(|held| {
+            let modifiers = modifiers.toggled(held.modifier);
             KeyOption {
-                name: modifier.name(),
+                name: held.name,
                 icon: None,
-                is_chosen: !modifiers.has(bit),
+                is_chosen: !modifiers.has(held.modifier),
                 msg: self.change(works, part, Some(KeyWork::Press { modifiers, key })),
             }
         });

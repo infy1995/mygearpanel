@@ -10,6 +10,7 @@
 //!   setting,
 //! - [`KeyColors`]: the colors of single keys that a keyboard stores,
 //! - [`KeyPairs`]: the pairs of keys that cancel each other, which a keyboard stores,
+//! - [`Action`]: what a key does, whoever does it,
 //! - [`StoredKeys`]: what single keys do, which a keyboard stores,
 //! - [`FirmwareVersion`]: the version of the firmware that a device tells,
 //! - [`DeviceParts`]: what a device has on it that none of its settings tells,
@@ -31,6 +32,7 @@
 
 #![forbid(unsafe_code)]
 
+mod action;
 mod backup;
 mod battery;
 mod capabilities;
@@ -49,6 +51,9 @@ mod stored_keys;
 mod stored_light;
 mod transport;
 
+pub use action::{
+    Action, KeyUsage, KeyWorkKind, KeyboardFunction, MediaKey, Modifiers, MouseAction,
+};
 pub use backup::{Backup, BackupContents, KeyTable, KeyTableChanges, backup_text, is_whole_backup};
 pub use battery::Battery;
 pub use capabilities::{
@@ -81,8 +86,7 @@ pub use setting::{
     ScrollGuard, Setting, SettingKind, SleepTime, SurfaceMode, SwitchMode,
 };
 pub use stored_keys::{
-    KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, MediaKey, Modifiers,
-    MouseAction, StoredKeys, StoredKeysSpec, StoredWork,
+    KeyChange, KeyLayer, KeyWork, StoredKeys, StoredKeysSpec, StoredMacro, StoredWork,
 };
 pub use stored_light::{
     EffectOptions, LightSpeed, StoredColor, StoredEffect, StoredEffects, StoredLight,

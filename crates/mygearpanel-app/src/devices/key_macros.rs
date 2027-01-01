@@ -17,7 +17,7 @@ use std::path::Path;
 
 use mygearpanel_core::{
     Device, Error, KeyChange, KeyLayer, KeyWork, MacroId, MacroSpec, MacroState, PartId,
-    StoredKeys, StoredMacros, StoredWork, TableOutcome,
+    StoredKeys, StoredMacro, StoredMacros, StoredWork, TableOutcome,
 };
 
 use super::backup::ChangeError;
@@ -344,7 +344,7 @@ impl Slot {
     fn macro_keys(&self) -> impl Iterator<Item = ((KeyLayer, PartId), MacroId, KeyWork)> + '_ {
         self.stored_keys.iter().flat_map(|(&layer, keys)| {
             keys.works.iter().filter_map(move |(&part, work)| {
-                let StoredWork::Set(work @ KeyWork::Macro { id, .. }) = *work else {
+                let StoredWork::Set(work @ KeyWork::Macro(StoredMacro { id, .. })) = *work else {
                     return None;
                 };
                 Some(((layer, part), id, work))
@@ -850,7 +850,7 @@ fn shared_in(
 /// Returns `played` as a key with `work` plays it.
 fn played_as(played: &Macro, work: KeyWork) -> Macro {
     match work {
-        KeyWork::Macro { play, .. } => as_played(played, play),
+        KeyWork::Macro(StoredMacro { play, .. }) => as_played(played, play),
         _ => played.clone(),
     }
 }

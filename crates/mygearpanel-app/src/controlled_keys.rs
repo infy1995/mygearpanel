@@ -3,19 +3,23 @@
 
 use std::collections::BTreeMap;
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartKind, Shortcut};
+use mygearpanel_core::{
+    KeyWorkKind, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey, Modifiers, PartId,
+    PartKind, Shortcut,
+};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 
 use crate::app::Msg;
 use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
-use crate::key_actions::{KeyAction, KeyFunction, KeyPress, Modifier, key_parts};
+use crate::key_actions::{FUNCTIONS, KeyAction, MODIFIERS, key_parts, press_name, told_press_name};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::keyboard_page::part_label;
 use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::macro_rows::{macro_line, picked_press};
 use crate::macros::{MacroReplay, PlayMode};
+use crate::work_names::{self, media_name, work_glyph};
 
 /// The kinds of work that a key can get, in the order of the page.
 const KINDS: [ActionKind; 6] = [
@@ -77,8 +81,10 @@ impl ControlledKeys<'_> {
         let turns = self.control.wheel;
         if self.is_wheel(part) && turns != ControlConfig::default().wheel {
             wheel_action_name(turns, self.strings).to_owned()
-        } else if let Some(KeyAction::Press(press)) = self.control.action_of(self.layout, part) {
-            press.told_name(self.layout, self.strings)
+        } else if let Some(KeyAction::Press { modifiers, key }) =
+            self.control.action_of(self.layout, part)
+        {
+            told_press_name(modifiers, key, self.layout, self.strings)
         } else {
             self.work_name(part)
         }
@@ -113,7 +119,7 @@ impl ControlledKeys<'_> {
 
     /// Returns whether `part` locks the shortcuts.
     fn is_lock(&self, part: PartId) -> bool {
-        let lock = KeyAction::Function(KeyFunction::ShortcutLock);
+        let lock = KeyAction::Keyboard(KeyboardFunction::ShortcutLock);
         self.can_lock() && self.control.action_of(self.layout, part) == Some(lock)
     }
 
@@ -171,7 +177,7 @@ impl ControlledKeys<'_> {
             let msg = match kind {
                 ActionKind::Usual => self.change_key(part, None),
                 ActionKind::Press => Msg::Keys(KeysMsg::Choose(true)),
-                ActionKind::Macro => self.change_key(part, Some(KeyAction::Macro)),
+                ActionKind::Macro => self.change_key(part, Some(KeyAction::Macro(()))),
                 ActionKind::Media | ActionKind::Mouse | ActionKind::Keyboard => {
                     Msg::Keys(KeysMsg::Open(kind))
                 }
@@ -186,8 +192,23 @@ impl ControlledKeys<'_> {
         let options = match kind {
             ActionKind::Press => Some(self.press_row(part)),
             ActionKind::Macro => Some(self.macro_row(part)),
-            ActionKind::Media => Some(self.functions(part, &KeyFunction::MEDIA)),
-            ActionKind::Keyboard => Some(self.functions(part, &KeyFunction::KEYBOARD)),
+            ActionKind::Media => {
+                // The calculator is not offered yet.
+                let keys = MediaKey::ALL.into_iter();
+                let keys = keys.filter(|&key| key != MediaKey::Calculator);
+                let keys = keys.map(|key| (KeyAction::Media(key), media_name(key, self.strings)));
+                Some(self.functions(part, keys))
+            }
+            ActionKind::Keyboard => {
+                let works = |function: &KeyboardFunction| {
+                    *function != KeyboardFunction::ShortcutLock || self.can_lock()
+                };
+                let functions = FUNCTIONS.into_iter().filter(works).map(|function| {
+                    let name = function_name(function, self.strings);
+                    (KeyAction::Keyboard(function), name)
+                });
+                Some(self.functions(part, functions))
+            }
             // It has no work of a mouse.
             ActionKind::Usual | ActionKind::Mouse | ActionKind::Nothing => None,
         };
@@ -199,11 +220,8 @@ impl ControlledKeys<'_> {
     /// Returns the sign beside what `part` does now.
     fn work_glyph(&self, part: PartId) -> Option<Glyph> {
         Some(match self.control.action_of(self.layout, part)? {
-            KeyAction::Press(_) => Glyph::SHORTCUT,
-            KeyAction::Function(KeyFunction::ShortcutLock) if !self.can_lock() => Glyph::CROSS,
-            KeyAction::Function(function) => function_glyph(function),
-            KeyAction::Nothing => Glyph::CROSS,
-            KeyAction::Macro => Glyph::RECORD,
+            KeyAction::Keyboard(KeyboardFunction::ShortcutLock) if !self.can_lock() => Glyph::CROSS,
+            action => work_glyph(action),
         })
     }
 
@@ -211,55 +229,57 @@ impl ControlledKeys<'_> {
     fn work_name(&self, part: PartId) -> String {
         let strings = self.strings;
         match self.control.action_of(self.layout, part) {
-            Some(KeyAction::Press(press)) => press.name(self.layout),
-            Some(KeyAction::Function(KeyFunction::ShortcutLock)) if !self.can_lock() => {
+            Some(KeyAction::Keyboard(KeyboardFunction::ShortcutLock)) if !self.can_lock() => {
                 strings.wheel_nothing.to_owned()
             }
-            Some(KeyAction::Function(function)) => function_name(function, strings).to_owned(),
-            Some(KeyAction::Nothing) => strings.wheel_nothing.to_owned(),
-            Some(KeyAction::Macro) => strings.key_macro.to_owned(),
+            Some(KeyAction::Press { modifiers, key }) => press_name(modifiers, key, self.layout),
+            Some(KeyAction::Keyboard(function)) => function_name(function, strings).to_owned(),
+            Some(action) => work_names::work_name(action, self.layout, strings),
             None if self.layout.is_silent(part) => strings.wheel_nothing.to_owned(),
             None => strings.key_as_usual.to_owned(),
         }
     }
 
-    /// Returns those of `functions` that work on the keyboard, for `part`.
-    fn functions(&self, part: PartId, functions: &[KeyFunction]) -> KeyRow {
+    /// Returns the buttons of `functions`, each with its name, for `part`.
+    fn functions(
+        &self,
+        part: PartId,
+        functions: impl Iterator<Item = (KeyAction, &'static str)>,
+    ) -> KeyRow {
         let own = self.control.keys.get(&part);
-        let works =
-            |function: &&KeyFunction| **function != KeyFunction::ShortcutLock || self.can_lock();
-        let options = functions.iter().filter(works).map(|&function| {
-            let action = KeyAction::Function(function);
-            KeyOption {
-                name: function_name(function, self.strings),
-                icon: Some(function_glyph(function)),
-                is_chosen: own == Some(&action),
-                msg: self.change_key(part, Some(action)),
-            }
+        let options = functions.map(|(action, name)| KeyOption {
+            name,
+            icon: Some(work_glyph(action)),
+            is_chosen: own == Some(&action),
+            msg: self.change_key(part, Some(action)),
         });
         KeyRow::Buttons(options.collect())
     }
 
     /// Returns the modifiers and the key of the shortcut of `part`.
     fn press_row(&self, part: PartId) -> KeyRow {
-        let Some(&KeyAction::Press(press)) = self.control.keys.get(&part) else {
+        let Some(&KeyAction::Press { modifiers, key }) = self.control.keys.get(&part) else {
             return KeyRow::Press {
                 modifiers: Vec::new(),
                 key: None,
             };
         };
-        let modifiers = Modifier::ALL.map(|modifier| {
-            let toggled = KeyAction::Press(press.toggled(modifier));
+        let options = MODIFIERS.map(|held| {
+            let toggled = modifiers.toggled(held.modifier);
+            let action = KeyAction::Press {
+                modifiers: toggled,
+                key,
+            };
             KeyOption {
-                name: modifier.name(),
+                name: held.name,
                 icon: None,
-                is_chosen: press.has(modifier),
-                msg: self.change_key(part, Some(toggled)),
+                is_chosen: modifiers.has(held.modifier),
+                msg: self.change_key(part, Some(action)),
             }
         });
         KeyRow::Press {
-            modifiers: modifiers.into(),
-            key: Some(KeyPress::new(press.code()).name(self.layout)),
+            modifiers: options.into(),
+            key: Some(press_name(Modifiers::NONE, key, self.layout)),
         }
     }
 
@@ -322,16 +342,14 @@ impl ControlledKeys<'_> {
 
 /// Returns the kind of what the user chose for a key, if anything.
 fn kind_of(own: Option<KeyAction>) -> ActionKind {
-    match own {
-        None => ActionKind::Usual,
-        Some(KeyAction::Press(_)) => ActionKind::Press,
-        Some(KeyAction::Macro) => ActionKind::Macro,
-        Some(KeyAction::Function(function)) if KeyFunction::MEDIA.contains(&function) => {
-            ActionKind::Media
-        }
-        Some(KeyAction::Function(_)) => ActionKind::Keyboard,
-        Some(KeyAction::Nothing) => ActionKind::Nothing,
-    }
+    own.map_or(ActionKind::Usual, |action| match action.kind() {
+        KeyWorkKind::Press => ActionKind::Press,
+        KeyWorkKind::Macro => ActionKind::Macro,
+        KeyWorkKind::Media => ActionKind::Media,
+        KeyWorkKind::Mouse => ActionKind::Mouse,
+        KeyWorkKind::Keyboard => ActionKind::Keyboard,
+        KeyWorkKind::Nothing => ActionKind::Nothing,
+    })
 }
 
 const fn wheel_action_name(action: WheelAction, strings: &'static Strings) -> &'static str {
@@ -346,33 +364,11 @@ const fn wheel_action_name(action: WheelAction, strings: &'static Strings) -> &'
     }
 }
 
-const fn function_name(function: KeyFunction, strings: &'static Strings) -> &'static str {
+const fn function_name(function: KeyboardFunction, strings: &'static Strings) -> &'static str {
     match function {
-        KeyFunction::ShortcutLock => strings.shortcut_lock,
-        KeyFunction::VolumeUp => strings.volume_up,
-        KeyFunction::VolumeDown => strings.volume_down,
-        KeyFunction::Mute => strings.part_mute,
-        KeyFunction::PlayPause => strings.play_pause,
-        KeyFunction::PreviousTrack => strings.previous_track,
-        KeyFunction::NextTrack => strings.next_track,
-        KeyFunction::BrighterKeys => strings.brighter_keys,
-        KeyFunction::DimmerKeys => strings.dimmer_keys,
-        KeyFunction::NextProfile => strings.next_profile,
-    }
-}
-
-const fn function_glyph(function: KeyFunction) -> Glyph {
-    match function {
-        KeyFunction::ShortcutLock => Glyph::LOCK,
-        KeyFunction::VolumeUp => Glyph::VOLUME_UP,
-        KeyFunction::VolumeDown => Glyph::VOLUME_DOWN,
-        KeyFunction::Mute => Glyph::MUTE,
-        KeyFunction::PlayPause => Glyph::PLAY,
-        KeyFunction::PreviousTrack => Glyph::PREVIOUS,
-        KeyFunction::NextTrack => Glyph::NEXT,
-        KeyFunction::BrighterKeys => Glyph::BRIGHTER,
-        KeyFunction::DimmerKeys => Glyph::DIMMER,
-        KeyFunction::NextProfile => Glyph::PROFILE,
+        KeyboardFunction::Brighter => strings.brighter_keys,
+        KeyboardFunction::Dimmer => strings.dimmer_keys,
+        _ => work_names::function_name(function, strings),
     }
 }
 
@@ -382,6 +378,7 @@ mod tests {
     use mygearpanel_ui::widget::MapPick;
 
     use super::*;
+    use crate::key_actions::parse_action;
     use crate::macros::Pauses;
     use crate::sample::{SampleState, devices_in};
 
@@ -418,7 +415,7 @@ mod tests {
     }
 
     fn changed(part: PartId, action: &str) -> ControlConfig {
-        let action = action.parse().unwrap();
+        let action = parse_action(action).unwrap();
         ControlConfig::default().with(ControlChange::Key(part, Some(action)))
     }
 
@@ -487,7 +484,7 @@ mod tests {
             ]
         );
         for (option, action) in modifiers.iter().zip(["key:43", "key:ctrl+shift+43"]) {
-            let action = action.parse().unwrap();
+            let action = parse_action(action).unwrap();
             assert_eq!(change_in(&option.msg), &ControlChange::Key(A, Some(action)));
         }
     }
@@ -502,7 +499,7 @@ mod tests {
         };
         assert_eq!(*chosen, Some(ActionKind::Keyboard));
         assert!(options.iter().all(|option| !option.is_chosen));
-        assert_eq!(options.len(), KeyFunction::KEYBOARD.len());
+        assert_eq!(options.len(), FUNCTIONS.len());
     }
 
     #[test]

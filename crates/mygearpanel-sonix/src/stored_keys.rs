@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use mygearpanel_core::{
     Error, KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, MacroId,
     MacroPlay, MediaKey, Modifiers, MouseAction, PartId, PlayCount, Result, StoredKeys,
-    StoredKeysSpec, StoredWork,
+    StoredKeysSpec, StoredMacro, StoredWork,
 };
 
 use crate::key_pairs::decode_key_pairs;
@@ -72,6 +72,9 @@ const FN: PartId = PartId(0xF0);
 const FN_USAGE: PartId = PartId(0xAF);
 /// The Delete key, which resets the keyboard with Fn from the factory.
 const DELETE: PartId = PartId(0x4C);
+
+/// The record of a key that does nothing.
+const NOTHING: Record = plain_record(PartId(0x00));
 
 /// The keys above the number pad, which are media keys in both tables.
 const MEDIA_KEYS: [(PartId, KeyWork); 4] = [
@@ -166,14 +169,19 @@ pub(crate) fn with_key_change(current: &[u8], change: &KeyChange) -> Result<Opti
     } = *change;
     let keys = decode_stored_keys(layer, current)?;
     let now = keys.works.get(&part).ok_or_else(|| no_part(part))?;
-    let record = wanted.map_or_else(|| default_record(layer, part), encode_work);
+    let record = match wanted {
+        Some(work) => encode_work(work).ok_or_else(|| not_offered(work))?,
+        None => default_record(layer, part),
+    };
     let mut changed = current.to_vec();
     if *now == decode_work(layer, part, record) {
         return Ok(Some(changed));
     }
     // The default of a key can be named as a work too, but is read as the default.
     let seen = match seen {
-        StoredWork::Set(work) => decode_work(layer, part, encode_work(work)),
+        StoredWork::Set(work) => {
+            encode_work(work).map_or(seen, |record| decode_work(layer, part, record))
+        }
         _ => seen,
     };
     if *now != seen {
@@ -210,9 +218,7 @@ pub(crate) fn check_change(change: &KeyChange) -> Result<()> {
         });
     }
     match wanted {
-        Some(work) if !is_offered(work) => Err(Error::Protocol {
-            message: format!("this work cannot be chosen for a key: {work:?}"),
-        }),
+        Some(work) if !is_offered(work) => Err(not_offered(work)),
         _ => Ok(()),
     }
 }
@@ -222,10 +228,7 @@ pub(crate) fn check_change(change: &KeyChange) -> Result<()> {
 /// its position, or "nothing" where this keyboard has no key.
 pub(crate) fn without_macros(layer: KeyLayer, current: &[u8]) -> Vec<u8> {
     without_macro_records(current, |part| {
-        part.map_or_else(
-            || encode_work(KeyWork::Nothing),
-            |part| default_record(layer, part),
-        )
+        part.map_or(NOTHING, |part| default_record(layer, part))
     })
 }
 
@@ -249,6 +252,13 @@ fn no_part(part: PartId) -> Error {
     }
 }
 
+/// Returns the error for a work that the keyboard does not have or that cannot be chosen.
+fn not_offered(work: KeyWork) -> Error {
+    Error::Protocol {
+        message: format!("this work cannot be chosen for a key: {work:?}"),
+    }
+}
+
 /// Tells whether `work` is one that a change can ask for.
 fn is_offered(work: KeyWork) -> bool {
     let is_kind_offered = ONIONITE_KEYS.kinds.contains(&work.kind());
@@ -258,7 +268,7 @@ fn is_offered(work: KeyWork) -> bool {
         KeyWork::Keyboard(function) => {
             is_kind_offered && ONIONITE_KEYS.functions.contains(&function)
         }
-        KeyWork::Macro { id, .. } => is_kind_offered && id.0 < ONIONITE_MACROS.count,
+        KeyWork::Macro(StoredMacro { id, .. }) => is_kind_offered && id.0 < ONIONITE_MACROS.count,
         KeyWork::Media(_) | KeyWork::Mouse(_) | KeyWork::Nothing => is_kind_offered,
     }
 }
@@ -276,8 +286,10 @@ const fn default_works(layer: KeyLayer) -> &'static [(PartId, KeyWork)] {
 /// key with the reset gets the record that types itself.
 pub(crate) fn default_record(layer: KeyLayer, key: PartId) -> Record {
     let mut works = default_works(layer).iter().chain(&MEDIA_KEYS);
-    match works.find(|(part, _)| *part == key) {
-        Some(&(_, work)) => encode_work(work),
+    let work = works.find(|(part, _)| *part == key);
+    // Each of them has a record, which a test checks.
+    match work.and_then(|&(_, work)| encode_work(work)) {
+        Some(record) => record,
         None if key == FN => plain_record(FN_USAGE),
         None => plain_record(key),
     }
@@ -335,23 +347,23 @@ fn decode_key_work(record: Record) -> Option<KeyWork> {
                 .map(KeyWork::Mouse)
         }
         [FUNCTION, 0x00, 0x00, code] => function_of(code).map(KeyWork::Keyboard),
-        [MACRO, number, mode, count] => Some(KeyWork::Macro {
+        [MACRO, number, mode, count] => Some(KeyWork::Macro(StoredMacro {
             id: MacroId(number),
             play: play_of([mode, count])?,
-        }),
+        })),
         _ => None,
     }
 }
 
-/// Returns the record of a key that does `work`.
+/// Returns the record of a key that does `work`, or `None` if the keyboard cannot do it.
 // a key: [0] 0x02  [1] modifiers  [2] usage  [3] 0x00
 // a media key: [0] 0x03  [1..3] consumer usage (little endian)  [3] 0x00
 // the mouse: [0] 0x01  [1..3] see `mouse_bytes`  [3] 0x00
 // a function: [0] 0x0d  [1] 0x00  [2] 0x00  [3] code
 // a macro: [0] 0x06  [1] number  [2..4] see `play_bytes`
 // nothing: [0] 0x02  [1..4] 0x00
-const fn encode_work(work: KeyWork) -> Record {
-    match work {
+const fn encode_work(work: KeyWork) -> Option<Record> {
+    Some(match work {
         KeyWork::Press { modifiers, key } => [PLAIN, modifiers.as_bits(), key.0, 0x00],
         KeyWork::Media(key) => {
             let [low, high] = consumer_usage(key).to_le_bytes();
@@ -361,13 +373,16 @@ const fn encode_work(work: KeyWork) -> Record {
             let [kind, value] = mouse_bytes(action);
             [MOUSE, kind, value, 0x00]
         }
-        KeyWork::Keyboard(function) => [FUNCTION, 0x00, 0x00, code_of(function)],
-        KeyWork::Macro { id, play } => {
+        KeyWork::Keyboard(function) => match code_of(function) {
+            Some(code) => [FUNCTION, 0x00, 0x00, code],
+            None => return None,
+        },
+        KeyWork::Macro(StoredMacro { id, play }) => {
             let [mode, count] = play_bytes(play);
             [MACRO, id.0, mode, count]
         }
-        KeyWork::Nothing => [PLAIN, 0x00, 0x00, 0x00],
-    }
+        KeyWork::Nothing => NOTHING,
+    })
 }
 
 /// Returns how a macro is played, or `None` if the bytes are not those of [`play_bytes`].
@@ -441,9 +456,9 @@ const fn function_of(code: u8) -> Option<KeyboardFunction> {
     })
 }
 
-/// Returns the code of `function`.
-const fn code_of(function: KeyboardFunction) -> u8 {
-    match function {
+/// Returns the code of `function`, or `None` if the keyboard does not have it.
+const fn code_of(function: KeyboardFunction) -> Option<u8> {
+    Some(match function {
         KeyboardFunction::Bluetooth1 => 0x02,
         KeyboardFunction::Bluetooth2 => 0x03,
         KeyboardFunction::Bluetooth3 => 0x04,
@@ -460,7 +475,8 @@ const fn code_of(function: KeyboardFunction) -> u8 {
         KeyboardFunction::OpenMakerPage => 0x4B,
         KeyboardFunction::SwitchPairs => 0x66,
         KeyboardFunction::LockCommandKey => 0x9E,
-    }
+        KeyboardFunction::ShortcutLock | KeyboardFunction::NextProfile => return None,
+    })
 }
 
 #[cfg(test)]
@@ -690,7 +706,7 @@ mod tests {
 
         assert_eq!(functions.len(), keys.defaults.len());
         for (key, record) in functions {
-            assert_eq!(encode_work(keys.defaults[&key]), record, "{key:?}");
+            assert_eq!(encode_work(keys.defaults[&key]), Some(record), "{key:?}");
         }
     }
 
@@ -755,7 +771,7 @@ mod tests {
             let [kind, bits, _, end] = captured;
             let record = [kind, bits, S.0, end];
 
-            assert_eq!(encode_work(press(modifiers, S)), record);
+            assert_eq!(encode_work(press(modifiers, S)), Some(record));
             for layer in LAYERS {
                 let work = StoredWork::Set(press(modifiers, S));
                 assert_eq!(work_of(layer, G, record), work, "{record:02x?}");
@@ -781,6 +797,43 @@ mod tests {
             assert!(matches!(chosen, Err(Error::Protocol { .. })));
             assert!(check_change(&back).is_ok());
             assert_eq!(changed, Some(captured::fn_keys()));
+        }
+    }
+
+    #[test]
+    fn function_without_a_code_is_refused_and_writes_nothing() {
+        let without: Vec<KeyWork> = [
+            KeyboardFunction::ShortcutLock,
+            KeyboardFunction::NextProfile,
+        ]
+        .map(KeyWork::Keyboard)
+        .into();
+        for layer in LAYERS {
+            let current = captured_table(layer);
+            for work in &without {
+                let wanted = change(layer, G, StoredWork::Default, Some(*work));
+                let seen = change(layer, G, StoredWork::Set(*work), Some(KeyWork::Nothing));
+
+                let refused = check_change(&wanted).unwrap_err();
+                let changed = with_key_change(&current, &wanted).unwrap_err();
+
+                assert_eq!(changed.to_string(), refused.to_string());
+                assert_eq!(with_key_change(&current, &seen).unwrap(), None);
+            }
+        }
+        let others = KeyboardFunction::ALL.map(KeyWork::Keyboard);
+        let others = others.iter().filter(|work| !without.contains(work));
+        assert!(others.clone().all(|&work| encode_work(work).is_some()));
+    }
+
+    #[test]
+    fn every_default_has_a_record() {
+        for layer in LAYERS {
+            for &(part, work) in default_works(layer) {
+                let record = encode_work(work);
+
+                assert_eq!(record, Some(default_record(layer, part)), "{part:?}");
+            }
         }
     }
 
@@ -840,7 +893,7 @@ mod tests {
             ([0x06, 0x02, 0x02, 0x00], 2, MacroPlay::UntilPressed),
         ] {
             let id = MacroId(id);
-            let work = KeyWork::Macro { id, play };
+            let work = KeyWork::Macro(StoredMacro { id, play });
             for layer in LAYERS {
                 let change = change(layer, G, StoredWork::Default, Some(work));
                 let changed = with_key_change(&captured_table(layer), &change).unwrap();
@@ -852,10 +905,10 @@ mod tests {
                 assert_eq!(keys.other_macros, BTreeSet::new());
             }
         }
-        let no_number = KeyWork::Macro {
+        let no_number = KeyWork::Macro(StoredMacro {
             id: MacroId(100),
             play: MacroPlay::Once,
-        };
+        });
         let change = change(KeyLayer::Plain, G, StoredWork::Default, Some(no_number));
         assert!(matches!(check_change(&change), Err(Error::Protocol { .. })));
     }
@@ -953,12 +1006,12 @@ mod tests {
         for bits in 0..=0x0F {
             for usage in 0..=u8::MAX {
                 let work = press(Modifiers::from_bits(bits).unwrap(), PartId(usage));
-                assert!(![EMPTY, RESET].contains(&encode_work(work)));
+                assert!(![EMPTY, RESET].contains(&encode_work(work).unwrap()));
             }
         }
         let works = OFFERED.iter().chain(&NOT_OFFERED);
         for &(_, work) in works {
-            assert!(![EMPTY, RESET].contains(&encode_work(work)));
+            assert!(![EMPTY, RESET].contains(&encode_work(work).unwrap()));
         }
         // And no change does, for any key, whatever it holds.
         let all = [
