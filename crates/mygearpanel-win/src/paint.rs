@@ -235,6 +235,8 @@ fn dpi_f32(dpi: u32) -> f32 {
 
 /// Asks Windows to paint the whole window soon.
 pub(crate) fn invalidate(hwnd: HWND) {
+    #[cfg(test)]
+    tests::note_invalidation();
     // SAFETY: `hwnd` is our window; no rectangle means everything.
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
 }
@@ -288,11 +290,27 @@ pub(crate) fn dips_to_pixels(dips: f32, scale: f32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::cell::Cell;
+
     use mygearpanel_ui::canvas::Stroke;
     use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
     use super::*;
+
+    thread_local! {
+        static INVALIDATED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn note_invalidation() {
+        INVALIDATED.set(INVALIDATED.get() + 1);
+    }
+
+    /// Returns how often this thread asked for a paint. Windows can want one too, whenever it
+    /// likes, so what it says of a window does not tell this.
+    pub(crate) fn invalidations() -> usize {
+        INVALIDATED.get()
+    }
 
     #[test]
     fn failed_paints_are_tried_again_a_few_times() {
