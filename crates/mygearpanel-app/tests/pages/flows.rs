@@ -74,6 +74,7 @@ mod picked_key;
 mod profiles;
 mod programmed_keys;
 mod scroll_offset;
+mod setting_undo;
 mod snap_tap;
 mod stored_keys;
 mod stored_macros;

@@ -24,7 +24,7 @@ above each other, and how it looks: [DESIGN.md](DESIGN.md#layout-and-spacing).
 | bar with the devices | `sidebar` in `app.rs`: `device_item`, `bar_state`, `bar_hint` |
 | window of a device: the bar and the page | `main_page` in `app.rs`, `device_page::view`: `Element::workbench` |
 | window of another page: the bar, the head, the part that scrolls | `scrolled`, `Element::under_head` and `beside_bar` in `app.rs` |
-| head | `device_page::head`: `PageHead`, `profile_menu::view` |
+| head | `device_page::head`: `PageHead`, at its end `undo_button` and `profile_menu::view` |
 | tabs | `device_page::view`; which: `tabs_of` and `tab_of` in `device_tabs.rs` |
 | banners | `device_page::banners` |
 | notice | `device_page::notice`, else the `notice` of the `TabContent` |
@@ -127,12 +127,18 @@ every tab. Check that the text is true for the new one.
 7. A setting that the app saves: the compiler asks in `settings_store.rs` for its
    name (`setting_names`), `value_text` and `parse_value`. Add its case to
    `every_new_setting_survives_a_round_trip` there.
-8. Follow the compiler for every other match. It does not ask for the words of
+8. Decide whether its last change can be taken back: the compiler asks in `has_undo` and for the
+   words of the button in `back_to` (`setting_undo.rs`; for a headset `value_text` in
+   `headset_page.rs`). Yes for one value of a slider, a number, a switch or a choice; no for
+   lights, equalizers and whatever makes the device restart. A yes needs nothing else, unless the
+   setting has a pending value of its own (step 4): then add it to `asked`, so that the button
+   follows what the page shows.
+9. Follow the compiler for every other match. It does not ask for the words of
    the command line app: add them to `parse_get` and `parse_set` in
    `crates/mygearpanel-cli/src/main.rs`, and to [CLI.md](CLI.md).
-9. Add it to the sample: `supported` and `settings` of `sample_mouse` in
+10. Add it to the sample: `supported` and `settings` of `sample_mouse` in
    `sample.rs`, or the sample of its device.
-10. Test it. Its states: on, off, device away, explanation open.
+11. Test it. Its states: on, off, device away, explanation open.
 
 ### Page without a device
 
@@ -212,6 +218,7 @@ inside is in its doc comment.
 | profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, the menu gets their names alone | `profiles.rs`, `profile_menu.rs` |
 | pages of one device | `Tabs`, hidden below two, on top of the panel of `Element::workbench` | `device_page.rs` |
 | what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::workbench` by `device_page::view` and to `Element::under_head` by the other pages | `device_page.rs`, `app.rs` |
+| one step back after the last change of a simple setting | nothing to build: the square "Undo" stands at the end of the head, left of the profiles if there are any, on every tab of a device with such a setting. Its place is kept while there is nothing to take back, so nothing moves. Its hint names the setting and the old value. It goes with another tab, device, page or profile, when the old value is set by hand, and while the device is away. It follows the value that the page shows, also one that the device has not reported yet. The colors of keys have their own "Undo", on the tab "Lighting" alone | `setting_undo.rs`, `device_page.rs` |
 | moving between devices and Settings | `NavItem` in the `Sidebar` | `app.rs` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text | `app.rs` |
 | a problem that concerns the whole app or a device | `Banner`, with a way to dismiss it. It stands where [Frame of a page](#frame-of-a-page) says. A failure of a device shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices and on the page without devices | `device_page.rs` |

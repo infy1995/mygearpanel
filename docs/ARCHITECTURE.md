@@ -189,11 +189,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     from one width, so both keep the same sides, and gives the wheel over the head to the
     page. The page of a device is a workbench. Its head has
     the name, muted beside it the level of the battery or else the connection, badges for a
-    low battery and a muted microphone, and the profiles of a keyboard
-    (`profile_menu.rs`). With it stand the drawing of the device (not of a
-    keyboard whose layout is not known), the per-device tabs (shown from two tabs on;
-    `device_tabs.rs` alone decides which there are, from what the device declares) and one
-    panel with the options, which alone scrolls.
+    low battery and a muted microphone, the step back after the last change of a simple
+    setting (`setting_undo.rs`) and the profiles of a keyboard (`profile_menu.rs`). With it
+    stand the drawing of the device (not of a keyboard whose layout is not known), the
+    per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which there are,
+    from what the device declares) and one panel with the options, which alone scrolls.
     `device_page.rs` alone builds it, for every kind of device: the head, the drawing, the
     tabs, the messages, one notice and the groups of options. A tab hands over a
     `TabContent`: its groups, its drawing if its options are about one, what it plays once and what it

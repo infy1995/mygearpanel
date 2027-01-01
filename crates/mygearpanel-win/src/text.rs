@@ -615,11 +615,10 @@ mod tests {
                         .badge(Badge::warning((strings.low_battery_badge)(100)))
                         .badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted)),
                 );
-                // Heads without a control at the end; keyboards, which have their profiles
-                // there, have a test of their own below.
+                // Keyboards, which can have profiles at the end, have a test of their own below.
                 for head in heads {
                     let endless = Size::new(f32::INFINITY, f32::INFINITY);
-                    let head = Element::from(head);
+                    let head = Element::from(head.end(undo_button()));
                     let width = head.measure(endless, &mut system, &theme).width;
                     assert!(
                         width > 0.0 && width <= page,
@@ -641,6 +640,12 @@ mod tests {
             .chain(steelseries.map(|it| (it.kind, it.name)))
             .filter_map(|(kind, name)| (kind == DeviceKind::Keyboard).then_some(name))
             .collect()
+    }
+
+    /// Returns the button for the step back to an old value, or its place, as `undo_button` in
+    /// `device_page.rs` of the app makes it.
+    fn undo_button() -> Element<()> {
+        Button::square(Glyph::UNDO).into()
     }
 
     /// Returns what stands at the end of the head of a keyboard with `count` profiles, made
@@ -713,9 +718,11 @@ mod tests {
                     let state = format!("{} · {helps}", strings.not_answering);
                     let head = PageHead::new(name).number(2).state(state);
                     let mut head = head.help("", false, ());
-                    if count > 0 {
-                        head = head.end(profiles_control(count, strings));
-                    }
+                    head = head.end(if count > 0 {
+                        profiles_control(count, strings)
+                    } else {
+                        undo_button()
+                    });
                     let endless = Size::new(f32::INFINITY, f32::INFINITY);
                     let width = Element::from(head)
                         .measure(endless, &mut system, &theme)

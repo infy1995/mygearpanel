@@ -199,28 +199,33 @@ pub(crate) fn problem_text(problem: AppProblem, strings: &Strings) -> String {
     }
 }
 
+/// Returns the name of the setting `kind` within a sentence.
+pub(crate) const fn setting_name(kind: SettingKind, strings: &Strings) -> &'static str {
+    match kind {
+        SettingKind::Dpi => strings.setting_dpi,
+        SettingKind::DpiXy => strings.setting_dpi_xy,
+        SettingKind::PollingRate => strings.setting_polling_rate,
+        SettingKind::LiftOff => strings.setting_lift_off,
+        SettingKind::Surface => strings.setting_surface,
+        SettingKind::Switches => strings.setting_switches,
+        SettingKind::ScrollGuard => strings.setting_scroll_guard,
+        SettingKind::Lighting => strings.setting_lighting,
+        SettingKind::Brightness => strings.setting_brightness,
+        SettingKind::Sleep => strings.setting_sleep,
+        SettingKind::Debounce => strings.setting_debounce,
+        SettingKind::StoredLight => strings.setting_stored_light,
+        SettingKind::Headset(kind) => headset_page::failure_name(kind, strings),
+    }
+}
+
 /// Returns what the device `view` did not do, and why.
 pub(crate) fn failure_text(
     failure: DeviceFailure,
     view: Option<&DeviceView>,
     strings: &Strings,
 ) -> String {
-    let setting = match failure.setting {
-        Some(SettingKind::Dpi) => strings.setting_dpi,
-        Some(SettingKind::DpiXy) => strings.setting_dpi_xy,
-        Some(SettingKind::PollingRate) => strings.setting_polling_rate,
-        Some(SettingKind::LiftOff) => strings.setting_lift_off,
-        Some(SettingKind::Surface) => strings.setting_surface,
-        Some(SettingKind::Switches) => strings.setting_switches,
-        Some(SettingKind::ScrollGuard) => strings.setting_scroll_guard,
-        Some(SettingKind::Lighting) => strings.setting_lighting,
-        Some(SettingKind::Brightness) => strings.setting_brightness,
-        Some(SettingKind::Sleep) => strings.setting_sleep,
-        Some(SettingKind::Debounce) => strings.setting_debounce,
-        Some(SettingKind::StoredLight) => strings.setting_stored_light,
-        Some(SettingKind::Headset(kind)) => headset_page::failure_name(kind, strings),
-        None => strings.setting_all,
-    };
+    let setting = failure.setting;
+    let setting = setting.map_or(strings.setting_all, |kind| setting_name(kind, strings));
     let action = match failure.action {
         FailedAction::Apply => (strings.failure_apply)(setting),
         FailedAction::Restore => (strings.failure_restore)(setting),
@@ -374,6 +379,32 @@ pub(crate) fn dpi_slider(
     })
 }
 
+/// Returns the name of `mode` on the page.
+pub(crate) const fn surface_name(mode: SurfaceMode, strings: &Strings) -> &'static str {
+    match mode {
+        SurfaceMode::Auto => strings.surface_auto,
+        SurfaceMode::Gaming => strings.surface_gaming,
+        SurfaceMode::Standard => strings.surface_standard,
+    }
+}
+
+/// Returns the name of `height` on the page.
+pub(crate) const fn lift_off_name(height: LiftOff, strings: &Strings) -> &'static str {
+    match height {
+        LiftOff::Low => strings.lift_off_low,
+        LiftOff::Medium => strings.lift_off_medium,
+        LiftOff::High => strings.lift_off_high,
+    }
+}
+
+/// Returns the name of `mode` on the page.
+pub(crate) const fn switches_name(mode: SwitchMode, strings: &Strings) -> &'static str {
+    match mode {
+        SwitchMode::Hybrid => strings.switches_hybrid,
+        SwitchMode::Optical => strings.switches_optical,
+    }
+}
+
 /// Returns the choices between `options`, the names and values of one setting of `view`,
 /// or `None` if it does not support it. Nothing is chosen while the value is unknown.
 fn setting_choices<const N: usize>(
@@ -398,16 +429,11 @@ fn surface_group(
     strings: &Strings,
 ) -> Option<Element<Msg>> {
     let options = [
-        (strings.surface_auto, Setting::Surface(SurfaceMode::Auto)),
-        (
-            strings.surface_gaming,
-            Setting::Surface(SurfaceMode::Gaming),
-        ),
-        (
-            strings.surface_standard,
-            Setting::Surface(SurfaceMode::Standard),
-        ),
+        SurfaceMode::Auto,
+        SurfaceMode::Gaming,
+        SurfaceMode::Standard,
     ];
+    let options = options.map(|mode| (surface_name(mode, strings), Setting::Surface(mode)));
     // The mouse stores every change.
     let choices = setting_choices(view, options)?.once_per_press();
     let group = Group::new().title(strings.surface).child(choices);
@@ -420,11 +446,8 @@ fn lift_off_group(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let options = [
-        (strings.lift_off_low, Setting::LiftOff(LiftOff::Low)),
-        (strings.lift_off_medium, Setting::LiftOff(LiftOff::Medium)),
-        (strings.lift_off_high, Setting::LiftOff(LiftOff::High)),
-    ];
+    let options = [LiftOff::Low, LiftOff::Medium, LiftOff::High];
+    let options = options.map(|height| (lift_off_name(height, strings), Setting::LiftOff(height)));
     let choices = setting_choices(view, options)?;
     let group = Group::new().title(strings.lift_off).child(choices);
     let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
@@ -467,16 +490,8 @@ fn switches_group(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let options = [
-        (
-            strings.switches_hybrid,
-            Setting::Switches(SwitchMode::Hybrid),
-        ),
-        (
-            strings.switches_optical,
-            Setting::Switches(SwitchMode::Optical),
-        ),
-    ];
+    let options = [SwitchMode::Hybrid, SwitchMode::Optical];
+    let options = options.map(|mode| (switches_name(mode, strings), Setting::Switches(mode)));
     // The mouse stores every change.
     let choices = setting_choices(view, options)?.once_per_press();
     let group = Group::new().title(strings.main_buttons).child(choices);
