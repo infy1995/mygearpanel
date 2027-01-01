@@ -9,9 +9,7 @@ use mygearpanel_core::{
     Action, KeyUsage, KeyWorkKind, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey,
     Modifiers, PartId, PartKind, PartLabel, Shortcut,
 };
-use mygearpanel_i18n::Strings;
 
-use crate::key_names::told_name;
 use crate::keyboard_macros::{MEDIA_KEYS, name_in, named_in};
 
 /// How long a key is held before it repeats.
@@ -38,6 +36,7 @@ const F13_USAGE: u16 = 0x68;
 /// which is its number on the others. The other modifiers follow in the same order.
 const LEFT_CTRL_PART: u8 = 105;
 const LEFT_CTRL_USAGE: u8 = 0xE0;
+const RIGHT_ALT_PART: u8 = 111;
 
 /// Virtual-key codes of the keys in the shortcuts that can be locked.
 const TAB: u16 = 0x09;
@@ -223,31 +222,6 @@ pub fn is_locked(codes: &[u16], held: &[u16], locked: &[Shortcut]) -> bool {
     })
 }
 
-/// Returns what `key` with `modifiers` is called, e.g. `Ctrl + Shift + C`, with the keys as
-/// they are printed on `layout`.
-pub(crate) fn press_name(modifiers: Modifiers, key: KeyUsage, layout: &KeyboardLayout) -> String {
-    let held = ModifierKey::among(modifiers).map(|held| held.name.to_owned());
-    let key = code_name(code_of_usage(key).unwrap_or_default(), layout);
-    held.chain([key]).collect::<Vec<_>>().join(" + ")
-}
-
-/// Returns [`press_name`] as a screen reader is told: the key as it is called on the
-/// drawing, where a punctuation mark is a word.
-pub(crate) fn told_press_name(
-    modifiers: Modifiers,
-    key: KeyUsage,
-    layout: &KeyboardLayout,
-    strings: &Strings,
-) -> String {
-    let name = press_name(modifiers, key, layout);
-    let code = code_of_usage(key).unwrap_or_default();
-    let part = layout.parts().find(|part| code_of(part.id) == Some(code));
-    match (part, name.strip_suffix(&code_name(code, layout))) {
-        (Some(part), Some(held)) => format!("{held}{}", told_name(layout, part, strings)),
-        _ => name,
-    }
-}
-
 /// Returns the virtual-key code of a media key.
 pub(crate) const fn media_code(key: MediaKey) -> u16 {
     match key {
@@ -368,12 +342,15 @@ pub(crate) fn usage_of_code(code: u16) -> Option<KeyUsage> {
         return u8::try_from(F13_USAGE + code - F13).ok().map(KeyUsage);
     }
     let part = (0..=u8::MAX).find(|&part| code_of(PartId(part)) == Some(code))?;
-    let is_own_number = (LEFT_CTRL_PART..LEFT_CTRL_USAGE).contains(&part);
-    Some(KeyUsage(if is_own_number {
-        part - LEFT_CTRL_PART + LEFT_CTRL_USAGE
-    } else {
-        part
-    }))
+    Some(usage_of_part(PartId(part)))
+}
+
+/// Returns the USB HID usage of the key `part` of a drawing, see [`code_of`].
+pub(crate) const fn usage_of_part(part: PartId) -> KeyUsage {
+    KeyUsage(match part.0 {
+        id @ LEFT_CTRL_PART..=RIGHT_ALT_PART => id - LEFT_CTRL_PART + LEFT_CTRL_USAGE,
+        id => id,
+    })
 }
 
 /// Returns the virtual-key code of the key `usage` of a USB keyboard; `None` for what is no
@@ -555,7 +532,6 @@ mod tests {
         let key = KeyUsage(0x06);
 
         assert_eq!(codes(modifiers, key), [0xA2, 0xA0, 0x43]);
-        assert_eq!(press_name(modifiers, key, &LAYOUT), "Ctrl + Shift + C");
         // Ctrl with Ctrl is Ctrl.
         assert_eq!(codes(Modifiers::CTRL, KeyUsage(0xE0)), [0xA2]);
     }

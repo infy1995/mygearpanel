@@ -1,9 +1,11 @@
 //! What the keys on the drawing of a keyboard are called in a sentence.
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, PartName};
+use mygearpanel_core::{
+    KeyUsage, KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, PartName,
+};
 use mygearpanel_i18n::Strings;
 
-use crate::key_actions::key_parts;
+use crate::key_actions::{key_parts, usage_of_part};
 use crate::keyboard_page::part_label;
 
 /// The keys of the number pad, whose labels are on other keys too.
@@ -25,6 +27,14 @@ pub(crate) fn is_on_number_pad(key: PartId) -> bool {
 /// Returns the key `part` on the drawing of `layout`.
 pub(crate) fn key_part(layout: &KeyboardLayout, part: PartId) -> Option<&'static KeyboardPart> {
     key_parts(layout).find(|it| it.id == part)
+}
+
+/// Returns the key on the drawing of `layout` that types the key `usage`.
+pub(crate) fn key_with_usage(
+    layout: &KeyboardLayout,
+    usage: KeyUsage,
+) -> Option<&'static KeyboardPart> {
+    key_parts(layout).find(|part| is_typing_key(part) && usage_of_part(part.id) == usage)
 }
 
 /// Tells whether `part` types something. Fn does not, nor do the media keys, which

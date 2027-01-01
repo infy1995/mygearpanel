@@ -420,8 +420,6 @@ mod tests {
                 strings.play_pause,
                 strings.previous_track,
                 strings.next_track,
-                strings.brighter_keys,
-                strings.dimmer_keys,
                 strings.next_profile,
                 strings.shortcut_lock,
                 strings.shortcut_lock_what,

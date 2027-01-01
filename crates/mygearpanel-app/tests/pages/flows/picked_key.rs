@@ -114,6 +114,44 @@ fn picked_key_and_its_first_choice_are_in_view_in_the_smallest_window() {
 }
 
 #[test]
+fn same_work_reads_the_same_on_both_keyboards() {
+    for keyboard in keyboards() {
+        for language in Language::ALL {
+            let mut app = app_on_keys(&keyboard, language, LARGE_WINDOW);
+            let strings = app.strings();
+            pick(&mut app, G);
+            let media = [
+                strings.volume_down,
+                strings.volume_up,
+                strings.part_mute,
+                strings.previous_track,
+                strings.play_pause,
+                strings.next_track,
+                strings.part_calculator,
+            ];
+            let light = [strings.function_dimmer, strings.function_brighter];
+            for (kind, names) in [
+                (strings.key_media, &media[..]),
+                (strings.key_keyboard, &light[..]),
+            ] {
+                app.click(kind);
+                let texts = app.texts();
+                let mut rows = texts.windows(names.len());
+                assert!(rows.any(|row| row == names), "{names:?} in {texts:?}");
+                for name in names {
+                    app.click(name);
+                    assert!(app.says("G", name), "{name}: {:?}", app.texts());
+                }
+            }
+
+            app.click(strings.key_or_shortcut);
+            pick(&mut app, PartId(76));
+            assert!(app.says("G", "Delete"), "{:?}", app.texts());
+        }
+    }
+}
+
+#[test]
 fn another_layer_begins_at_the_top_and_keeps_the_focus_on_its_choice() {
     let [_, keyboard] = keyboards();
     let mut app = app_on_keys(&keyboard, Language::Polish, WINDOW_MIN_SIZE);
