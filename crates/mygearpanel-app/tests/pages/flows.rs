@@ -77,6 +77,7 @@ mod notices;
 mod picked_key;
 mod profiles;
 mod programmed_keys;
+mod reach;
 mod scroll_offset;
 mod setting_undo;
 mod snap_tap;

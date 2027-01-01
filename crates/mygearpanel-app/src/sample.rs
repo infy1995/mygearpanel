@@ -56,6 +56,9 @@ pub use backups::BackupSample;
 pub use bar::BarSample;
 pub use stored_macros::StoredMacroState;
 
+/// The width of the screen of simulated devices and pictures of samples, in pixels.
+pub const SCREEN_WIDTH: u32 = 2560;
+
 /// Name of the sample mouse.
 const MOUSE_NAME: &str = "PRO X SUPERLIGHT 2";
 /// Center frequency of each equalizer band of the sample headset, in hertz.

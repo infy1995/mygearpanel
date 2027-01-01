@@ -205,6 +205,11 @@ pub struct Model {
     /// Whether Windows shows no animations, as it was when the window last came into
     /// view or got the focus. Then the page offers nothing that only moves.
     pub without_animations: bool,
+    /// The width in pixels of the monitor of the window, as it was when the window last came
+    /// into view or got the focus.
+    // shortcut: a window moved to another monitor is right only from its next focus; listen
+    // for the change of monitor if the old percent is ever noticed.
+    pub screen_width: Option<u32>,
     /// Whether the desktop is locked or the computer asleep.
     pub session: SessionState,
     /// The language of every text.
@@ -652,6 +657,9 @@ pub enum Msg {
     /// Whether Windows shows animations; sent before the window comes into view or gets
     /// the focus.
     AnimationsShown(bool),
+    /// The width in pixels of the monitor of the window, `None` if Windows does not tell;
+    /// sent before the window comes into view or gets the focus.
+    ScreenWidth(Option<u32>),
     /// The window got the keyboard focus (`true`) or lost it.
     WindowFocused(bool),
 }
@@ -945,6 +953,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
         Msg::AnimationsShown(are_shown) => animations_shown(model, are_shown),
+        Msg::ScreenWidth(width) => screen_measured(model, width),
     }
 }
 
@@ -1086,6 +1095,12 @@ fn window_visible(model: &mut Model, visible: bool) -> Effect {
 /// Notes whether Windows shows animations.
 const fn animations_shown(model: &mut Model, are_shown: bool) -> Effect {
     model.without_animations = !are_shown;
+    Effect::None
+}
+
+/// Notes how wide the monitor of the window is.
+const fn screen_measured(model: &mut Model, width: Option<u32>) -> Effect {
+    model.screen_width = width;
     Effect::None
 }
 
@@ -6668,6 +6683,24 @@ mod tests {
 
         update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
         assert!(!shows(&model, strings.lift_off_hint));
+    }
+
+    #[test]
+    fn view_sensitivity_help_tells_of_levels_only_with_them() {
+        let shows_levels = |has_levels: bool| {
+            let mut view = mouse(Some(mygearpanel_core::Connection::Wired));
+            if !has_levels {
+                view.supported
+                    .retain(|kind| *kind != SettingKind::DpiLevels);
+            }
+            let mut model = model_with(view);
+            update(&mut model, Msg::ToggleHelp(HelpTopic::Sensitivity));
+            let help = model.strings().levels_help;
+            texts(&model).iter().any(|text| text.contains(help))
+        };
+
+        assert!(shows_levels(true));
+        assert!(!shows_levels(false));
     }
 
     #[test]

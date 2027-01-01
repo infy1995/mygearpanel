@@ -17,6 +17,8 @@ pub struct Label {
     trimmed: bool,
     /// See [`Label::untold`].
     is_untold: bool,
+    /// See [`Label::room_for`].
+    room: Option<String>,
 }
 
 impl Label {
@@ -28,6 +30,7 @@ impl Label {
             align: TextAlign::Start,
             trimmed: false,
             is_untold: false,
+            room: None,
         }
     }
 
@@ -53,6 +56,14 @@ impl Label {
         self
     }
 
+    /// Returns the label at least as wide as `text` is on one line, which is never shown:
+    /// what stands beside a text that changes then stays where it is.
+    #[must_use]
+    pub fn room_for(mut self, text: impl Into<String>) -> Self {
+        self.room = Some(text.into());
+        self
+    }
+
     /// Returns the label saying nothing to a screen reader, because what is beside it says
     /// the same.
     pub(super) const fn untold(mut self) -> Self {
@@ -68,7 +79,12 @@ impl Draw for Label {
             let line = text.measure_text(&self.text, &style, f32::INFINITY);
             return Size::new(line.width.min(available.width), line.height);
         }
-        text.measure_text(&self.text, &style, available.width)
+        let mut size = text.measure_text(&self.text, &style, available.width);
+        if let Some(room) = &self.room {
+            let room = text.measure_text(room, &style, f32::INFINITY).width;
+            size.width = size.width.max(room.min(available.width));
+        }
+        size
     }
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
@@ -111,6 +127,15 @@ mod tests {
     use crate::canvas::DrawCall;
     use crate::geometry::Point;
     use crate::widget::test_support::{measure, message_at, render};
+
+    #[test]
+    fn label_has_the_room_of_a_longer_text() {
+        let label: Element<u8> = Label::new("ab").room_for("abcd").into();
+
+        let size = measure(&label);
+
+        assert_eq!(size, Size::new(28.0, 17.5));
+    }
 
     #[test]
     fn label_paints_text_in_role_style() {

@@ -20,7 +20,9 @@ use mygearpanel_app::macros::{Macro, Pauses, PlayMode};
 use mygearpanel_app::pair_pick::PairsMsg;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_app::profiles::{MAX_PROFILES, ProfileMsg};
-use mygearpanel_app::sample::{BarSample, SampleState, devices_in, sample_mouse, steps_in};
+use mygearpanel_app::sample::{
+    BarSample, SCREEN_WIDTH, SampleState, devices_in, sample_mouse, steps_in,
+};
 use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
@@ -1759,6 +1761,8 @@ fn changed_lift_off() -> Vec<Msg> {
 /// Returns a model showing `page` after `msgs`.
 fn model(page: Page, language: Language, msgs: impl IntoIterator<Item = Msg>) -> Model {
     let mut model = Model::new(page, language, Vec::new(), Preferences::default());
+    // As in the running app, which learns the width when its window comes into view.
+    app::update(&mut model, Msg::ScreenWidth(Some(SCREEN_WIDTH)));
     for msg in msgs {
         // The effects are work for the running app; only the screen counts.
         app::update(&mut model, msg);

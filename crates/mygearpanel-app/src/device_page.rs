@@ -415,7 +415,15 @@ fn keyboard_tab_state(model: &Model) -> keyboard_page::TabState<'_> {
 fn sensor_tab(model: &Model, view: &DeviceView) -> TabContent {
     let separate = model.separate_xy.contains(&view.key);
     let levels = shown_dpi_levels(model, view);
-    mouse_page::settings(view, levels, separate, model.open_help, model.strings())
+    let reach = mouse_page::reach(model, view);
+    mouse_page::settings(
+        view,
+        levels,
+        separate,
+        reach,
+        model.open_help,
+        model.strings(),
+    )
 }
 
 /// Returns the tab with the keys that the keyboard `view` stores, if it stores any, and the

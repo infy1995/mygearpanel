@@ -21,7 +21,9 @@ use windows::Win32::Graphics::Dwm::{
     DWMSBT_MAINWINDOW, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
@@ -223,6 +225,22 @@ impl Shell {
             self.show_window();
         }
         !hide
+    }
+
+    /// Returns the width in pixels of the monitor that the window is on, or nearest to;
+    /// `None` if Windows does not tell.
+    #[must_use]
+    pub fn screen_width(&self) -> Option<u32> {
+        // SAFETY: plain query of a window handle.
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MONITORINFO {
+            cbSize: size_of_u32::<MONITORINFO>(),
+            ..Default::default()
+        };
+        // SAFETY: `info` is a valid place for the result.
+        let told = unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool();
+        let width = info.rcMonitor.right - info.rcMonitor.left;
+        told.then(|| u32::try_from(width).ok()).flatten()
     }
 
     /// Closes the window for good, which ends [`run_app`].
