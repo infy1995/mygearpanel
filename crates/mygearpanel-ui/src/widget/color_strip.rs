@@ -6,6 +6,7 @@ use crate::canvas::{Canvas, Fill, LinearGradient, TextMeasure};
 use crate::element::{Adjust, Drag, Draw, Element, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::hsv::Hsv;
+use crate::tell::{Kind, Range, Telling, hex_of};
 use crate::theme::Theme;
 use crate::widget::color_field::{END, OnPick, Picking, STEP, dim, paint_mark, percent, scaled};
 
@@ -151,6 +152,20 @@ impl Draw for Face {
             canvas,
             theme,
         );
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            value: hex_of(self.color.color()),
+            range: Some(Range {
+                value: f64::from(self.color.value()),
+                min: 0.0,
+                max: 100.0,
+                step: 1.0,
+            }),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Slider)
+        }
     }
 
     fn track(&self, rect: Rect, _theme: &Theme) -> Rect {

@@ -7,6 +7,7 @@ use std::ops::Range;
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Space, TextRole, Theme};
 use crate::widget::ring::{paint_outer_ring, paint_ring_above_and_below, ring_reach};
 
@@ -434,6 +435,13 @@ impl Draw for TimeLine {
                 Point::new(x, time.bottom()),
                 Stroke::solid(colors.text, width),
             );
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            enabled: self.enabled,
+            ..Telling::new(Kind::Picture)
         }
     }
 

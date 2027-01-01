@@ -4,6 +4,7 @@
 use crate::canvas::{Canvas, TextMeasure};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::Telling;
 use crate::theme::{Glyph, Space, TextRole, Theme};
 use crate::widget::help_button::HelpFace;
 use crate::widget::{Badge, HelpButton, Label, Switch};
@@ -95,6 +96,7 @@ impl<Msg: 'static> From<Group<Msg>> for Element<Msg> {
         let help = group.help;
         let children = group.children;
         let body = if let Some(switch) = group.switch {
+            let title = switch.label().to_owned();
             let switch = match help {
                 Some(help) => switch.help(help),
                 None => switch,
@@ -103,7 +105,7 @@ impl<Msg: 'static> From<Group<Msg>> for Element<Msg> {
             if !children.is_empty() {
                 rows.push(Self::column(children).spacing(Space::S));
             }
-            Self::column(rows).spacing(Space::S)
+            Self::column(rows).spacing(Space::S).told_group(title)
         } else {
             let children = Self::column(children).spacing(Space::S);
             match group.title {
@@ -111,7 +113,8 @@ impl<Msg: 'static> From<Group<Msg>> for Element<Msg> {
                     let line = title_line(&title, help, group.note, group.badge);
                     Self::column(vec![line, children])
                         .spacing(Space::S)
-                        .key(title)
+                        .key(&title)
+                        .told_group(title)
                 }
                 None => children,
             }
@@ -184,6 +187,10 @@ impl Draw for Gap {
     }
 
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! A strip with a message across the page, e.g. a warning.
 
 use crate::element::{Align, Element, Length};
+use crate::tell::Tone;
 use crate::theme::{Glyph, Space};
 use crate::widget::{Button, Icon, IconTone, Label, Surface, SurfaceTone};
 
@@ -95,6 +96,10 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
             BannerTone::Warning => (Glyph::WARNING, IconTone::Warning, SurfaceTone::Message),
             BannerTone::Danger => (Glyph::ERROR, IconTone::Danger, SurfaceTone::Danger),
         };
+        let tone = match banner.tone {
+            BannerTone::Note | BannerTone::Warning => Tone::Polite,
+            BannerTone::Danger => Tone::Urgent,
+        };
         let sign: Self = Icon::new(glyph).tone(icon_tone).on_first_line().into();
         let words = Self::from(Label::new(banner.text)).width(Length::Fill);
         let action = banner.action.map(Self::from);
@@ -105,7 +110,8 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
                 .background(Surface::new(surface_tone));
             let below = Self::spacer().height(Length::Fixed(ROOM_BELOW));
             return Self::column(vec![strip, below])
-                .max_width_from_theme(|theme| theme.metrics.content_max_width);
+                .max_width_from_theme(|theme| theme.metrics.content_max_width)
+                .announced(tone, None);
         }
         // The sign stays with the first line of the text, the action in the middle of both.
         let said = Self::row(vec![sign, words])
@@ -120,6 +126,7 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
             .align(Align::Center)
             .width(Length::Fill)
             .background(Surface::new(surface_tone))
+            .announced(tone, None)
     }
 }
 

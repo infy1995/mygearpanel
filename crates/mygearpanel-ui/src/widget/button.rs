@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Glyph, TextRole, Theme};
 use crate::widget::face::{OutlinedFace, touched_fill};
 use crate::widget::help_button::popup_text;
@@ -248,6 +249,14 @@ impl Draw for ButtonFace {
             let (_, arrow) = after.split_left(theme.spacing.s);
             let (arrow, _) = arrow.split_left(size);
             canvas.icon(Glyph::CHEVRON_DOWN, arrow, size, style.color);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.label.clone(),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Button)
         }
     }
 

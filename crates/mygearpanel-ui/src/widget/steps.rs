@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{Adjust, Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Range, Telling};
 use crate::theme::Theme;
 use crate::widget::slider::thumb_color;
 
@@ -156,6 +157,23 @@ impl Draw for Face {
                 colors.surface.mix(colors.track, 0.5)
             };
             canvas.fill_rect(place, theme.radii.small, Fill::Solid(color));
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        // A level that is not known has no number.
+        let level = |position: usize| f64::from(u32::try_from(position + 1).unwrap_or(u32::MAX));
+        let range = self.chosen.then(|| Range {
+            value: level(self.position),
+            min: 1.0,
+            max: level(self.count - 1),
+            step: 1.0,
+        });
+        Telling {
+            value: range.map_or_else(String::new, |range| range.value.to_string()),
+            range,
+            enabled: self.enabled,
+            ..Telling::new(Kind::Slider)
         }
     }
 

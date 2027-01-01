@@ -44,7 +44,8 @@ impl NumberedName {
         canvas.text_trimmed(&number, place, style);
     }
 
-    fn whole(&self) -> String {
+    /// Returns all of it: "Onionite (2)".
+    pub fn whole(&self) -> String {
         match self.number {
             Some(number) => format!("{} ({number})", self.name),
             None => self.name.clone(),

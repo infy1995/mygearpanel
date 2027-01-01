@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::Telling;
 use crate::theme::{TextRole, Theme};
 
 /// The height of a cap with its edge below; one with a short name is as wide.
@@ -73,6 +74,10 @@ impl Draw for KeyCaps {
             canvas.text(name, face, &style);
             x += width;
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::text(self.names.join(" + "))
     }
 }
 

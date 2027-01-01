@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, LinearGradient, TextAlign, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Point, Rect, Size};
+use crate::tell::Telling;
 use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// Battery level in percent at or below which a discharging battery is low,
@@ -135,6 +136,10 @@ impl Draw for BatteryBadge {
             rect.height,
         );
         canvas.text(&format!("{}%", self.percent), text, &style);
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::text(format!("{}%", self.percent))
     }
 }
 

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure};
 use crate::element::{Adjust, Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Range, Telling};
 use crate::theme::{Space, TextRole, Theme};
 use crate::widget::Label;
 use crate::widget::slider::thumb_color;
@@ -103,6 +104,8 @@ impl<Msg: 'static> From<Equalizer<Msg>> for Element<Msg> {
                 enabled,
             };
             let slider = Track {
+                name: band.name.clone(),
+                text: Rc::clone(&text),
                 value: band.value,
                 scale,
                 enabled,
@@ -132,11 +135,13 @@ fn column<Msg>(top: Element<Msg>, middle: Element<Msg>, bottom: Element<Msg>) ->
     Element::column(vec![top, middle, bottom]).spacing(Space::Xs)
 }
 
+/// Returns the name below a slider, which the slider says itself.
 fn caption<Msg>(text: &str) -> Element<Msg> {
     Element::from(
         Label::new(text)
             .role(TextRole::Caption)
-            .align(TextAlign::Center),
+            .align(TextAlign::Center)
+            .untold(),
     )
     .width(Length::Fill)
 }
@@ -229,6 +234,11 @@ impl Draw for Value {
         }
         canvas.text(&(self.text)(value), rect, &style);
     }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        // The slider below says it.
+        Telling::nothing()
+    }
 }
 
 /// The highest value, zero and the lowest one, left of the bands.
@@ -265,11 +275,17 @@ impl Draw for Ends {
             canvas.text(&text, line, &style);
         }
     }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        // The range of every slider says it.
+        Telling::nothing()
+    }
 }
 
 /// The slider of a band.
-#[derive(Debug, Clone, Copy)]
 struct Track {
+    name: String,
+    text: Rc<dyn Fn(i32) -> String>,
     value: i32,
     scale: Scale,
     enabled: bool,
@@ -332,6 +348,21 @@ impl Draw for Track {
             diameter,
         );
         canvas.fill_rect(thumb, diameter / 2.0, Fill::Solid(color));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.name.clone(),
+            value: (self.text)(self.value),
+            range: Some(Range {
+                value: f64::from(self.scale.clamp(self.value)),
+                min: f64::from(-self.scale.limit),
+                max: f64::from(self.scale.limit),
+                step: f64::from(self.scale.step),
+            }),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Slider)
+        }
     }
 
     fn track(&self, rect: Rect, theme: &Theme) -> Rect {

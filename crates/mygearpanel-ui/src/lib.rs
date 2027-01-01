@@ -18,6 +18,7 @@
 //! - [`program`]: the Elm-style loop (model, update, view) and input,
 //! - [`held_key`]: the keys that are down on the keyboard, for a drawing of it,
 //! - [`widget`]: the reusable widgets,
+//! - [`tell`]: what the page says, for a screen reader,
 //! - [`shell`]: taskbar widgets, tray icon and menu as plain data.
 //!
 //! # Examples
@@ -58,6 +59,7 @@ pub mod path;
 pub mod program;
 pub mod raw_key;
 pub mod shell;
+pub mod tell;
 pub mod theme;
 pub mod widget;
 

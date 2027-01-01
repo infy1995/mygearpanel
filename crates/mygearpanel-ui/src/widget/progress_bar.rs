@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::Telling;
 use crate::theme::Theme;
 
 /// A rounded bar, filled from the left up to its value. It takes the full width of
@@ -56,6 +57,11 @@ impl Draw for ProgressBar {
             };
             canvas.fill_rect(filled, radius, Fill::Solid(fill));
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        // The text beside it says how far it is.
+        Telling::nothing()
     }
 }
 

@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{TextRole, Theme};
 
 /// A row of page names on top of a panel. The selected one has the tone of the panel and no gap
@@ -42,7 +43,19 @@ impl<Msg: 'static> From<Tabs<Msg>> for Element<Msg> {
             })
             .collect();
         // The tabs keep their small gap inside themselves: no step of the scale is so small.
-        Self::row(children)
+        Self::row(children).background(TabRow)
+    }
+}
+
+/// What the row says: it paints nothing.
+#[derive(Debug, Clone, Copy)]
+struct TabRow;
+
+impl Draw for TabRow {
+    fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::new(Kind::Tabs)
     }
 }
 
@@ -115,6 +128,14 @@ impl Draw for Tab {
         let face = self.face(rect, theme);
         self.paint_fill(face, canvas, theme, state);
         canvas.text(&self.label, face, &self.text_style(theme, state));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.label.clone(),
+            is_on: Some(self.selected),
+            ..Telling::new(Kind::Tab)
+        }
     }
 
     fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {

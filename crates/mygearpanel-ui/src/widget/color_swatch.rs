@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling, hex_of};
 use crate::theme::{Color, Glyph, Theme};
 use crate::widget::help_button::popup_text;
 use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
@@ -42,6 +43,7 @@ impl<Msg> ColorSwatch<Msg> {
                 sign: None,
                 selected: false,
                 enabled: false,
+                is_sample: false,
             },
             name: None,
             on_click: None,
@@ -53,6 +55,7 @@ impl<Msg> ColorSwatch<Msg> {
     pub const fn sample(color: Color) -> Self {
         let mut swatch = Self::new(color);
         swatch.face.enabled = true;
+        swatch.face.is_sample = true;
         swatch
     }
 
@@ -104,6 +107,8 @@ struct SwatchFace {
     sign: Option<Glyph>,
     selected: bool,
     enabled: bool,
+    /// See [`ColorSwatch::sample`].
+    is_sample: bool,
 }
 
 impl SwatchFace {
@@ -180,6 +185,22 @@ impl Draw for SwatchFace {
         };
         if let Some(icon) = icon {
             canvas.icon(icon, rect, theme.metrics.icon_size, self.icon_color(theme));
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        let value = hex_of(self.color);
+        if self.is_sample {
+            return Telling {
+                value,
+                ..Telling::new(Kind::Picture)
+            };
+        }
+        Telling {
+            value,
+            is_on: Some(self.selected),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Choice)
         }
     }
 }

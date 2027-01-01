@@ -29,6 +29,7 @@ use crate::element::{
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
 use crate::raw_key::RawKey;
+use crate::tell::Description;
 use crate::theme::Theme;
 use crate::widget::{ScrollBar, ring_reach};
 
@@ -329,6 +330,8 @@ pub struct Program<Model, Msg> {
     view: View<Model, Msg>,
     theme: Theme,
     root: Element<Msg>,
+    /// See [`Program::revision`].
+    revision: u64,
     /// For how long at most the page in `root` takes every key. Every event asks, so it is
     /// not looked for each time.
     longest_raw_keys: Option<Duration>,
@@ -405,6 +408,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             view: Box::new(view),
             theme,
             root,
+            revision: 0,
             viewport: Size::ZERO,
             scrolls: Vec::new(),
             scroll_names: Vec::new(),
@@ -450,6 +454,25 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         &self.root
     }
 
+    /// Returns what the page says, for a screen reader: everything on it in its order, also what
+    /// is scrolled out of view. An open menu or question is told alone, as only it takes input.
+    ///
+    /// What is typed into a field of numbers or dragged is told only once it is sent.
+    ///
+    /// Never log it: it holds what the user typed into a text field.
+    ///
+    /// It is made anew with every call, and nothing is kept for it. It needs a layout
+    /// ([`Program::resize`]).
+    pub fn describe(&self) -> Description {
+        self.root.describe(self.view(), &self.theme, self.focused)
+    }
+
+    /// Returns a number that grows when [`Program::describe`] may say something else: after a
+    /// rebuild, a scroll or a resize, and when the keyboard focus moves.
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Returns how far each scrolling region is scrolled up, in DIPs and in
     /// tree order. A page without regions scrolls as a whole and has one
     /// entry.
@@ -483,7 +506,9 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     ///
     /// Returns whether the window must be painted again.
     pub fn handle(&mut self, event: InputEvent, text: &mut dyn TextMeasure) -> bool {
+        let focused = self.focused;
         let is_changed = self.handle_event(event, text);
+        self.revision += u64::from(self.focused != focused);
         self.follow_pointed();
         is_changed
     }
@@ -1920,6 +1945,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     ///
     /// Returns the numbers of the regions that show something else than before.
     fn arrange(&mut self, text: &mut dyn TextMeasure) -> Vec<usize> {
+        self.revision += 1;
         let others = self.forget_other_offsets();
         self.lay_out(text);
         if !others.is_empty() {
@@ -2224,6 +2250,7 @@ mod tests {
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::{Align, Draw, Length, State};
     use crate::raw_key::RawKeyChange;
+    use crate::tell::Telling;
     use crate::theme::Space;
     use crate::widget::{
         MapLights, MapPart, PairExample, PairScene, PairTexts, PartMap, TimeBar, TimeLine,
@@ -2243,6 +2270,10 @@ mod tests {
 
         fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
             canvas.fill_rect(rect, 0.0, Fill::Solid(theme.colors.surface));
+        }
+
+        fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+            Telling::nothing()
         }
     }
 
@@ -2562,6 +2593,10 @@ mod tests {
 
         fn paint(&self, _: Rect, _: &mut dyn Canvas, _: &Theme, _: State) {}
 
+        fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+            Telling::nothing()
+        }
+
         fn advance(&mut self, time: Duration) -> Option<Duration> {
             self.0.set(time);
             Some(Duration::from_millis(100))
@@ -2694,6 +2729,10 @@ mod tests {
 
     impl crate::element::Draw for Bare {
         fn paint(&self, _: Rect, _: &mut dyn Canvas, _: &Theme, _: crate::element::State) {}
+
+        fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+            Telling::nothing()
+        }
     }
 
     #[test]
@@ -5256,6 +5295,10 @@ mod tests {
 
             fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _: State) {
                 canvas.fill_rect(rect, 0.0, Fill::Solid(theme.colors.surface));
+            }
+
+            fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+                Telling::nothing()
             }
 
             fn show_tight(&mut self, is_tight: bool) {

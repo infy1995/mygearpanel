@@ -4,6 +4,7 @@ use crate::arrange::NAME_LINE;
 use crate::canvas::{Canvas, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::Telling;
 use crate::theme::{TextRole, Theme};
 use crate::widget::BarState;
 use crate::widget::numbered_name::NumberedName;
@@ -65,6 +66,13 @@ impl Draw for DeviceLine {
             ..rect
         };
         self.state.paint(state, &state_style, canvas, theme);
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            value: self.state.text().to_owned(),
+            ..Telling::text(self.name.whole())
+        }
     }
 }
 

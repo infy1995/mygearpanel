@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::Telling;
 use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// Which color an [`Icon`] has.
@@ -100,6 +101,11 @@ impl Draw for Icon {
 
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         canvas.icon(self.glyph, rect, self.size(theme), self.tone.color(theme));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        // What it means is in the text beside it.
+        Telling::nothing()
     }
 }
 

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure};
 use crate::element::{Draw, Edit, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling, with_unit};
 use crate::theme::{TextRole, Theme};
 use crate::widget::face::OutlinedFace;
 
@@ -98,6 +99,11 @@ impl<Msg> NumberField<Msg> {
         self
     }
 
+    /// Returns the number and the unit that the field shows.
+    pub(super) fn shown(&self) -> (u32, Option<String>) {
+        (self.face.value, self.face.unit.clone())
+    }
+
     /// Returns the field showing `live(fraction)` while the slider beside
     /// it is dragged (see [`Element::share_drag`]).
     #[must_use]
@@ -179,6 +185,18 @@ impl Draw for Face {
         if let Some(unit) = &self.unit {
             let (_, unit_rect) = unit_area.split_left(theme.spacing.xs);
             canvas.text(unit, unit_rect, &theme.text_style(TextRole::Muted));
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        let number = self.value.to_string();
+        Telling {
+            value: match &self.unit {
+                Some(unit) => with_unit(&number, unit),
+                None => number,
+            },
+            enabled: self.enabled,
+            ..Telling::new(Kind::Number)
         }
     }
 }

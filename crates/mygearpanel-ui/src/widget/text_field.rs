@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{Draw, Element, Length, State, Typing};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Glyph, Space, TextRole, Theme};
 use crate::widget::HelpButton;
 use crate::widget::number_field::paint_box;
@@ -90,6 +91,10 @@ impl Draw for Room {
     }
 
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
+    }
 }
 
 /// What a [`TextField`] looks like, but for its cross.
@@ -145,6 +150,14 @@ impl Draw for Face {
             let caret = Rect::new(start + full, rect.y, metrics.border_width, rect.height)
                 .inset(0.0, metrics.control_padding / 2.0);
             canvas.fill_rect(caret, 0.0, Fill::Solid(colors.text));
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.hint.clone(),
+            value: self.text.clone(),
+            ..Telling::new(Kind::Field)
         }
     }
 }

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, LinearGradient, TextMeasure};
 use crate::element::{Area, Drag, Draw, Element, Length, Pick, State};
 use crate::geometry::{Point, Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Theme};
 use crate::widget::color_field::{Picking, STEP, dim, paint_mark};
 use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
@@ -330,6 +331,13 @@ impl Draw for Face {
                 theme.colors.text_muted
             };
             paint_handle(stop, Some(ring), canvas);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            enabled: self.enabled,
+            ..Telling::new(Kind::Picture)
         }
     }
 

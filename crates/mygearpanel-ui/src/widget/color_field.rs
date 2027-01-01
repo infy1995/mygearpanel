@@ -6,6 +6,7 @@ use crate::canvas::{Canvas, Fill, LinearGradient, Stroke, TextMeasure};
 use crate::element::{Drag, Draw, Element, Length, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::hsv::Hsv;
+use crate::tell::{Kind, Telling, hex_of};
 use crate::theme::{Color, Theme};
 
 /// Opacity of the surface color over a disabled field or strip.
@@ -290,6 +291,14 @@ impl Draw for Face {
         );
         let fill = Hsv::new(self.color.hue(), self.color.saturation(), 100).color();
         paint_ring(center, fill, self.enabled, canvas, theme);
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            value: hex_of(self.color.color()),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Picture)
+        }
     }
 
     fn track(&self, rect: Rect, _theme: &Theme) -> Rect {
