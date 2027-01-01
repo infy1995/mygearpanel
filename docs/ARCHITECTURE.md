@@ -397,9 +397,17 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   flat description of the page from that, only when somebody asks, for a program
   that reads it to the user; `Program::act` uses a control of it by its id.
 - Such a program (a screen reader) asks the window with `WM_GETOBJECT`, and
-  `mygearpanel-win/src/told.rs` answers with a UI Automation provider of our own. Nothing
-  of it is made before the first question, and no function of UI Automation runs while
-  the state of the window is borrowed.
+  `mygearpanel-win/src/told.rs` answers with UI Automation providers of our own, one for the
+  window and one for each node. They hold only numbers. The description that they read
+  lies in `told/shown.rs`: made at a question if `Program::revision` or the scale changed,
+  and dropped with the last provider or the window. Nothing of it is made before the first
+  question. While the state of the window is borrowed, the last description answers and a
+  click is refused. Windows can call a provider inside any of its functions, so none runs
+  while the description is borrowed: only `shown.rs` can borrow it, and it calls nothing.
+- The page also tells such a program by itself about news, the keyboard focus and a changed
+  value, once the program asked and while the user works in the window. After a message with
+  a new `Program::revision` the window posts itself one `WM_APP_TOLD`; if anybody listens then,
+  `told/heard.rs` compares the page with what the user heard already.
 - Blocking work never runs on the UI thread. `update` returns an `Effect`;
   the caller starts it on a worker thread, which reports back with a message
   through a `Proxy` (a channel plus a posted window message that wakes the

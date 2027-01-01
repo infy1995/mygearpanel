@@ -12,8 +12,8 @@ use mygearpanel_ui::widget::{DrawingButton, KEYS_BODY_MARGIN, PageHead, PartMap,
 use mygearpanel_ui::{DeskItem, Element, Glyph, Length, Size, Space};
 
 use crate::app::{
-    Model, Msg, asked_of_headset, bar_line, bar_state_lines, full_name, shown_dpi_xy, shown_light,
-    shown_lighting, shown_on_page,
+    Model, Msg, asked_of_headset, bar_line, full_name, shown_dpi_xy, shown_light, shown_lighting,
+    shown_on_page, told_state_lines,
 };
 use crate::device_page::{banners, profiles_of, still_map, undo_button, undo_text};
 use crate::devices::DeviceView;
@@ -96,7 +96,7 @@ fn device(
         })
     };
     let name = full_name(model, index);
-    let state = bar_state_lines(model, index).join("\n");
+    let state = told_state_lines(model, index);
     let line = Element::from(bar_line(model, index));
     let line = line.told(name.clone()).told_value(state);
     let below = std::iter::once(line).chain(control(model, &shown));

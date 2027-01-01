@@ -165,17 +165,33 @@ pub(crate) fn state_line(view: &DeviceView, strings: &Strings) -> String {
 /// Returns `state` of `view` with the level of its battery, if it is known: the last one if
 /// it is not connected.
 pub(crate) fn with_battery(state: &str, view: &DeviceView, strings: &Strings) -> String {
-    let battery = view.battery.map(|battery| {
-        if view.connection.is_none() {
-            (strings.battery_last)(battery.percent)
-        } else {
-            (strings.battery_level)(battery.percent, battery.charging)
-        }
-    });
-    battery.map_or_else(
+    battery_text(view, strings).map_or_else(
         || state.to_owned(),
         |battery| format!("{state} · {battery}"),
     )
+}
+
+/// Returns the level of the battery of `view`, if it is known: the last one if it is not connected.
+fn battery_text(view: &DeviceView, strings: &Strings) -> Option<String> {
+    let battery = view.battery?;
+    Some(if view.connection.is_none() {
+        (strings.battery_last)(battery.percent)
+    } else {
+        (strings.battery_level)(battery.percent, battery.charging)
+    })
+}
+
+/// Returns `state`, a text about `view`, as a screen reader is told: a level alone does not say
+/// that it is the one of the battery, e.g. "Wireless receiver, battery 85%".
+pub(crate) fn told_state(state: &str, view: &DeviceView, strings: &Strings) -> String {
+    let told = state.replace(" · ", ", ");
+    match battery_text(view, strings) {
+        Some(level) => {
+            let whole = format!("{} {level}", strings.battery.to_lowercase());
+            told.replacen(&level, &whole, 1)
+        }
+        None => told,
+    }
 }
 
 /// Returns what stands beside the name of a device while no badge stands there in its

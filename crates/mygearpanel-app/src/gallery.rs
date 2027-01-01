@@ -331,6 +331,7 @@ fn section(caption: &str, element: Element<Msg>) -> Element<Msg> {
         element,
     ])
     .spacing(Space::S)
+    .key(caption)
 }
 
 /// Returns a row whose children share the width and have equal heights.
@@ -710,7 +711,7 @@ fn sample_choices(strings: &Strings) -> Element<Msg> {
     let card = |enabled| {
         let both = [false, true].map(|alone| choices(enabled, alone));
         Card::new()
-            .child(Element::column(both.into()).spacing(Space::S))
+            .child(Element::column(both.into()).spacing(Space::S).key(enabled))
             .into()
     };
     equal_row(vec![card(true), card(false)])
@@ -983,7 +984,7 @@ fn hex_fields(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
                 let code = u32::from_be_bytes([0, color.r, color.g, color.b]);
                 Some(gallery_msg(GalleryMsg::SetCode(code)))
             });
-        Element::from(field).told(strings.color)
+        Element::from(field).told(strings.color).key(enabled)
     };
     Element::row(vec![field(true), field(false)]).spacing(Space::L)
 }
@@ -1037,10 +1038,10 @@ fn color_swatches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         })
         .collect();
     let first = ColorSwatch::new(Color::from_hex(SWATCH_COLORS[0]));
-    items.push(told_swatch(first, SWATCH_COLORS[0], strings));
+    items.push(told_swatch(first, SWATCH_COLORS[0], strings).key("disabled"));
     let chosen = SWATCH_COLORS[gallery.swatch];
     let sample = ColorSwatch::sample(Color::from_hex(chosen));
-    items.push(told_swatch(sample, chosen, strings));
+    items.push(told_swatch(sample, chosen, strings).key("sample"));
     Element::row(items).spacing(Space::S)
 }
 
@@ -1390,14 +1391,14 @@ fn status_and_buttons(strings: &Strings) -> Element<Msg> {
         ])
         .spacing(Space::S),
         Element::row(vec![
-            Button::primary(strings.disabled).into(),
-            Button::secondary(strings.disabled).into(),
+            Element::from(Button::primary(strings.disabled)).key("disabled primary"),
+            Element::from(Button::secondary(strings.disabled)).key("disabled secondary"),
         ])
         .spacing(Space::S),
         Button::link(strings.show_all_settings)
             .on_click(Msg::Gallery(GalleryMsg::SelectTab(0)))
             .into(),
-        Button::link(strings.disabled).into(),
+        Element::from(Button::link(strings.disabled)).key("disabled link"),
     ])
     .spacing(Space::M)
     .align(Align::Start);

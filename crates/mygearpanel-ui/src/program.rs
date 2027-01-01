@@ -667,7 +667,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             return is_changed;
         };
         match act {
-            Act::Click => {
+            Act::Click | Act::Select => {
                 self.focused = Some(id);
                 is_changed |= self.show_ring();
                 self.reveal_focus(text);
@@ -700,6 +700,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
         let can = match act {
             Act::Click => self.root.message(id).is_some(),
+            Act::Select => {
+                let telling = self.root.find(id)?.telling(&self.theme);
+                telling.is_on != Some(true) && self.root.message(id).is_some()
+            }
             Act::Focus => self.root.find(id).is_some_and(Element::takes_focus),
             Act::Reveal => true,
             Act::Number(number) => number.is_finite() && self.root.takes_number(id),
@@ -712,17 +716,16 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     /// Returns the value of `new` for the field `id` of a number or a color code, which takes it
     /// only as a whole.
     fn value_of(&self, id: WidgetId, new: &str) -> Option<u32> {
-        let mut draft = self.root.draft(id, false)?;
-        let mut digits = new.trim_start_matches('#').chars();
-        digits
-            .all(|digit| draft.push(digit))
-            .then_some(draft)?
-            .value()
+        self.root.draft(id, false)?.value_of(new)
     }
 
     /// Puts `new` in place of what the field `id` of the node `at` holds.
     fn write(&mut self, at: NodeId, id: WidgetId, new: &str, text: &mut dyn TextMeasure) {
         if let Some(value) = self.value_of(id, new) {
+            let before = self.root.draft(id, true).and_then(|draft| draft.value());
+            if before == Some(value) {
+                return;
+            }
             self.dispatch_some(self.root.edit(id, Edit::Commit(value)), text);
             return;
         }
@@ -7646,17 +7649,17 @@ mod tests {
                 Element::column(vec![tall, button()])
             });
             let button = node(&program, Kind::Button);
-            assert!(!button.is_seen);
+            assert!(button.seen.is_none());
 
             assert!(program.act(button.id, Act::Focus, &mut text));
             let shown = node(&program, Kind::Button);
-            assert!(shown.is_seen);
+            assert!(shown.seen.is_some());
             assert_eq!(program.describe().focus, Some(button.id));
 
             program.handle(InputEvent::Key(Key::Escape), &mut text);
             program.handle(InputEvent::Wheel { notches: 99.0 }, &mut text);
             assert!(program.act(button.id, Act::Reveal, &mut text));
-            assert!(node(&program, Kind::Button).is_seen);
+            assert!(node(&program, Kind::Button).seen.is_some());
             assert_eq!(program.describe().focus, None);
             assert_eq!(program.model().sent, []);
         }
@@ -7736,7 +7739,7 @@ mod tests {
 
             assert_eq!(program.model().sent, [1]);
             assert_eq!(program.describe().focus, Some(button));
-            assert!(node(&program, Kind::Button).is_seen);
+            assert!(node(&program, Kind::Button).seen.is_some());
         }
 
         #[test]

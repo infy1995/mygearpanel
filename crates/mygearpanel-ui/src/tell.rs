@@ -5,8 +5,8 @@
 //! [`Program::describe`](crate::Program::describe) makes a flat [`Description`] of the page from
 //! that, only when somebody asks.
 
-use crate::element::Identity;
-use crate::geometry::Rect;
+use crate::element::{Draft, Identity};
+use crate::geometry::{Point, Rect};
 use crate::theme::Color;
 
 /// What a part of the page is.
@@ -148,7 +148,16 @@ pub struct NodeId {
     pub(crate) at: Identity,
 }
 
-/// What can be done with a [`Node`].
+impl NodeId {
+    /// Returns it as two numbers, for an interface that has no larger ones.
+    #[must_use]
+    pub fn halves(self) -> [i32; 2] {
+        self.at.halves()
+    }
+}
+
+/// What can be done with a [`Node`]: what [`Program::act`](crate::Program::act) takes, so nothing
+/// for an element without a [key](crate::Element::key).
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each says on its own what can be done"
@@ -170,6 +179,8 @@ pub struct Can {
 pub enum Act {
     /// Click it.
     Click,
+    /// Click it, unless it is the chosen one already.
+    Select,
     /// Give it the keyboard focus, which also brings it into view.
     Focus,
     /// Bring it into view.
@@ -193,10 +204,13 @@ pub struct Node {
     pub help: String,
     /// Where it is in the window.
     pub rect: Rect,
-    /// Whether any of it is in view.
-    pub is_seen: bool,
+    /// The part of it in view, which a scrolling region around it cuts; `None` if all of it is
+    /// out of view.
+    pub seen: Option<Rect>,
     /// What can be done with it.
     pub can: Can,
+    /// The digits of its value, if it takes only digits.
+    pub draft: Option<Draft>,
     /// What it tells by itself.
     pub news: Option<News>,
 }
@@ -208,6 +222,16 @@ pub struct Description {
     pub nodes: Vec<Node>,
     /// The node with the keyboard focus.
     pub focus: Option<NodeId>,
+}
+
+impl Description {
+    /// Returns the innermost node that the user sees at `point`.
+    #[must_use]
+    pub fn at(&self, point: Point) -> Option<&Node> {
+        // What is inside comes after what is around it, and a popup after the page.
+        let mut nodes = self.nodes.iter().rev();
+        nodes.find(|node| node.seen.is_some_and(|seen| seen.contains(point)))
+    }
 }
 
 /// Where the name of an element can come from beside its own text. An empty text is none.
@@ -644,7 +668,7 @@ mod tests {
             text: "Delete Work?\nIt is gone then.".to_owned(),
         };
         assert_eq!(page.nodes[0].news, Some(news));
-        assert!(page.nodes.iter().all(|node| node.is_seen));
+        assert!(page.nodes.iter().all(|node| node.seen.is_some()));
     }
 
     #[test]
@@ -670,6 +694,18 @@ mod tests {
         let can = |node: &Node| (node.can.click, node.can.focus, node.can.text);
         assert_eq!(can(&page.nodes[0]), (true, true, false));
         assert_eq!(can(&page.nodes[1]), (false, false, false));
+    }
+
+    #[test]
+    fn element_without_a_key_offers_nothing() {
+        let page = described(|| {
+            let open = || label("Open").on_click(1);
+            Element::column(vec![open(), open().key("open")])
+        });
+
+        let clicks: Vec<_> = page.nodes.iter().map(|node| node.can.click).collect();
+        assert_eq!(clicks, [false, true]);
+        assert!(!page.nodes[0].can.focus);
     }
 
     #[test]
@@ -798,8 +834,41 @@ mod tests {
             Element::column(vec![label("Top"), tall, label("End")]).scrollable()
         });
 
-        let seen: Vec<_> = page.nodes.iter().map(|node| node.is_seen).collect();
+        let seen: Vec<_> = page.nodes.iter().map(|node| node.seen.is_some()).collect();
         assert_eq!(seen, [true, false]);
+    }
+
+    #[test]
+    fn nothing_is_seen_in_a_window_without_a_size() {
+        let mut text = RecordingCanvas::new();
+        let mut program = program(|_| {
+            let tall = Element::spacer().height(crate::Length::Fixed(400.0));
+            Element::column(vec![label("Top"), tall]).scrollable()
+        });
+
+        program.resize(Size::ZERO, &mut text);
+
+        assert!(program.describe().nodes[0].seen.is_none());
+    }
+
+    #[test]
+    fn node_at_a_point_is_not_one_scrolled_beneath_another() {
+        let mut text = RecordingCanvas::new();
+        let mut program = program(|_| {
+            let tall = Element::spacer().height(crate::Length::Fixed(400.0));
+            let high = label("High").height(crate::Length::Fixed(100.0));
+            let page = Element::column(vec![high, tall]).scrollable();
+            Element::column(vec![label("Head"), page.height(crate::Length::Fill)])
+        });
+        let page = program.describe();
+        let (head, high) = (page.nodes[0].rect.center(), page.nodes[1].rect.center());
+        program.handle(InputEvent::PointerMoved(high), &mut text);
+        program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text);
+
+        let page = program.describe();
+
+        assert!(page.nodes[1].rect.contains(head), "{:?}", page.nodes[1]);
+        assert_eq!(page.at(head).map(|node| &*node.telling.name), Some("Head"));
     }
 
     #[test]

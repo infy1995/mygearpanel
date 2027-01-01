@@ -1,11 +1,13 @@
 //! Checks what every page tells a program that reads it, such as a screen reader.
 
+use std::collections::HashSet;
+
 use mygearpanel_app::app::{self, Model, Msg, Page, WINDOW_SIZE};
 use mygearpanel_app::gallery::GalleryMsg;
 use mygearpanel_app::preferences::Preferences;
 use mygearpanel_i18n::Language;
-use mygearpanel_ui::Typing;
 use mygearpanel_ui::tell::{Description, Kind, Node, NodeId, Tone};
+use mygearpanel_ui::{Element, InputEvent, RecordingCanvas, Size, Typing};
 
 use crate::layout::shown;
 use crate::states::states;
@@ -95,7 +97,7 @@ fn check(what: &str, check: impl Fn(&Description) -> Vec<(Kind, String, String)>
     let mut problems = Vec::new();
     let mut seen = vec![false; KNOWN.len()];
     // Most states show the same controls, so each finding is printed once.
-    let mut found = std::collections::HashSet::new();
+    let mut found = HashSet::new();
     for (language, state, description) in described() {
         for (kind, name, detail) in check(&description) {
             let known = KNOWN.iter().position(|known| {
@@ -513,4 +515,120 @@ fn failed_update_is_urgent_news() {
             "{state}: {news:?}"
         );
     }
+}
+
+#[test]
+fn every_enabled_control_can_be_used_by_a_program() {
+    check("use", |page| {
+        let unusable = page.nodes.iter().filter(|node| {
+            let can = node.can;
+            let is_used = can.click || can.focus || can.number || can.text;
+            is_control(node) && node.telling.enabled && !is_used
+        });
+        let found = unusable.map(|node| {
+            let telling = &node.telling;
+            (telling.kind, telling.name.clone(), "has no key".to_owned())
+        });
+        found.collect()
+    });
+}
+
+#[test]
+fn every_node_has_an_id_of_its_own() {
+    check("id", |page| {
+        let mut ids = HashSet::new();
+        let twins = page.nodes.iter().filter(|node| !ids.insert(node.id));
+        let found = twins.map(|node| {
+            let telling = &node.telling;
+            let detail = "has the id of another node".to_owned();
+            (telling.kind, telling.name.clone(), detail)
+        });
+        found.collect()
+    });
+}
+
+#[test]
+fn nothing_is_seen_in_a_minimized_window() {
+    let mut text = RecordingCanvas::new();
+    let mut seen = Vec::new();
+    for state in states(Language::English) {
+        let mut program = shown(&state.model, WINDOW_SIZE);
+        // Windows gives such a window no size.
+        program.resize(Size::ZERO, &mut text);
+        let page = program.describe();
+        let nodes = page.nodes.into_iter().filter(|node| node.seen.is_some());
+        seen.extend(nodes.map(|node| (state.name, node.telling.name, node.rect)));
+    }
+    assert!(
+        seen.is_empty(),
+        "{}: {:?}",
+        seen.len(),
+        &seen[..seen.len().min(9)]
+    );
+}
+
+#[test]
+fn control_at_a_point_of_a_scrolled_page_is_the_one_that_a_click_uses() {
+    let mut text = RecordingCanvas::new();
+    let mut problems = Vec::new();
+    let mut scrolled = 0;
+    for state in states(Language::English) {
+        let mut program = shown(&state.model, WINDOW_SIZE);
+        let Some(region) = program
+            .root()
+            .regions()
+            .last()
+            .and_then(|it| it.scroll_view())
+        else {
+            continue;
+        };
+        program.handle(InputEvent::PointerMoved(region.center()), &mut text);
+        let before = program.scrolls().to_vec();
+        program.handle(InputEvent::Wheel { notches: -1.0 }, &mut text);
+        scrolled += usize::from(program.scrolls() != before);
+
+        let root = program.root();
+        let page = program.describe();
+        for node in page
+            .nodes
+            .iter()
+            .filter(|node| node.can.click && node.telling.enabled)
+        {
+            let point = node.rect.center();
+            // An open help text takes no click, and its button tells it.
+            let help = root.open_popup().filter(|_| root.hit_test(point).is_none());
+            if help.is_some_and(|help| help.rect().contains(point)) {
+                continue;
+            }
+            let clicked = root
+                .hit_test(point)
+                .and_then(|id| root.find(id))
+                .map(Element::rect);
+            let told = page.at(point);
+            let mut around = told;
+            while let Some(inner) = around.filter(|it| !it.can.click) {
+                around = inner.parent.map(|parent| &page.nodes[parent]);
+            }
+            if clicked != around.map(|it| it.rect) {
+                let found = told.map(|it| &it.telling.name);
+                problems.push(format!("{}: {:?} at {point:?}", state.name, found));
+            }
+        }
+    }
+    assert!(scrolled > 10, "{scrolled} states scroll");
+    let count = problems.len();
+    problems.truncate(PRINTED);
+    assert!(count == 0, "{count}:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn battery_level_is_told_with_its_word() {
+    // The head and the bar.
+    assert_told("battery-mouse", "PRO X SUPERLIGHT 2", "battery 85%");
+    let in_bar = "Wireless receiver, battery 85%";
+    assert_told("battery-mouse", "PRO X SUPERLIGHT 2", in_bar);
+    // The desk.
+    assert_told("desk-two", "PRO X SUPERLIGHT 2", in_bar);
+    let charging = "battery 60%, charging";
+    assert_told("battery-mouse-charging", "PRO X SUPERLIGHT 2", charging);
 }
