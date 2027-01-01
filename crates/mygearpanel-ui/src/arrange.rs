@@ -3,7 +3,7 @@
 //!
 //! [`arrange`] holds every rule for it and knows only the room and the shape of the drawing,
 //! never what the device is. [`Element::workbench`](crate::Element::workbench) puts its
-//! children there.
+//! children there. [`desk`] does the same for the page that shows several devices at once.
 
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
@@ -32,6 +32,18 @@ const TALL_MAX_WIDTH: f32 = 479.0;
 
 /// Which part of the free height is above a drawing that stands beside the options.
 const FREE_ABOVE: f32 = 0.3;
+
+/// The largest height of the drawings of several devices, in DIPs.
+const DESK_HIGHEST: u16 = 330;
+
+/// The smallest one. Where even that does not fit, the page scrolls.
+const DESK_LOWEST: u16 = 72;
+
+/// Which part of the free height is above the drawings of several devices.
+const DESK_FREE_ABOVE: f32 = 0.35;
+
+/// The height of the line with the name and the state of a device below its drawing.
+pub(crate) const NAME_LINE: f32 = 20.0;
 
 /// What a drawing needs of its page (see [`Element::workbench`](crate::Element::workbench)). A
 /// number is the height alone, for a drawing without texts beside it.
@@ -68,6 +80,26 @@ pub(crate) struct Arrangement {
     pub options: Rect,
 }
 
+/// What the drawing of one of several devices needs (see [`Element::desk`](crate::Element::desk)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeskItem {
+    /// Its height for each DIP of its width, above 0.
+    pub proportion: f32,
+    /// The width that what stands below it needs, in DIPs.
+    pub least_width: f32,
+    /// Whether it is as wide as the others like it, in rows of their own, such as a keyboard.
+    pub is_wide: bool,
+}
+
+/// Where the drawings of several devices stand, from the top left corner of their room.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Desk {
+    /// The drawing of each device and the place for its name and its control below it.
+    pub places: Vec<[Rect; 2]>,
+    /// The height of all of it. Only with the lowest drawings it can be above that of the room.
+    pub height: f32,
+}
+
 /// Returns where the parts stand in `room`, which is the window without the bar with the
 /// devices. Without a drawing `drawing` is `None` or its proportion not above 0.
 pub(crate) fn arrange(
@@ -96,6 +128,85 @@ pub(crate) fn arrange(
         beside(room, options_width, drawing, has_tabs, theme)
     } else {
         above(room, drawing.proportion, has_tabs, theme)
+    }
+}
+
+/// Returns where the drawings of `items` stand in `room`, in this order, with the wide ones
+/// first. All have one height, the largest with which they fit in one row, or in rows of wide
+/// and of other ones. The rows begin in one line, and the widest is in the middle.
+pub(crate) fn desk(room: Size, items: &[DeskItem], theme: &Theme) -> Desk {
+    let (gap, row_gap) = (theme.spacing.xxl, theme.spacing.xl);
+    let caption = NAME_LINE + theme.spacing.xs + theme.metrics.control_height;
+    let below = theme.spacing.s + caption;
+    let wide = items.iter().filter(|item| item.is_wide);
+    let highest_wide = wide.map(|item| item.proportion).fold(0.0, f32::max);
+    let drawing = |item: &DeskItem, height: f32| {
+        if item.is_wide {
+            // The highest one is exactly as high as it should be.
+            let share = item.proportion / highest_wide;
+            Size::new(height / highest_wide, height * share)
+        } else {
+            Size::new(height / item.proportion, height)
+        }
+    };
+    let cell = |item: &DeskItem, height| drawing(item, height).width.max(item.least_width);
+    let row_width = |row: &[DeskItem], height| {
+        let cells: f32 = row.iter().map(|item| cell(item, height)).sum();
+        cells + row.iter().skip(1).map(|_| gap).sum::<f32>()
+    };
+    let rows_with = |height| {
+        let fits = |row: &[DeskItem]| row_width(row, height) <= room.width;
+        if fits(items) {
+            return vec![items];
+        }
+        let mut rows = Vec::new();
+        for mut rest in items.chunk_by(|one, other| one.is_wide == other.is_wide) {
+            while !rest.is_empty() {
+                let mut counts = (1..=rest.len()).rev();
+                let count = counts.find(|&count| fits(&rest[..count])).unwrap_or(1);
+                let (row, others) = rest.split_at(count);
+                rows.push(row);
+                rest = others;
+            }
+        }
+        rows
+    };
+    let width_of = |rows: &[&[DeskItem]], height| {
+        let widths = rows.iter().map(|row| row_width(row, height));
+        widths.fold(0.0, f32::max)
+    };
+    let height_of = |rows: &[&[DeskItem]], height: f32| {
+        let heights: f32 = rows.iter().map(|_| height + below + row_gap).sum();
+        heights - row_gap
+    };
+    let mut heights = (DESK_LOWEST..=DESK_HIGHEST).rev().map(f32::from);
+    let height = heights.find(|&height| {
+        let rows = rows_with(height);
+        width_of(&rows, height) <= room.width && height_of(&rows, height) <= room.height
+    });
+    let height = height.unwrap_or_else(|| f32::from(DESK_LOWEST));
+    let rows = rows_with(height);
+    let all = height_of(&rows, height);
+
+    let left = middle(room.width, width_of(&rows, height));
+    let mut y = ((room.height - all) * DESK_FREE_ABOVE).max(0.0).round();
+    let mut places = Vec::new();
+    for row in rows {
+        let mut x = left;
+        for item in row {
+            let (size, width) = (drawing(item, height), cell(item, height));
+            let top = y + (height - size.height) / 2.0;
+            places.push([
+                Rect::new(x, top, size.width, size.height),
+                Rect::new(x, y + height + theme.spacing.s, width, caption),
+            ]);
+            x += width + gap;
+        }
+        y += height + below + row_gap;
+    }
+    Desk {
+        places,
+        height: all,
     }
 }
 
@@ -233,6 +344,7 @@ fn middle(room: f32, width: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::growth::growth;
 
     /// The drawings of the K100, the Onionite and the Apex Pro with their bodies.
     const K100: f32 = 840.0 / 2505.0;
@@ -613,5 +725,156 @@ mod tests {
                 }
             }
         }
+    }
+
+    const KEYBOARD: DeskItem = DeskItem {
+        proportion: K100,
+        least_width: 216.0,
+        is_wide: true,
+    };
+    const MOUSE: DeskItem = DeskItem {
+        proportion: 484.0 / 256.0,
+        least_width: 228.0,
+        is_wide: false,
+    };
+    const HEADSET: DeskItem = DeskItem {
+        proportion: 456.0 / 496.0,
+        least_width: 216.0,
+        is_wide: false,
+    };
+    const SIX: [DeskItem; 6] = [KEYBOARD, KEYBOARD, KEYBOARD, MOUSE, MOUSE, HEADSET];
+
+    /// Returns the room for the drawings of several devices in a window with this client area.
+    fn desk_room(width: f32, height: f32) -> Size {
+        let theme = Theme::dark();
+        let scale = growth(Size::new(width, height));
+        Size::new(
+            width / scale - theme.metrics.sidebar_width - 32.0,
+            height / scale - theme.metrics.head_height - 24.0,
+        )
+    }
+
+    #[test]
+    fn drawings_of_several_devices_have_the_heights_of_the_design() {
+        for (width, height, two, three, six) in [
+            (880.0, 520.0, 167.0, 144.0, 77.0),
+            (1000.0, 860.0, 294.0, 294.0, 142.0),
+            (1280.0, 680.0, 301.0, 224.0, 122.0),
+            (1720.0, 960.0, 330.0, 330.0, 212.0),
+            (2560.0, 1400.0, 330.0, 330.0, 300.0),
+            (3840.0, 2100.0, 330.0, 330.0, 330.0),
+        ] {
+            let room = desk_room(width, height);
+            for (items, expected) in [
+                (&[KEYBOARD, MOUSE][..], two),
+                (&[KEYBOARD, MOUSE, HEADSET], three),
+                (&SIX, six),
+            ] {
+                let found = desk(room, items, &Theme::dark()).places[0][0].height;
+                let what = format!("{width} x {height}, {} devices", items.len());
+                assert!((found - expected).abs() <= 1.0, "{what}: {found}");
+            }
+        }
+        let one = desk(desk_room(880.0, 520.0), &[KEYBOARD], &Theme::dark());
+        assert_eq!(one.places[0][0].height, 254.0);
+    }
+
+    #[test]
+    fn drawings_of_several_devices_never_overlap_and_stay_in_their_room() {
+        let ten = [
+            KEYBOARD, KEYBOARD, KEYBOARD, KEYBOARD, MOUSE, MOUSE, MOUSE, HEADSET, HEADSET, HEADSET,
+        ];
+        let sets: [&[DeskItem]; 7] = [
+            &[KEYBOARD],
+            &[MOUSE],
+            &[MOUSE, MOUSE],
+            &[KEYBOARD, MOUSE],
+            &[KEYBOARD, MOUSE, HEADSET],
+            &SIX,
+            &ten,
+        ];
+        for (width, height) in [
+            (880.0, 520.0),
+            (1092.0, 580.0),
+            (1280.0, 680.0),
+            (1000.0, 860.0),
+            (1720.0, 960.0),
+            (2560.0, 1400.0),
+            (3440.0, 1400.0),
+            (3840.0, 2100.0),
+            (1100.0, 760.0),
+            (1536.0, 784.0),
+        ] {
+            let room = desk_room(width, height);
+            for items in sets {
+                let what = format!("{width} x {height}, {} devices", items.len());
+                let found = desk(room, items, &Theme::dark());
+                let places = &found.places;
+                assert_eq!(places.len(), items.len(), "{what}");
+                let rects: Vec<Rect> = places.iter().flatten().copied().collect();
+                let end = room.height.max(found.height);
+                for (index, rect) in rects.iter().enumerate() {
+                    let is_inside = rect.x >= 0.0
+                        && rect.y >= 0.0
+                        && rect.right() <= room.width
+                        && rect.bottom() <= end;
+                    assert!(is_inside, "{what}: {rect:?}");
+                    let covers = |other: &&Rect| rect.intersection(**other).is_some();
+                    assert_eq!(rects[index + 1..].iter().find(covers), None, "{what}");
+                }
+                for (item, [drawing, caption]) in items.iter().zip(places) {
+                    assert_eq!(drawing.height, places[0][0].height, "{what}");
+                    assert!(caption.width >= item.least_width, "{what}");
+                }
+                if found.height > room.height {
+                    assert_eq!(places[0][0].height, 72.0, "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keyboards_of_every_shape_are_equally_wide_and_centred_in_one_height() {
+        let flat = DeskItem {
+            proportion: ONIONITE,
+            ..KEYBOARD
+        };
+        // Too low for two rows.
+        let room = Size::new(1600.0, 300.0);
+
+        let found = desk(room, &[flat, KEYBOARD], &Theme::dark());
+
+        let [[first, name], [second, other_name]] = found.places[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(first.width, second.width);
+        assert!(first.height < second.height);
+        assert_eq!(first.center().y, second.center().y);
+        assert_eq!(name.y, other_name.y);
+        assert_eq!(name.y, second.bottom() + 8.0);
+    }
+
+    #[test]
+    fn rows_of_drawings_begin_in_one_line_with_most_of_the_free_height_below() {
+        let room = desk_room(1000.0, 860.0);
+
+        let found = desk(room, &[KEYBOARD, MOUSE, HEADSET], &Theme::dark());
+
+        let [keyboard, mouse, headset] = [0, 1, 2].map(|index| found.places[index][0]);
+        assert_eq!(keyboard.x, mouse.x);
+        assert_eq!(mouse.y, headset.y);
+        assert!(mouse.y > keyboard.bottom());
+        assert_eq!(keyboard.y, ((room.height - found.height) * 0.35).round());
+        let sides = [keyboard.x, room.width - keyboard.right()];
+        assert!((sides[0] - sides[1]).abs() <= 1.0, "{sides:?}");
+    }
+
+    #[test]
+    fn room_too_low_for_the_drawings_keeps_them_at_their_lowest() {
+        let found = desk(Size::new(760.0, 0.0), &SIX, &Theme::dark());
+
+        assert_eq!(found.places[0][0].height, 72.0);
+        // Two rows with what stands below them, and the gap between.
+        assert_eq!(found.height, 2.0 * (72.0 + 64.0) + 24.0);
     }
 }

@@ -44,7 +44,7 @@ control has in which state is in [States](#states).
 | Surfaces | `background` | the window, also behind the bar with the devices: the two are one, without a line between them |
 | | `surface`, `surface_hover` | the panel with the options of a device and the open tab, the card of the page without a device, and a clickable card under the mouse. No card lies on a panel or on another card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | | `drawing_ground` | the body of a drawing of a device, darker than the window, with a `line` outline; what a drawing leaves free between and beside its parts |
-| | `drawing_shell`, `drawing_raised` | a drawing made of shapes (`ShapeMap`): the shell of the device below, where nothing is clicked; the light end of what carries the rest (`Frame`) and of a small button that cannot be set (`Quiet`) |
+| | `drawing_shell`, `drawing_raised` | `drawing_shell` also: the ground around a drawing that is one button, under the mouse; a drawing made of shapes (`ShapeMap`): the shell of the device below, where nothing is clicked; the light end of what carries the rest (`Frame`) and of a small button that cannot be set (`Quiet`) |
 | Controls | `control`, `control_hover`, `control_pressed` | what the user operates on the panel, a card or the window. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
 | | `control_outline` | the outline of a control without a fill; cards never have one |
 | | `track` | the unfilled part of sliders, gauges and equalizer bands |
@@ -79,6 +79,7 @@ A state changes the look like this; "-" means that there is no such state.
 | Tile, choice with a picture of colors | `control_pressed`, `text` | `control_hover` | `control` | `control`, `accent` ring inside, semibold; hover `control_hover`, pressed `control_pressed` | `control_pressed`, `text_muted` | `control`, `text_muted` ring inside, `text_muted`, semibold |
 | Tab | no fill, `text_muted` | no fill, `text` | `surface`, `text` | `surface`, `text`, semibold, no gap to the panel | - | - |
 | Item of the bar with the devices | no fill, `text_muted` | `surface` | `control_pressed` | `control`, `text`, also under the mouse and pressed; regular weight, no stripe | - | - |
+| Drawing that is one button (`DrawingButton`) | no fill | `drawing_shell`, `spacing.s` around the drawing, `radii.large` | as hover | - | the drawing disabled, the button stays | - |
 | Item of a menu | no fill, `text` | `control_hover` | `control_pressed` | semibold | `text_muted` | `text_muted`, semibold |
 | Switch off | no fill, `control_outline`, thumb `text_muted` | `control_hover`, thumb `text` | `control_pressed`, thumb `text` | - | outline `line`, thumb `text_muted` | - |
 | Switch on | `accent`, thumb `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `selected_disabled`, thumb `text_muted` |
@@ -93,6 +94,7 @@ A state changes the look like this; "-" means that there is no such state.
 | Key with a function | `key_assigned`, `text` | `key_assigned_hover` | `background` | picked key | `control`, `text_muted` | - |
 | Picked key without a light | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `control`, `text_muted` outline inside |
 | Key with a light | `drawing_ground` mixed with `control` by 0.62, tinted by the light, no channel darker than without | lighter face, `text_muted` outline inside | `background` | `focus` outline inside | face `control`, `text_muted` | `text_muted` outline inside |
+| Key with a light on a drawing narrower than `drawing_min_width` | its light; `control` where that is off | - | - | - | face `control` | - |
 | Light strip or ring of a drawing | its light | `text_muted` ring outside | - | `focus` ring outside | light faded | `text_muted` ring outside |
 | Large part of a `ShapeMap` (`ShapeLook::Part`, `Frame`) | `Part` `line` passing into `control`; `Frame` `drawing_raised` into `surface` | `line`, `text_muted` outline | - | - | `surface` | - |
 | Wheel or small button of a `ShapeMap` (`ShapeLook::Raised`) | `mark_quiet` passing into `line` | `mark_quiet`, `text_muted` outline | - | - | `surface`, `line` outline if it is a part | - |
@@ -302,6 +304,15 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   the tabs begin as far from the edge of the panel. The panel is `surface` without a radius
   and reaches the lower edge of the window; inside it are `panel_top`, `spacing.xl` at the
   sides and `panel_end`.
+- **Several devices at once** (`Element::desk`): the drawings of all devices have one height,
+  the largest with which they fit in one row, or in rows of keyboards and of everything else;
+  where both are equally large, one row. `desk` in `arrange.rs` holds the limits. Below the
+  lowest drawings the page scrolls. Keyboards are equally wide, and a lower one stands in the
+  middle of the height. Below a drawing, `spacing.s` apart, are a line with the name and the
+  state (`DeviceLine`) and one control. Devices are `spacing.xxl` apart, rows `spacing.xl`.
+  The rows begin in one line; the group stands in the middle, with most of the free height
+  below it. A drawing is one button: nothing in it is clicked on its own, and one made of shapes has
+  no texts.
 - **Groups on the panel** (`Group` in `Groups`): a page of a device is put together in
   `device_page.rs` alone, from groups that are built with the helpers in `setting_rows.rs`
   (both in `crates/mygearpanel-app/src`), so all devices look the same. The panel has no cards.
@@ -390,7 +401,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   its sign), and where none fits the key has its light and face alone
   (`MapPart::shorter`). The forms are in the layouts. A key that does the work of
   another one shows that key's forms ("Spc", "Ent", "Shf"), and a sign of its
-  work where none fits (`MapPart::or_icon`): it is never empty.
+  work where none fits (`MapPart::or_icon`): it is never empty. A keyboard drawn
+  narrower than `drawing_min_width`, as on the page with all devices, has no labels and
+  signs at all, also on its logo and its screen: each lit key is filled with its full
+  light, and one without a light stays `control`.
 - **The name of a key**: on a drawing whose parts are picked, the part under the
   mouse shows its full name (`MapPart::titled`), in words and not as the sign or
   short form on it ("Page Up", "Up arrow"), in `Caption` on `control` with a thin

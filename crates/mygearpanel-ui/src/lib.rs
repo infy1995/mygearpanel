@@ -61,7 +61,7 @@ pub mod shell;
 pub mod theme;
 pub mod widget;
 
-pub use arrange::DrawingRoom;
+pub use arrange::{DeskItem, DrawingRoom};
 pub use canvas::{Canvas, RecordingCanvas, TextMeasure};
 pub use element::{Align, Drag, Element, Length, Pick, Replay, Typing, Zoom};
 pub use geometry::{Point, Rect, Size};
