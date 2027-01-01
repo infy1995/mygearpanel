@@ -54,6 +54,7 @@ use crate::indicators::IndicatorStates;
 use crate::key_actions::{KeyAction, code_of, usage_of_code};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_recording::{self, KeyRecording, MacroKey, RecordedMacro};
+use crate::key_test::{self, KeyTest, KeyTestMsg, LONGEST_TEST};
 use crate::keyboard_page::{self, ControlledLights, LightsView};
 use crate::light_preview::Presses;
 use crate::links::Link;
@@ -346,6 +347,8 @@ pub struct Model {
     /// What the last one of these recorded, until the next one starts, or the user corrects
     /// or saves it.
     pub recorded_macro: Option<RecordedMacro>,
+    /// The test of the keys that runs, or its result, until its tab is left.
+    pub key_test: Option<KeyTest>,
     /// The macros for keyboards that store them, until they are saved there.
     pub macro_drafts: MacroDrafts,
     /// What was asked of the macros in keyboards and is not over yet: at most one thing for
@@ -650,6 +653,8 @@ pub enum Msg {
     KeyTaken(RawKey),
     /// That recording took as long as one can take.
     RecordingTimeOver,
+    /// The user tests the keys of the keyboard in view.
+    KeyTest(KeyTestMsg),
     /// The desktop was locked or unlocked, or the computer went to sleep or woke.
     SessionChanged(SessionState),
     /// The window came on the screen (`true`), or was hidden or minimized.
@@ -833,6 +838,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Effect {
     forget_pressed_keys(model);
     color_from_key::follow(model);
     key_recording::follow(model);
+    key_test::follow(model);
     effect
 }
 
@@ -947,6 +953,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::MacroRecorded(device, part, recorded) => macro_recorded(model, device, part, recorded),
         Msg::KeyTaken(key) => take_key(model, key),
         Msg::RecordingTimeOver => recording_time_over(model),
+        Msg::KeyTest(msg) => test_keys(model, msg),
         Msg::SessionChanged(session) => session_changed(model, session),
         Msg::WindowFocused(focused) => window_focused(model, focused),
         Msg::WindowVisible(visible) => window_visible(model, visible),
@@ -1072,6 +1079,15 @@ fn close_help_of_lights(model: &mut Model) {
 
 fn take_key(model: &mut Model, key: RawKey) -> Effect {
     key_recording::record(model, key);
+    Effect::None
+}
+
+fn test_keys(model: &mut Model, msg: KeyTestMsg) -> Effect {
+    match msg {
+        KeyTestMsg::Start => key_test::start(model),
+        KeyTestMsg::Key(key) => key_test::take(model, key),
+        KeyTestMsg::Stop => key_test::stop(model),
+    }
     Effect::None
 }
 
@@ -1594,6 +1610,9 @@ pub fn view(model: &Model) -> Element<Msg> {
     };
     if model.key_recording.is_some() {
         page.on_raw_key(Msg::KeyTaken, MAX_RECORDING, Msg::RecordingTimeOver)
+    } else if key_test::listens(model) {
+        let taken = |key| Msg::KeyTest(KeyTestMsg::Key(key));
+        page.on_raw_key(taken, LONGEST_TEST, Msg::KeyTest(KeyTestMsg::Stop))
     } else {
         page
     }

@@ -190,10 +190,11 @@ fn len_of(played: &Macro, spec: &MacroSpec) -> usize {
 }
 
 /// Starts recording a macro for the picked key of the keyboard in view. Nothing starts if
-/// one is recorded already, no key is picked, there is no room for a single key
-/// ([`free_bytes`]) or the user is not at this window.
+/// one is recorded already, the keys are tested, no key is picked, there is no room for a
+/// single key ([`free_bytes`]) or the user is not at this window.
 pub(crate) fn start(model: &mut Model) {
-    if model.key_recording.is_some() || !is_typed_here(model) {
+    let is_tested = model.key_test.as_ref().is_some_and(|test| !test.is_over());
+    if model.key_recording.is_some() || is_tested || !is_typed_here(model) {
         return;
     }
     let Some((key, layout, recorder)) = prepare(model) else {
