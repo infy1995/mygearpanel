@@ -7,7 +7,8 @@
 # ship for (it once built the release too; its name stays, because the rules of
 # `main` require it by name). `build` builds the release executables, prints the
 # size of the app and renders screenshots. `usage` starts that build and fails when
-# it needs too much while its window is hidden. The other jobs are guardrails
+# it needs too much while its window is hidden, or when its real window cannot be
+# used by the names of its controls. The other jobs are guardrails
 # (CONTRIBUTING.md, "Guardrails").
 #
 # The toolchain comes from rust-toolchain.toml: rustup is preinstalled on
@@ -187,9 +188,10 @@ jobs:
             target/release/mygearpanel-cli.exe
           if-no-files-found: error
 
-  # Memory and wakeups of the build made by `build`, with simulated mice. The
+  # Memory and wakeups of the build made by `build`, with simulated devices. The
   # machine has no graphics card, so this is the cost of our own code; what the
-  # driver of a card adds is measured by hand (CONTRIBUTING.md, "Stay light").
+  # driver of a card adds is measured by hand (CONTRIBUTING.md, "Stay light"). The
+  # last step uses the real window of the same build.
   usage:
     name: memory and wakeups (Windows)
     needs: build
@@ -217,7 +219,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n mygearpanel-windows -D build
 
-      # The only step that decides about the job.
+      # This step and "use the window" decide about the job.
       - name: measure
         id: measure
         shell: pwsh
@@ -250,6 +252,13 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: ./scripts/usage-summary.ps1 -Current target/usage.json -Main main/usage.json >> $env:GITHUB_STEP_SUMMARY
+
+      # Also after values over the limits: it needs only the build.
+      - name: use the window
+        if: ${{ !cancelled() && steps.measure.outcome != 'skipped' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: ./scripts/window-check.ps1 -Exe build/mygearpanel.exe
 
   # The workspace must build with the oldest Rust it promises to support:
   # `rust-version` in Cargo.toml. RUSTUP_TOOLCHAIN overrides

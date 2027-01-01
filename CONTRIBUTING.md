@@ -159,6 +159,7 @@ scripts/velopack-licenses.ps1  writes the notices of Velopack's own programs
 scripts/screenshots.ps1 renders every page in every language to PNG
 scripts/readme-screenshots.ps1  renders the pictures in README.md
 scripts/ui-check.ps1    checks the running app on a real desktop (optional)
+scripts/window-check.ps1  uses the real window by the names of its controls
 scripts/usage-check.ps1 measures memory and wakeups of the running app
 scripts/test-summary.ps1  writes the test results of a CI job as Markdown
 scripts/usage-summary.ps1  writes memory and wakeups of a CI job as Markdown
@@ -581,9 +582,13 @@ that fits our architecture.
 - A new control or flow gets a test in
   `crates/mygearpanel-app/tests/pages/flows.rs`: it drives the real page by
   mouse and keyboard and checks what is shown and the effects asked for.
-- What needs a real desktop (taskbar, tray icon, windows) is a case in the
-  optional `scripts/ui-check.ps1`: a new case is one `Add-Case` block there.
-  How to run it: the comment at the top of the script.
+- From a click to the changed page in the real window: `scripts/window-check.ps1`
+  (a new case only for a new way through the app, not for each setting). Logic
+  and layout of a page are for the page tests above, how it looks for the
+  screenshots.
+- Taskbar, tray icon and Explorer are a case in the optional
+  `scripts/ui-check.ps1`: a new case is one `Add-Case` block there. How to run
+  either script: the comment at its top.
 - Every bug fix comes with a test that fails without the fix.
 - Tests may use `unwrap()`/`expect()`; prefer `assert_eq!` over `assert!` so
   failures show both values.
@@ -759,6 +764,7 @@ problem instead.
 | Commit messages (Conventional Commits) | commit-msg hook; CI `commit messages` (every commit of a pull request) | `sh scripts/check-commit-msg.sh <file>` or `--range main..HEAD` |
 | Size of `mygearpanel.exe`, only printed | CI `build` | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\size-check.ps1` |
 | Memory and wakeups of the app with its window hidden, open and hidden again | CI `usage` (Windows), without a graphics card; with one only locally | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\usage-check.ps1` |
+| The real window can be used by the names of its controls: pages, a setting, a profile, a mouse asleep, quit | CI `usage` (Windows) | `cargo build --release --locked -p mygearpanel-app`, then `.\scripts\window-check.ps1` |
 | Executables start without the Visual C++ runtime | CI `build`, release workflow | `cargo build --release --locked -p mygearpanel-app -p mygearpanel-cli`, then `.\scripts\runtime-check.ps1 <path-to-exe>` for each |
 | License texts of every crate in the app | CI `build`, release workflow | `.\scripts\licenses.ps1` (texts in `target/licenses`) |
 | `VPK_VERSION` and the notices of Velopack's programs match the `velopack` crate | pre-push hook; CI `checks` (Linux) and `windows` | `cargo test --locked -p mygearpanel-app --test velopack_version` |
