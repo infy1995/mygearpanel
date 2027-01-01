@@ -8,7 +8,9 @@ use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::MapSign;
 
+use crate::control::WheelAction;
 use crate::key_actions::{ModifierKey, code_name, code_of_usage};
+use crate::key_editor::ActionKind;
 use crate::key_names::{full_name, key_with_usage, name_after, told_name};
 use crate::keyboard_page::part_label;
 
@@ -108,8 +110,37 @@ pub(crate) const fn function_name(function: KeyboardFunction, strings: &Strings)
     }
 }
 
+/// Returns what a kind of work is called, and its sign.
+pub(crate) const fn kind_name_and_sign(
+    kind: ActionKind,
+    strings: &Strings,
+) -> (&'static str, Glyph) {
+    match kind {
+        ActionKind::Usual => (strings.key_default, Glyph::UNDO),
+        ActionKind::Press => (strings.key_or_shortcut, Glyph::SHORTCUT),
+        ActionKind::Macro => (strings.key_macro, Glyph::RECORD),
+        ActionKind::Media => (strings.key_media, Glyph::MUSIC),
+        ActionKind::Mouse => (strings.key_mouse, Glyph::MOUSE),
+        ActionKind::Keyboard => (strings.key_keyboard, Glyph::KEYBOARD),
+        ActionKind::Nothing => (strings.wheel_nothing, Glyph::CROSS),
+    }
+}
+
+/// Returns what the work of the control wheel of a keyboard is called.
+pub(crate) const fn wheel_action_name(action: WheelAction, strings: &Strings) -> &'static str {
+    match action {
+        WheelAction::KeyBrightness => strings.wheel_key_brightness,
+        WheelAction::Volume => strings.wheel_volume,
+        WheelAction::Tracks => strings.wheel_tracks,
+        WheelAction::Scroll => strings.wheel_scroll,
+        WheelAction::ScrollSideways => strings.wheel_scroll_sideways,
+        WheelAction::Zoom => strings.wheel_zoom,
+        WheelAction::Nothing => strings.wheel_nothing,
+    }
+}
+
 /// Returns the sign of a media key.
-pub(crate) const fn media_icon(key: MediaKey) -> Glyph {
+const fn media_icon(key: MediaKey) -> Glyph {
     match key {
         MediaKey::VolumeDown => Glyph::VOLUME_DOWN,
         MediaKey::VolumeUp => Glyph::VOLUME_UP,

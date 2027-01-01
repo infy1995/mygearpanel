@@ -51,6 +51,7 @@ use mygearpanel_ui::Proxy;
 use crate::app::Msg;
 use crate::updates::InstallOutcome;
 
+mod action_picker;
 pub mod app;
 pub mod asked_keys;
 pub mod autostart;

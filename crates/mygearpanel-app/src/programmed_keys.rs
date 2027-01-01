@@ -7,25 +7,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{
-    KeyChange, KeyLayer, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction, KeyboardLayout,
-    KeyboardPart, MediaKey, Modifiers, MouseAction, PartId, PartKind, StoredKeysSpec, StoredWork,
+    KeyChange, KeyLayer, KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, KeyboardPart,
+    Modifiers, PartId, PartKind, StoredKeysSpec, StoredWork,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{MapSign, PartTone};
 
+use crate::action_picker::ActionPicker;
 use crate::app::Msg;
 use crate::devices::DeviceView;
-use crate::key_actions::{MODIFIERS, key_parts};
+use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_names::{full_name, key_part, told_name};
-use crate::keys_page::{KeyFace, KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
+use crate::keys_page::{KeyFace, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::macro_rows::MacroRows;
 use crate::shortcut_list::shortcut_lines;
 use crate::stored_works::ShownWorks;
-use crate::work_names::{
-    function_name, media_icon, media_name, mouse_name, told_work_name, work_glyph, work_name,
-};
+use crate::work_names::{told_work_name, work_glyph, work_name};
 
 /// Everything the view of the keys is made from.
 #[derive(Debug, Clone, Copy)]
@@ -284,7 +283,7 @@ impl ProgrammedKeys<'_> {
         let stored = works.stored(part);
         let kind = self.editor.opened().or(match stored {
             StoredWork::Default => Some(ActionKind::Usual),
-            StoredWork::Set(work) => Some(kind_of(work)),
+            StoredWork::Set(work) => Some(work.kind().into()),
             _ => None,
         });
         let is_lost = match stored {
@@ -305,7 +304,25 @@ impl ProgrammedKeys<'_> {
         } else {
             self.stays_switched(works, part)
         };
-        self.rows_of(works, part, kind, note)
+        let change = |wanted| self.change(works, part, wanted);
+        let picker = ActionPicker {
+            kinds: self.spec.kinds,
+            functions: self.spec.functions,
+            action: works.work(part),
+            open: kind,
+            press: works.press(part),
+            macro_tile: Msg::Keys(KeysMsg::Open(ActionKind::Macro)),
+            change: &change,
+            layout: self.layout,
+            strings: self.strings,
+        };
+        let mut rows = picker.rows(|| {
+            let macros = self.macros.as_ref();
+            let stored = works.stored(part);
+            macros.map_or_default(|macros| macros.rows(works.layer(), part, stored))
+        });
+        rows.extend(note.map(KeyRow::Muted));
+        rows
     }
 
     /// Tells whether the page offers `work` for a key, so that it can come back. A macro
@@ -331,128 +348,6 @@ impl ProgrammedKeys<'_> {
                 then,
             },
         ]
-    }
-
-    /// Returns the rows for `part` with `kind` open and `note` as the last line.
-    fn rows_of(
-        &self,
-        works: &ShownWorks,
-        part: PartId,
-        kind: Option<ActionKind>,
-        note: Option<&'static str>,
-    ) -> Vec<KeyRow> {
-        let offered = self.spec.kinds;
-        let mut kinds = vec![(ActionKind::Usual, self.change(works, part, None))];
-        for (kind, needs, msg) in [
-            (
-                ActionKind::Press,
-                KeyWorkKind::Press,
-                Msg::Keys(KeysMsg::Choose(true)),
-            ),
-            (
-                ActionKind::Macro,
-                KeyWorkKind::Macro,
-                Msg::Keys(KeysMsg::Open(ActionKind::Macro)),
-            ),
-            (
-                ActionKind::Media,
-                KeyWorkKind::Media,
-                Msg::Keys(KeysMsg::Open(ActionKind::Media)),
-            ),
-            (
-                ActionKind::Mouse,
-                KeyWorkKind::Mouse,
-                Msg::Keys(KeysMsg::Open(ActionKind::Mouse)),
-            ),
-            (
-                ActionKind::Keyboard,
-                KeyWorkKind::Keyboard,
-                Msg::Keys(KeysMsg::Open(ActionKind::Keyboard)),
-            ),
-            (
-                ActionKind::Nothing,
-                KeyWorkKind::Nothing,
-                self.change(works, part, Some(KeyWork::Nothing)),
-            ),
-        ] {
-            if offered.contains(&needs) {
-                kinds.push((kind, msg));
-            }
-        }
-        let options = match kind {
-            Some(ActionKind::Press) => vec![self.press_row(works, part)],
-            Some(ActionKind::Macro) => {
-                let macros = self.macros.as_ref();
-                let stored = works.stored(part);
-                macros.map_or_default(|macros| macros.rows(works.layer(), part, stored))
-            }
-            Some(ActionKind::Media) => {
-                let media = MediaKey::ALL.map(|key| {
-                    let icon = Some(media_icon(key));
-                    (KeyWork::Media(key), media_name(key, self.strings), icon)
-                });
-                vec![self.options(works, part, media)]
-            }
-            Some(ActionKind::Mouse) => {
-                let mouse = MouseAction::ALL
-                    .map(|it| (KeyWork::Mouse(it), mouse_name(it, self.strings), None));
-                vec![self.options(works, part, mouse)]
-            }
-            Some(ActionKind::Keyboard) => {
-                let functions = self.spec.functions.iter();
-                let functions = functions
-                    .map(|&it| (KeyWork::Keyboard(it), function_name(it, self.strings), None));
-                vec![self.options(works, part, functions)]
-            }
-            Some(ActionKind::Usual | ActionKind::Nothing) | None => Vec::new(),
-        };
-        let mut rows = vec![KeyRow::Kinds {
-            kinds,
-            chosen: kind,
-        }];
-        rows.extend(options);
-        rows.extend(note.map(KeyRow::Muted));
-        rows
-    }
-
-    /// Returns the options with these works for `part`.
-    fn options(
-        &self,
-        works: &ShownWorks,
-        part: PartId,
-        options: impl IntoIterator<Item = (KeyWork, &'static str, Option<Glyph>)>,
-    ) -> KeyRow {
-        let options = options.into_iter().map(|(work, name, icon)| KeyOption {
-            name,
-            icon,
-            is_chosen: works.work(part) == Some(work),
-            msg: self.change(works, part, Some(work)),
-        });
-        KeyRow::Buttons(options.collect())
-    }
-
-    /// Returns the modifiers and the key that `part` presses.
-    fn press_row(&self, works: &ShownWorks, part: PartId) -> KeyRow {
-        let Some((modifiers, key)) = works.press(part) else {
-            return KeyRow::Press {
-                modifiers: Vec::new(),
-                key: None,
-            };
-        };
-        let name = key_part(self.layout, PartId(key.0));
-        let options = MODIFIERS.map(|held| {
-            let modifiers = modifiers.toggled(held.modifier);
-            KeyOption {
-                name: held.name,
-                icon: None,
-                is_chosen: !modifiers.has(held.modifier),
-                msg: self.change(works, part, Some(KeyWork::Press { modifiers, key })),
-            }
-        });
-        KeyRow::Press {
-            modifiers: options.into(),
-            key: name.map(|part| full_name(self.layout, part, self.strings)),
-        }
     }
 
     /// Returns what to know before `part` gets other work, if it is the last key known to
@@ -525,16 +420,4 @@ pub(crate) fn press_with(works: &ShownWorks, part: PartId, key: KeyUsage) -> Key
     let held = works.press(part);
     let modifiers = held.map_or(Modifiers::NONE, |(modifiers, _)| modifiers);
     KeyWork::Press { modifiers, key }
-}
-
-/// Returns the kind of `work`.
-const fn kind_of(work: KeyWork) -> ActionKind {
-    match work {
-        KeyWork::Press { .. } => ActionKind::Press,
-        KeyWork::Media(_) => ActionKind::Media,
-        KeyWork::Mouse(_) => ActionKind::Mouse,
-        KeyWork::Keyboard(_) => ActionKind::Keyboard,
-        KeyWork::Macro { .. } => ActionKind::Macro,
-        KeyWork::Nothing => ActionKind::Nothing,
-    }
 }

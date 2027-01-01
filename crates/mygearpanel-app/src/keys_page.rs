@@ -26,7 +26,7 @@ use crate::app::{HelpTopic, Msg};
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
-use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
+use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::key_names::{key_part, told_name};
 use crate::keyboard_page::{
     Drawing, PickingMap, TabState, button_when, help_button, keyboard_map, map_part,
@@ -197,13 +197,9 @@ pub(crate) enum KeyRow {
         /// What follows from it.
         then: String,
     },
-    /// The kinds of work, each with what it sends.
-    Kinds {
-        /// Those that can be chosen, from left to right.
-        kinds: Vec<(ActionKind, Msg)>,
-        /// The one whose options are below; `None` if what the key does is none of them.
-        chosen: Option<ActionKind>,
-    },
+    /// The kinds of work, each with its sign. The options of the chosen one are below; none
+    /// is chosen if what the key does is none of them.
+    Tiles(Vec<KeyOption>),
     /// Buttons of which one is chosen.
     Buttons(Vec<KeyOption>),
     /// The shortcut that is pressed.
@@ -559,7 +555,7 @@ impl KeysPage<'_> {
                 button_when(self.is_enabled(), name, msg.clone()).once_per_press(),
                 muted(then).width(Length::Fill),
             ])],
-            KeyRow::Kinds { kinds, chosen } => vec![self.kind_tiles(kinds, *chosen)],
+            KeyRow::Tiles(options) => vec![self.tiles(options)],
             KeyRow::Buttons(options) => {
                 let buttons = options.iter().map(|option| self.button(option));
                 vec![Element::wrapping_row(buttons.collect()).spacing(Space::Xs)]
@@ -668,22 +664,13 @@ impl KeysPage<'_> {
         }
     }
 
-    /// Returns one tile for each of `kinds`, with `chosen` filled.
-    fn kind_tiles(&self, kinds: &[(ActionKind, Msg)], chosen: Option<ActionKind>) -> Element<Msg> {
-        let strings = self.strings;
-        let tiles = kinds.iter().map(|(kind, msg)| {
-            let (icon, name) = match kind {
-                ActionKind::Usual => (Glyph::UNDO, strings.key_default),
-                ActionKind::Press => (Glyph::SHORTCUT, strings.key_or_shortcut),
-                ActionKind::Macro => (Glyph::RECORD, strings.key_macro),
-                ActionKind::Media => (Glyph::MUSIC, strings.key_media),
-                ActionKind::Mouse => (Glyph::MOUSE, strings.key_mouse),
-                ActionKind::Keyboard => (Glyph::KEYBOARD, strings.key_keyboard),
-                ActionKind::Nothing => (Glyph::CROSS, strings.wheel_nothing),
-            };
-            (Tile::new(icon, name), msg.clone())
+    /// Returns one tile for each of `options`.
+    fn tiles(&self, options: &[KeyOption]) -> Element<Msg> {
+        let tiles = options.iter().filter_map(|option| {
+            let tile = Tile::new(option.icon?, option.name);
+            Some((tile, option.msg.clone()))
         });
-        let chosen = kinds.iter().position(|(kind, _)| Some(*kind) == chosen);
+        let chosen = options.iter().position(|option| option.is_chosen);
         let tiles = Tiles::new(tiles, KIND_COLUMNS, chosen.unwrap_or(usize::MAX))
             .enabled(self.is_enabled())
             .once_per_press();
@@ -1169,7 +1156,9 @@ mod tests {
     use crate::blend_picker::BlendEdit;
     use crate::control::ControlChange;
     use crate::gradient::Gradient;
+    use crate::key_editor::ActionKind;
     use crate::sample::{SampleState, devices_in};
+    use crate::work_names::kind_name_and_sign;
 
     /// Returns what a key as wide as a letter shows with `work` on it, on the narrowest
     /// drawing of `layout`: its words, and how many signs.
@@ -1331,14 +1320,18 @@ mod tests {
 
     /// Returns a view with G picked, which has two kinds and two options.
     fn view() -> KeysView {
-        let kinds = [ActionKind::Usual, ActionKind::Media];
+        let strings = Language::English.strings();
+        let kinds = [ActionKind::Usual, ActionKind::Media].map(|kind| {
+            let (name, icon) = kind_name_and_sign(kind, strings);
+            KeyOption {
+                name,
+                icon: Some(icon),
+                is_chosen: kind == ActionKind::Media,
+                msg: Msg::Keys(KeysMsg::Open(kind)),
+            }
+        });
         let rows = vec![
-            KeyRow::Kinds {
-                kinds: kinds
-                    .map(|kind| (kind, Msg::Keys(KeysMsg::Open(kind))))
-                    .into(),
-                chosen: Some(ActionKind::Media),
-            },
+            KeyRow::Tiles(kinds.into()),
             KeyRow::Buttons(vec![option("one", A), option("two", G)]),
         ];
         KeysView {
