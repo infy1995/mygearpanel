@@ -108,7 +108,7 @@ crates/
     src/snap_tap_page.rs  the Snap Tap tab: pairs of keys of which not both work
     src/oled.rs         128×40 monochrome OLED configuration and bitmap renderer
     src/sample.rs       sample devices in named states: screenshots and tests
-    src/simulated.rs    simulated mice for the device worker (`--sample-devices`)
+    src/simulated.rs    simulated devices for the device worker (`--sample-devices`)
     src/main.rs         starts Velopack and the window (or a screenshot)
     tests/pages/        whole pages without a window: named states, layout
                         checks, flows by mouse and keyboard

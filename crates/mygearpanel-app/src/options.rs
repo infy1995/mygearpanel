@@ -24,7 +24,7 @@ pub struct Options {
     /// (`--sample-devices [state]`), so no hardware is needed. With
     /// `--screenshot` the main page shows them in this state; without a
     /// state it is the connected mouse. Without `--screenshot` the app runs
-    /// with simulated mice ([`crate::simulated`]) and only that state is
+    /// with simulated devices ([`crate::simulated`]) and only that state is
     /// allowed.
     pub sample_devices: Option<SampleState>,
     /// The tab of the sample device to show (`--tab <number>`, from 0); only

@@ -22,7 +22,7 @@
 //! - `--sample-devices [state]`: with `--screenshot`, show sample devices
 //!   (`connected` by default; all states: docs/ARCHITECTURE.md, "UI") instead of the
 //!   connected devices;
-//!   without it, run the app with simulated mice (below),
+//!   without it, run the app with simulated devices (below),
 //! - `--tab <number>`: with `--screenshot`, show this tab of the device,
 //!   counted from 0,
 //! - `--size <width>x<height>` and `--scale <percent>`: with `--screenshot`,
@@ -39,12 +39,13 @@
 //!
 //! `cargo run -p mygearpanel-app -- --sample-devices` runs the app with one
 //! simulated mouse, to test it without hardware. Lines typed into the
-//! terminal change the mice: `add` (one more mouse), `1 15` (mouse 1 has
-//! 15 %), `1 80 charging`, `1 off` and `1 on`. A release build has no
-//! console, so a script redirects its standard input; without any input the
-//! mouse stays as it is. This mode opens no device, leaves the start with
-//! Windows alone, keeps its files in `%TEMP%\MyGearPanel-sample` and refuses
-//! to start while another MyGearPanel runs.
+//! terminal change the devices: `add` (one more mouse), `add keyboard`,
+//! `add headset`, `1 15` (device 1 has 15 %), `1 80 charging`, `1 off` and
+//! `1 on`. A release build has no console, so a script redirects its standard
+//! input; without any input the mouse stays as it is. This mode opens no
+//! device, leaves the start with Windows alone and keeps its files in
+//! `%TEMP%\MyGearPanel-sample`. It runs next to MyGearPanel, but refuses to
+//! start while another copy with simulated devices runs.
 
 // Release builds are GUI programs on Windows: no console window opens next
 // to the app. Debug builds keep the console for `eprintln!` output.
@@ -104,6 +105,29 @@ impl Background {
 #[cfg(windows)]
 const INSTANCE_NAME: &str = "Local\\MyGearPanel-single-instance";
 
+/// Returns the name of the mutex of this run. The app with simulated devices has its own:
+/// it opens no device, so it may run next to the app in use.
+#[cfg(windows)]
+const fn instance_name(simulated: bool) -> &'static str {
+    if simulated {
+        "Local\\MyGearPanel-sample-instance"
+    } else {
+        INSTANCE_NAME
+    }
+}
+
+/// Returns the title of the window of this run. The one with simulated devices has
+/// another, so that a second copy of the app in use does not find and show it.
+#[cfg(windows)]
+fn window_title(simulated: bool) -> String {
+    let name = mygearpanel_app::app::APP_NAME;
+    if simulated {
+        format!("{name} (sample devices)")
+    } else {
+        name.to_owned()
+    }
+}
+
 fn main() -> ExitCode {
     // Velopack must run first: the installer and updater start the app with
     // special arguments, and Velopack then does its work and may exit or
@@ -148,8 +172,8 @@ fn tell_failure(options: &Options, reason: &str) {
 /// # Errors
 ///
 /// Returns an error if the window or the screenshot cannot be created, or if
-/// simulated mice are asked for while another MyGearPanel runs or that cannot be
-/// checked.
+/// simulated devices are asked for while another copy with them runs or that
+/// cannot be checked.
 #[cfg(windows)]
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     use mygearpanel_app::app::{self, APP_NAME};
@@ -161,7 +185,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut model = starting_model(options);
     let config = WindowConfig {
-        title: APP_NAME.to_owned(),
+        title: window_title(options.sample_devices.is_some()),
         size: app::WINDOW_SIZE,
         min_size: app::WINDOW_MIN_SIZE,
         theme: Theme::dark(),
@@ -178,24 +202,25 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     }
     // One window at a time: a second copy would talk to the same mouse and
     // write the same settings file. It shows the first copy instead.
-    let _instance = match mygearpanel_win::SingleInstance::acquire(INSTANCE_NAME) {
+    let _instance = match mygearpanel_win::SingleInstance::acquire(instance_name(simulated)) {
         Ok(Some(instance)) => Some(instance),
-        // The running copy has other devices, so it is no replacement.
+        // The running copy may be in another state, so it is no replacement.
         Ok(None) if simulated => {
-            return Err("MyGearPanel is already running; close it first".into());
+            return Err("a sample MyGearPanel is already running; close it first".into());
         }
         Ok(None) => {
             // Windows starting a second copy at sign-in must stay quiet.
             if !options.hidden
-                && mygearpanel_win::show_running_window() == mygearpanel_win::RunningWindow::Refused
+                && mygearpanel_win::show_running_window(APP_NAME)
+                    == mygearpanel_win::RunningWindow::Refused
             {
                 let text = language(options).strings().runs_as_administrator;
                 mygearpanel_win::show_error(APP_NAME, text);
             }
             return Ok(());
         }
-        // Without this check the copy with simulated mice could run next to
-        // the real one.
+        // Without this check two copies with simulated devices could write the
+        // same files.
         Err(err) if simulated => {
             return Err(format!("cannot check for another running MyGearPanel: {err}").into());
         }
@@ -459,7 +484,7 @@ fn open_log_folder() {
     }
 }
 
-/// Returns the path of the preferences file; the app with simulated mice
+/// Returns the path of the preferences file; the app with simulated devices
 /// has its own.
 #[cfg(windows)]
 fn preferences_path(simulated: bool) -> Option<std::path::PathBuf> {
@@ -470,7 +495,7 @@ fn preferences_path(simulated: bool) -> Option<std::path::PathBuf> {
     }
 }
 
-/// Starts the device worker, over the connected devices or simulated mice.
+/// Starts the device worker, over the connected or simulated devices.
 /// A failure is reported on stderr and to the page.
 #[cfg(windows)]
 fn start_worker(
@@ -501,7 +526,7 @@ fn start_worker(
         .ok()
 }
 
-/// Starts the device worker over simulated mice, and the thread that changes
+/// Starts the device worker over simulated devices, and the thread that changes
 /// them by the lines of standard input.
 ///
 /// That thread is not joined: it may wait for a line when the app ends.
@@ -509,7 +534,7 @@ fn start_worker(
 /// # Errors
 ///
 /// Returns the I/O error if the worker cannot be started. Without the other
-/// thread the mice only stay as they are, so that is just reported.
+/// thread the devices only stay as they are, so that is just reported.
 #[cfg(windows)]
 fn spawn_simulated(
     proxy: mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
@@ -518,17 +543,17 @@ fn spawn_simulated(
     use std::io;
     use std::sync::Arc;
 
-    use mygearpanel_app::simulated::{SimulatedMice, read_commands};
+    use mygearpanel_app::simulated::{SimulatedDevices, read_commands};
     use mygearpanel_app::{devices, sample};
 
-    let mice = SimulatedMice::new();
+    let devices = SimulatedDevices::new();
     let wake = Arc::clone(&inbox.wake);
-    let worker = devices::spawn_simulated(proxy, inbox, mice.clone(), &sample::folder())?;
+    let worker = devices::spawn_simulated(proxy, inbox, devices.clone(), &sample::folder())?;
     let reader = std::thread::Builder::new()
         .name("sample-commands".to_owned())
-        .spawn(move || read_commands(io::stdin().lock(), &mice, &wake, io::stderr()));
+        .spawn(move || read_commands(io::stdin().lock(), &devices, &wake, io::stderr()));
     if let Err(err) = reader {
-        eprintln!("error: cannot read the commands for the simulated mice: {err}");
+        eprintln!("error: cannot read the commands for the simulated devices: {err}");
     }
     Ok(worker)
 }
@@ -623,7 +648,7 @@ fn handle_effect(
             background.save_preferences(model);
         }
         Effect::SavePreferences => background.save_preferences(model),
-        // Simulated mice write no log, so there is nothing to show.
+        // Simulated devices write no log, so there is nothing to show.
         Effect::OpenLogFolder => {
             if !simulated {
                 open_log_folder();

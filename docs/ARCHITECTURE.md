@@ -248,12 +248,13 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `--scale 125` give the page another size and scale; a large size makes the content
     larger, as in a window).
     `--sample-devices` without `--screenshot` runs the app with simulated
-    mice, to test it without hardware: the real `Worker` over a
+    devices, to test it without hardware: the real `Worker` over a
     `SimulatedEnvironment` (`simulated.rs`), which opens no device. Lines on
-    standard input change the mice (`add`, `1 15`, `1 80 charging`, `1 off`,
-    `1 on`). This mode keeps its files in `%TEMP%\MyGearPanel-sample`, never
-    changes the start with Windows and does not start (exit code 1) while
-    another MyGearPanel runs.
+    standard input change them (`add`, `add keyboard`, `add headset`, `1 15`,
+    `1 80 charging`, `1 off`, `1 on`). This mode keeps its files in
+    `%TEMP%\MyGearPanel-sample`, never changes the start with Windows and has a
+    lock of its own: it runs next to MyGearPanel, and does not start (exit code
+    1) while another copy with simulated devices runs.
   - The shell (Windows): after every update `mygearpanel-app` describes it as a
     `ShellState` (`mygearpanel-ui/src/shell.rs`: the widgets, the tray menu and
     lines, `fit_widgets`, `tray_needed`, `tray_tooltip`) and `mygearpanel-win`
@@ -349,7 +350,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
 ## Files of the app
 
 All of them are in `%APPDATA%\MyGearPanel`. Where a new one belongs, and what it is called:
-[CONTRIBUTING.md](../CONTRIBUTING.md#files-of-the-app). Simulated mice have a folder of their
+[CONTRIBUTING.md](../CONTRIBUTING.md#files-of-the-app). Simulated devices have a folder of their
 own instead.
 
 | File | What is in it | Written by |
@@ -468,7 +469,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   once per run why a device that answered is not supported, every value sent
   or read, each new firmware version; no reports of buttons or keys, though a DPI
   change made with a button may show as a DPI event; no serial numbers), renamed to
-  `mygearpanel.old.log` past 1 MiB (`LOG_LIMIT`); simulated mice write none. It
+  `mygearpanel.old.log` past 1 MiB (`LOG_LIMIT`); simulated devices write none. It
   stays out of `%LOCALAPPDATA%\MyGearPanel`, the
   install folder: any file there makes the installer say that MyGearPanel is
   already installed.
