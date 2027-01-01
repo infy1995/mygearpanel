@@ -922,7 +922,7 @@ fn key_colors_that_were_turned_on_elsewhere_are_known_once_the_light_is_off() {
 #[test]
 fn key_colors_chosen_right_before_the_exit_are_sent_and_never_saved() {
     for has_backup in [true, false] {
-        let dir = TempDir::new("keys-exit");
+        let dir = TempDir::new("key-colors-exit");
         let (mut harness, state) = key_harness(&dir, "on wave 60 4 left rainbow");
         if !has_backup {
             state.lock().unwrap().stored = Some(STORED);
