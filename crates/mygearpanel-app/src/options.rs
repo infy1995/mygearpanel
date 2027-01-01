@@ -79,8 +79,9 @@ impl Options {
     /// a path, a `--tab`, `--size` or `--scale` without a number or without
     /// `--screenshot`, a `--window` without it, a
     /// `--lang` without a supported language, an `--updated-to`
-    /// without a version, an unknown sample state, or a sample state other
-    /// than `connected` without `--screenshot`.
+    /// without a version, an unknown sample state, a sample state other
+    /// than `connected` without `--screenshot`, or a `--screenshot` of
+    /// `--desk` without `--sample-devices`.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut options = Self::default();
         let mut args = args.into_iter().peekable();
@@ -88,6 +89,7 @@ impl Options {
             match arg.as_str() {
                 "--gallery" => options.page = Page::Gallery,
                 "--settings" => options.page = Page::Settings,
+                "--desk" => options.page = Page::Home,
                 "--sample-devices" => {
                     options.sample_devices = Some(parse_sample_state(
                         args.next_if(|value| !value.starts_with("--")),
@@ -137,6 +139,11 @@ impl Options {
         {
             let name = state.name();
             return Err(format!("--sample-devices {name} needs --screenshot"));
+        }
+        // A picture without samples lists the devices only for the page of a device.
+        let has_desk_picture = options.page == Page::Home && options.screenshot.is_some();
+        if has_desk_picture && options.sample_devices.is_none() {
+            return Err("--screenshot of --desk needs --sample-devices".to_owned());
         }
         if options.tab != 0 && options.screenshot.is_none() {
             return Err("--tab needs --screenshot".to_owned());
@@ -199,6 +206,22 @@ mod tests {
         let options = parse(&["--screenshot", "out.png", "--settings"]).unwrap();
 
         assert_eq!(options.page, Page::Settings);
+    }
+
+    #[test]
+    fn options_page_with_all_devices_is_parsed() {
+        let options = parse(&["--desk"]).unwrap();
+
+        assert_eq!(options.page, Page::Home);
+    }
+
+    #[test]
+    fn options_screenshot_of_the_page_with_all_devices_needs_samples() {
+        let error = parse(&["--screenshot", "out.png", "--desk"]).unwrap_err();
+
+        assert!(error.contains("--sample-devices"), "{error}");
+        let sampled = ["--screenshot", "out.png", "--desk", "--sample-devices"];
+        assert!(parse(&sampled).is_ok());
     }
 
     #[test]

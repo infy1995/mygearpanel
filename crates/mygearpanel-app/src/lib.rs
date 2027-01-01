@@ -77,6 +77,7 @@ pub mod effects_box;
 pub mod gallery;
 pub mod gradient;
 mod headset_page;
+mod home_page;
 pub mod indicators;
 pub mod key_actions;
 pub mod key_editor;

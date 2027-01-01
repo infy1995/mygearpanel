@@ -475,8 +475,7 @@ mod tests {
         for language in Language::ALL {
             let strings = language.strings();
             let alone = [
-                strings.devices,
-                strings.searching,
+                strings.desk,
                 strings.settings,
                 strings.mouse,
                 strings.keyboard,

@@ -4,8 +4,8 @@ use crate::{Language, PluralCategory, Strings};
 
 /// Every text in English.
 pub(crate) const EN: Strings = Strings {
-    devices: "Devices",
-    searching: "Searching",
+    desk: "Desk",
+    open_device: |name| format!("Open {name}"),
     mouse: "Mouse",
     keyboard: "Keyboard",
     bar_error: "Error",

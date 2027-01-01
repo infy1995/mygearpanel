@@ -203,6 +203,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `device_page::still_drawing`); `device_page::notice` says why the settings cannot be changed;
     its message then stands in place of the tab's own. A wireless keyboard or mouse or a headset
     that does not answer says it in the head (`device_page::silence`).
+    `home_page.rs` is the page with all devices; while it is open the worker is told
+    `Shown::Window`, so nothing is asked more often for it.
     `device_tab.rs` (the tab "Device", the same for every device), `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
     `effects_box.rs` (the effects of both, at first in at most three rows, with a filter and a search),
@@ -210,7 +212,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `snap_tap_page.rs` (pairs of keys of which not both work), `headset_page.rs` and
     `battery_page.rs` build the groups from the parts in `setting_rows.rs`.
     `--gallery` shows every widget with sample values, `--settings` starts on the
-    settings page (language, background, updates, about),
+    settings page (language, background, updates, about), `--desk` on the page with all devices,
     `--screenshot <path>` renders the page to a PNG file instead of opening a
     window (with `--sample-devices [state]`, the main page with
     sample devices instead of the connected ones; states:
