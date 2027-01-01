@@ -59,7 +59,8 @@ conflict, lightness wins or the owner decides.
   wakeups before and after in the pull request. Measure with the window hidden, open
   and hidden again: `scripts/usage-check.ps1` does it, and fails when a window that
   was closed still costs more than 20 MiB or 5 wakeups per second. Run it after a
-  change to background work, the window or drawing, and before a release. CI measures
+  change to background work, the window or drawing, and before a release; after a
+  change to what a screen reader is told also with `-Reader`. CI measures
   every pull request too, with the limits for a machine without a graphics card (in the
   script): that finds a timer, a leak or a heavy dependency in our own code, but not what
   the driver of a card costs.

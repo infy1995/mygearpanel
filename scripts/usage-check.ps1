@@ -17,6 +17,9 @@
 #                                            The NVIDIA driver itself keeps about
 #                                            0.2 MiB of each round
 #   .\scripts\usage-check.ps1 -Minimize      minimizes the window, not closes it
+#   .\scripts\usage-check.ps1 -Reader        another program reads the open window as a
+#                                            screen reader does and ends, before the last
+#                                            value: shows what stays of that
 #   .\scripts\usage-check.ps1 -Runs 7        starts the app 7 times and takes the medians
 #   .\scripts\usage-check.ps1 -Json <path>   also writes the values to a file
 #   .\scripts\usage-check.ps1 -NoGraphicsCard
@@ -34,6 +37,7 @@ param(
     [string]$Json,
     [switch]$NoGraphicsCard,
     [switch]$Minimize,
+    [switch]$Reader,
     [switch]$NoLimits
 )
 $ErrorActionPreference = 'Stop'
@@ -124,6 +128,29 @@ function Hide-App {
     Wait-Until 'hiding the window' { -not [AppWindow]::IsOnScreen($window) }
 }
 
+# Reads the whole window as a screen reader does, in a process of its own that ends.
+function Read-Window {
+    $read = @"
+`$ProgressPreference = 'SilentlyContinue'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+`$window = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$window)
+`$found = `$window.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
+@(`$found | Where-Object { `$_.Current.FrameworkId -eq 'MyGearPanel' -and `$_.Current.Name }).Count
+"@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($read))
+    $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe', "-NoProfile -NonInteractive -EncodedCommand $encoded")
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $reader = [Diagnostics.Process]::Start($start)
+    if (-not $reader.WaitForExit(30000)) {
+        $reader.Kill()
+        throw 'another program read the window for 30 seconds without an end'
+    }
+    $count = [int]$reader.StandardOutput.ReadToEnd()
+    if (-not $count) { throw 'the window told another program nothing' }
+    Write-Host "another program read $count names and ended"
+}
+
 # The switches of each thread so far. Read from WMI, whose names are the same in
 # every language of Windows and which needs no administrator.
 function Get-Switches {
@@ -183,6 +210,7 @@ function Invoke-Run([int]$OpenRounds) {
         Show-App
         Start-Sleep 2
         $open = Measure-App 'open'
+        if ($Reader) { Read-Window }
         for ($round = 2; $round -le $OpenRounds; $round++) {
             Hide-App
             Start-Sleep -Milliseconds 300
