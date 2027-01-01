@@ -5925,8 +5925,12 @@ mod tests {
                 end,
             ]);
             let options = options.scrollable().scroll_name(shown.tab);
-            let page =
-                Element::workbench(head, Some((map, proportion)), Some(tabs.into()), options);
+            let page = Element::workbench(
+                head,
+                Some((map, proportion.into())),
+                Some(tabs.into()),
+                options,
+            );
             let list = Element::column(vec![Element::leaf(Block).height(Length::Fixed(3000.0))]);
             let bar = list.width(Length::Fixed(88.0)).scrollable();
             Element::row(vec![bar, page]).align(Align::Stretch)

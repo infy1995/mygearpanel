@@ -285,7 +285,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   of the drawing, never by the device. A wide drawing (its height is below half of its
   width) stands beside the options where they leave it `drawing_width_beside`, in a window
   lower than `drawing_low_window` from `drawing_width_beside_low` on, else above them. A tall
-  drawing always stands beside them. At one height that changes at most once over the width.
+  drawing always stands beside them and gets the whole width of its place, in which it puts
+  itself in the middle; what its texts need beside it (`DrawingRoom::beside`) is always kept,
+  also without them, so it never changes its size. At one height that changes at most once over the width.
   The options beside it are `options_width` wide (`options_width_narrow` in a window narrower
   than `options_narrow_below`, `options_width_wide` from `options_wide_from` on, where the
   drawing still gets `drawing_width_beside`). A wide drawing is at most `drawing_max_width`

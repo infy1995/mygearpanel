@@ -27,8 +27,31 @@ const TALL_LOW_WINDOW: f32 = 600.0;
 /// The largest height of a tall drawing.
 const TALL_MAX_HEIGHT: f32 = 520.0;
 
+/// The largest width of one, without what it keeps free beside it.
+const TALL_MAX_WIDTH: f32 = 479.0;
+
 /// Which part of the free height is above a drawing that stands beside the options.
 const FREE_ABOVE: f32 = 0.3;
+
+/// What a drawing needs of its page (see [`Element::workbench`](crate::Element::workbench)). A
+/// number is the height alone, for a drawing without texts beside it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawingRoom {
+    /// Its height for each DIP of its width.
+    pub proportion: f32,
+    /// The width that a tall one needs for texts beside it, in DIPs. It is always kept, so the
+    /// drawing has one size with and without them.
+    pub beside: f32,
+}
+
+impl From<f32> for DrawingRoom {
+    fn from(proportion: f32) -> Self {
+        Self {
+            proportion,
+            beside: 0.0,
+        }
+    }
+}
 
 /// Where the four parts of the page of a device stand, from the top left corner of its room.
 /// What is not there has no size.
@@ -36,7 +59,8 @@ const FREE_ABOVE: f32 = 0.3;
 pub(crate) struct Arrangement {
     /// The line with the name of the device.
     pub head: Rect,
-    /// The drawing, with the proportion it has.
+    /// The drawing: a wide one with the proportion it has, a tall one with its height and all of
+    /// its place, in which it puts itself and the texts beside it in the middle.
     pub drawing: Rect,
     /// The row of the tabs. Without tabs the options begin where it would.
     pub tabs: Rect,
@@ -45,17 +69,16 @@ pub(crate) struct Arrangement {
 }
 
 /// Returns where the parts stand in `room`, which is the window without the bar with the
-/// devices. `proportion` is the height of the drawing for each DIP of its width; without a
-/// drawing it is `None` or not above 0.
+/// devices. Without a drawing `drawing` is `None` or its proportion not above 0.
 pub(crate) fn arrange(
     room: Size,
-    proportion: Option<f32>,
+    drawing: Option<DrawingRoom>,
     has_tabs: bool,
     theme: &Theme,
 ) -> Arrangement {
-    let proportion = proportion.filter(|&proportion| proportion > 0.0);
+    let drawing = drawing.filter(|drawing| drawing.proportion > 0.0);
     let metrics = &theme.metrics;
-    let Some(proportion) = proportion else {
+    let Some(drawing) = drawing else {
         let width = room.width.min(metrics.options_max_width);
         let column = Rect::new(middle(room.width, width), 0.0, width, room.height);
         return Arrangement {
@@ -64,15 +87,15 @@ pub(crate) fn arrange(
         };
     };
     let options_width = options_width(room, theme);
-    let is_tall = proportion >= TALL;
+    let is_tall = drawing.proportion >= TALL;
     let left = room.width - options_width;
     let is_beside = is_tall
         || left >= metrics.drawing_width_beside
         || (left >= metrics.drawing_width_beside_low && room.height < metrics.drawing_low_window);
     if is_beside {
-        beside(room, options_width, proportion, has_tabs, theme)
+        beside(room, options_width, drawing, has_tabs, theme)
     } else {
-        above(room, proportion, has_tabs, theme)
+        above(room, drawing.proportion, has_tabs, theme)
     }
 }
 
@@ -97,17 +120,19 @@ fn options_width(room: Size, theme: &Theme) -> f32 {
 fn beside(
     room: Size,
     options_width: f32,
-    proportion: f32,
+    drawing: DrawingRoom,
     has_tabs: bool,
     theme: &Theme,
 ) -> Arrangement {
     let metrics = &theme.metrics;
+    let DrawingRoom { proportion, beside } = drawing;
     let (start, end) = (theme.spacing.m, metrics.drawing_gap_beside);
     let free = (room.height - metrics.head_height).max(0.0);
     let least_above = theme.spacing.s;
     // It always ends inside the window.
     let fitting = (free - 2.0 * least_above).max(0.0);
-    let (widest, highest) = if proportion >= TALL {
+    let is_tall = proportion >= TALL;
+    let (widest, highest) = if is_tall {
         let share = if room.height < TALL_LOW_WINDOW {
             TALL_SHARE_LOW
         } else {
@@ -120,16 +145,25 @@ fn beside(
     };
     let place = (room.width - options_width).min(widest + start + end);
     let left = middle(room.width, place + options_width);
-    let width = (place - start - end)
-        .max(0.0)
-        .min(highest.min(fitting) / proportion);
+    let own_place = (place - start - end).max(0.0);
+    let widest = if is_tall {
+        (own_place - beside).clamp(0.0, TALL_MAX_WIDTH)
+    } else {
+        own_place
+    };
+    let width = widest.min(highest.min(fitting) / proportion);
     let height = width * proportion;
     let top = ((free - height) * FREE_ABOVE).max(least_above).round();
     let group = Rect::new(left, 0.0, place + options_width, room.height);
     let column = Rect::new(left + place, 0.0, options_width, room.height);
     Arrangement {
         head: head_in(group, theme),
-        drawing: Rect::new(left + start, metrics.head_height + top, width, height),
+        drawing: Rect::new(
+            left + start,
+            metrics.head_height + top,
+            if is_tall { own_place } else { width },
+            height,
+        ),
         ..with_options(column, metrics.head_height, has_tabs, theme)
     }
 }
@@ -207,10 +241,10 @@ mod tests {
     const KEYBOARDS: [f32; 3] = [K100, ONIONITE, APEX];
 
     /// Returns the arrangement in a window with this client area.
-    fn in_window(width: f32, height: f32, proportion: Option<f32>) -> Arrangement {
+    fn in_window(width: f32, height: f32, drawing: Option<impl Into<DrawingRoom>>) -> Arrangement {
         let theme = Theme::dark();
         let room = Size::new(width - theme.metrics.sidebar_width, height);
-        arrange(room, proportion, true, &theme)
+        arrange(room, drawing.map(Into::into), true, &theme)
     }
 
     fn is_beside(arrangement: &Arrangement) -> bool {
@@ -356,7 +390,7 @@ mod tests {
     fn group_in_the_middle_begins_on_a_whole_dip() {
         // 387 and 105 are free beside the group.
         let beside = in_window(2235.0, 1222.0, Some(K100));
-        let alone = in_window(1001.0, 860.0, None);
+        let alone = in_window(1001.0, 860.0, None::<f32>);
 
         assert_eq!(beside.head.x, 193.0 + 12.0);
         assert_eq!(alone.options.x, 52.0);
@@ -476,9 +510,9 @@ mod tests {
         for proportion in [None, Some(K100), Some(1.25)] {
             // Above the options and beside them.
             for room in [Size::new(792.0, 520.0), Size::new(1192.0, 680.0)] {
-                let with_tabs = arrange(room, proportion, true, &theme);
+                let with_tabs = arrange(room, proportion.map(DrawingRoom::from), true, &theme);
 
-                let found = arrange(room, proportion, false, &theme);
+                let found = arrange(room, proportion.map(DrawingRoom::from), false, &theme);
 
                 let panel = Rect {
                     y: with_tabs.tabs.y,
@@ -513,8 +547,9 @@ mod tests {
                 (found.drawing.height - drawing_height).abs() < 0.01,
                 "{found:?}"
             );
-            assert!((found.drawing.height - found.drawing.width * 1.25).abs() < 0.01);
+            // It gets its whole place, 28 wide of the options, and stands in the middle by itself.
             assert_eq!(found.drawing.x, found.head.x);
+            assert_eq!(found.options.x - found.drawing.right(), 28.0);
         }
         // Its place is at most 760 wide, so the group stays together.
         let wide = in_window(2234.0, 1222.0, Some(1.25));
@@ -522,6 +557,39 @@ mod tests {
         // In the smallest window its width is what counts.
         let small = in_window(880.0, 520.0, Some(0.5));
         assert_eq!((small.drawing.width, small.options.width), (308.0, 444.0));
+        assert_eq!(small.drawing.height, 154.0);
+    }
+
+    /// The windows that the heights of a mouse and of a headset are planned for.
+    const WINDOWS: [(f32, f32); 4] = [
+        (880.0, 520.0),
+        (1000.0, 860.0),
+        (1280.0, 680.0),
+        (1720.0, 960.0),
+    ];
+
+    #[track_caller]
+    fn assert_heights(drawing: DrawingRoom, heights: [f32; 4]) {
+        for ((width, height), expected) in WINDOWS.into_iter().zip(heights) {
+            let found = in_window(width, height, Some(drawing)).drawing.height;
+
+            assert!((found - expected).abs() <= 1.0, "{width}x{height}: {found}");
+        }
+    }
+
+    #[test]
+    fn mouse_with_callouts_has_the_planned_heights() {
+        let mouse = DrawingRoom {
+            proportion: 484.0 / 256.0,
+            beside: 120.0,
+        };
+
+        assert_heights(mouse, [355.0, 476.0, 399.0, 520.0]);
+    }
+
+    #[test]
+    fn headset_has_the_planned_heights() {
+        assert_heights((456.0_f32 / 496.0).into(), [283.0, 342.0, 399.0, 440.0]);
     }
 
     #[test]
@@ -529,7 +597,12 @@ mod tests {
         for proportion in [None, Some(K100), Some(1.25)] {
             for room in [Size::ZERO, Size::new(100.0, 40.0), Size::new(500.0, 90.0)] {
                 for has_tabs in [true, false] {
-                    let found = arrange(room, proportion, has_tabs, &Theme::dark());
+                    let found = arrange(
+                        room,
+                        proportion.map(DrawingRoom::from),
+                        has_tabs,
+                        &Theme::dark(),
+                    );
 
                     for part in [found.head, found.drawing, found.tabs, found.options] {
                         assert!(

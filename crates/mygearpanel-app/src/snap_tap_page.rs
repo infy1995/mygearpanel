@@ -477,13 +477,13 @@ impl PairsPage<'_> {
             has_pick: true,
             enabled: new.is_some() && self.is_enabled(),
         };
-        let (map, proportion) = map.view("pairs", |pick| Msg::Pairs(PairsMsg::Pick(pick)));
+        let (map, room) = map.view("pairs", |pick| Msg::Pairs(PairsMsg::Pick(pick)));
         let map = match new.map(|new| new.keys) {
             // The scene asks to hold them.
             Some(PickedKeys::Pair(keys)) => map.ignores_keys(self.scan_codes(keys)),
             _ => map,
         };
-        (map, proportion)
+        (map, room)
     }
 
     /// Returns the line that stands in place of the pairs while a `new` one is chosen: what

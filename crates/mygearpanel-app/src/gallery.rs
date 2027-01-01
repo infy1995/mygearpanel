@@ -459,7 +459,7 @@ fn workbenches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         let tabs = Tabs::new(sample_tabs(strings), gallery.tab);
         let drawing = drawing.map(|map| {
             let proportion = map.proportion();
-            (map.into(), proportion)
+            (map.into(), proportion.into())
         });
         let options = workbench_options(gallery, strings);
         Element::workbench(head.into(), drawing, Some(tabs.into()), options)

@@ -17,7 +17,7 @@ use mygearpanel_ui::widget::{
     Button, Choices, EDGE_LIGHTS_BODY_MARGIN, Group, HelpButton, KEYS_BODY_MARGIN, Label, MapPart,
     MapPick, PartMap, PixelScreen, Switch, Toggles,
 };
-use mygearpanel_ui::{Color, Element, Length, Rect, Size, Space, TextRole};
+use mygearpanel_ui::{Color, DrawingRoom, Element, Length, Rect, Size, Space, TextRole};
 
 use crate::app::{HelpTopic, Msg};
 use crate::blend_picker::{BlendEdit, BlendShown, KeysPicker};
@@ -363,15 +363,15 @@ const fn static_target(view: &DeviceView) -> ColorTarget {
     }
 }
 
-/// The drawing of a device, and how high it is when it is one wide, for
+/// The drawing of a device and the room that it needs, for
 /// [`Element::workbench`].
-pub(crate) type Drawing = (Element<Msg>, f32);
+pub(crate) type Drawing = (Element<Msg>, DrawingRoom);
 
 /// Returns `map` as a drawing on which nothing can be picked, so it is no stop for the Tab key
 /// and shows no names.
 pub(crate) fn plain_drawing(map: PartMap) -> Drawing {
     let proportion = map.proportion();
-    (map.into(), proportion)
+    (map.into(), proportion.into())
 }
 
 /// Returns how bright a light with `brightness` looks on a monitor: a light at a
@@ -444,7 +444,7 @@ impl PickingMap {
         let (proportion, has_pick) = (self.map.proportion(), self.has_pick);
         let map = self.map.cursor(self.cursor);
         let map = map.on_pick(move |pick| (pick != MapPick::Clear || has_pick).then(|| msg(pick)));
-        (map.key(key), proportion)
+        (map.key(key), proportion.into())
     }
 }
 
