@@ -180,9 +180,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   begins in line with the content below it and ends with it (`Element::under_head`; in the
   settings `spacing.m` after it). The wheel over it moves the page. After the name,
   `spacing.m` apart, stand the state in `Muted` and the badges; what belongs to the
-  whole device (the profiles) stands at the right end. Where the room ends, the state gets
-  an ellipsis first and then the name; the number of an equal name, the badges and the
-  controls stay whole. A message never changes the head and never moves the tabs.
+  whole device (the square "Undo" of a simple setting, whose place is always kept on a device
+  with such a setting, then the profiles) stands at the right end. Where the room ends, the
+  state gets an ellipsis first and then the name; the number of an equal name, the badges and
+  the controls stay whole. A message never changes the head and never moves the tabs.
 - **Two densities**: a part of the window whose height counts
   (`Element::tightens`) is roomy where all of it fits, and tight where it would be
   higher than its place; only below that it scrolls. Both have the same elements in

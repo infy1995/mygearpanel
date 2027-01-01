@@ -10,7 +10,7 @@ use crate::states::states;
 const HEAD: f32 = 56.0;
 
 /// How far before the end of the panel the head of a device ends.
-const HEAD_END: f32 = 20.0;
+pub(super) const HEAD_END: f32 = 20.0;
 
 /// Devices of every kind, each with several tabs.
 const KINDS: [SampleState; 4] = [
@@ -36,7 +36,7 @@ fn small(state: SampleState) -> TestApp {
 }
 
 /// Returns the head: what stands above the region with the groups.
-fn head_element(app: &TestApp) -> &Element<Msg> {
+pub(super) fn head_element(app: &TestApp) -> &Element<Msg> {
     let page = app.program.root().children().last();
     &page.expect("a page").children()[0]
 }
@@ -50,7 +50,7 @@ fn head(app: &TestApp) -> Vec<DrawCall> {
 }
 
 /// Returns the first surface of the page, or the panel of a device.
-fn first_surface(app: &TestApp) -> Rect {
+pub(super) fn first_surface(app: &TestApp) -> Rect {
     let surface = Fill::Solid(app.program.theme().colors.surface);
     let painted = app.painted();
     let mut calls = painted.calls().iter();
@@ -276,7 +276,7 @@ fn tab_key_brings_the_first_option_into_view_below_the_tabs() {
 }
 
 /// Returns the texts of the head that are shorter than they should be.
-fn cut_texts(app: &TestApp) -> Vec<String> {
+pub(super) fn cut_texts(app: &TestApp) -> Vec<String> {
     let mut canvas = RecordingCanvas::new();
     let texts = head(app).into_iter().filter_map(|call| match call {
         DrawCall::Text {

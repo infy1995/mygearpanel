@@ -246,6 +246,55 @@ const fn button_name(function: ButtonFunction, strings: &Strings) -> &'static st
     }
 }
 
+const fn hearing_boost_mode_name(mode: HearingBoostMode, strings: &Strings) -> &'static str {
+    match mode {
+        HearingBoostMode::Footsteps => strings.hearing_boost_footsteps,
+        HearingBoostMode::Gunshots => strings.hearing_boost_gunshots,
+        HearingBoostMode::Legacy => strings.hearing_boost_legacy,
+    }
+}
+
+/// Returns the name of a step of `MIC_MONITORING_STEPS`.
+const fn mic_monitoring_name(step: u8, strings: &Strings) -> &'static str {
+    match step {
+        0 => strings.mic_monitoring_off,
+        1 => strings.mic_monitoring_low,
+        2 => strings.mic_monitoring_medium,
+        _ => strings.mic_monitoring_high,
+    }
+}
+
+/// Tells whether a headset with `capabilities` has names for the levels of its mic monitoring
+/// in place of a percentage.
+fn offers_monitoring_steps(capabilities: &Capabilities) -> bool {
+    capabilities.level_max_step(HeadsetSettingKind::MicMonitoring) == Some(3)
+}
+
+fn auto_shut_off_name(after: AutoShutOff, strings: &Strings) -> String {
+    match after {
+        AutoShutOff::Never => strings.auto_shut_off_never.to_owned(),
+        // Minutes are written the same in every language.
+        _ => format!("{} min", after.minutes()),
+    }
+}
+
+const fn mute_led_name(level: MuteLedBrightness, strings: &Strings) -> &'static str {
+    match level {
+        MuteLedBrightness::Off => strings.mute_led_off,
+        MuteLedBrightness::Low => strings.mute_led_low,
+        MuteLedBrightness::Medium => strings.mute_led_medium,
+        MuteLedBrightness::High => strings.mute_led_high,
+    }
+}
+
+const fn call_attenuation_name(mode: BluetoothCallAttenuation, strings: &Strings) -> &'static str {
+    match mode {
+        BluetoothCallAttenuation::DoNothing => strings.bluetooth_call_do_nothing,
+        BluetoothCallAttenuation::Lower12Db => strings.bluetooth_call_lower_12db,
+        BluetoothCallAttenuation::MuteGame => strings.bluetooth_call_mute_game,
+    }
+}
+
 /// Returns the content of `tab` of the headset `view`, showing `settings`.
 /// `help` says which explanation is open.
 pub(crate) fn tab(
@@ -442,11 +491,7 @@ impl<'a> Page<'a> {
             HeadsetSetting::HearingBoostMode(mode) => Some(mode),
             _ => None,
         }) {
-            let label = |mode| match mode {
-                HearingBoostMode::Footsteps => strings.hearing_boost_footsteps,
-                HearingBoostMode::Gunshots => strings.hearing_boost_gunshots,
-                HearingBoostMode::Legacy => strings.hearing_boost_legacy,
-            };
+            let label = |mode| hearing_boost_mode_name(mode, strings);
             group = group.child(self.choices(
                 &HEARING_BOOST_MODES,
                 mode,
@@ -496,18 +541,9 @@ impl<'a> Page<'a> {
             ));
         }
         if let Some(level) = monitoring {
-            if self
-                .capabilities
-                .level_max_step(HeadsetSettingKind::MicMonitoring)
-                == Some(3)
-            {
+            if offers_monitoring_steps(self.capabilities) {
                 let step = step_of_percent(level.get(), 3);
-                let label = |step| match step {
-                    0 => strings.mic_monitoring_off,
-                    1 => strings.mic_monitoring_low,
-                    2 => strings.mic_monitoring_medium,
-                    _ => strings.mic_monitoring_high,
-                };
+                let label = |step| mic_monitoring_name(step, strings);
                 let choices = self.choices(&MIC_MONITORING_STEPS, step, true, label, |step| {
                     HeadsetSetting::MicMonitoring(
                         Level::new(percent_of_step(step, 3)).unwrap_or(Level::ZERO),
@@ -723,15 +759,7 @@ impl<'a> Page<'a> {
             HeadsetSetting::AutoShutOff(after) => Some(after),
             _ => None,
         })?;
-        // Minutes are written the same in every language.
-        let label = |after| match after {
-            AutoShutOff::Never => strings.auto_shut_off_never.to_owned(),
-            AutoShutOff::After5Minutes => "5 min".to_owned(),
-            AutoShutOff::After10Minutes => "10 min".to_owned(),
-            AutoShutOff::After20Minutes => "20 min".to_owned(),
-            AutoShutOff::After30Minutes => "30 min".to_owned(),
-            AutoShutOff::Other(minutes) => format!("{minutes} min"),
-        };
+        let label = |after| auto_shut_off_name(after, strings);
         let mut choices = AUTO_SHUT_OFFS.to_vec();
         if matches!(shut_off, AutoShutOff::Other(_)) {
             let pos = choices
@@ -757,10 +785,8 @@ impl<'a> Page<'a> {
         let strings = self.strings;
         let mut group = Group::new().title(strings.hub_lights);
         let mut found = false;
-        for (wanted, name) in [
-            (HubLight::First, strings.hub_light_first),
-            (HubLight::Second, strings.hub_light_second),
-        ] {
+        for wanted in [HubLight::First, HubLight::Second] {
+            let name = hub_light_name(wanted, strings);
             if let Some(level) = self.find(|setting| match setting {
                 HeadsetSetting::HubLight { light, level } if light == wanted => Some(level),
                 _ => None,
@@ -799,12 +825,7 @@ impl<'a> Page<'a> {
             HeadsetSetting::MuteLedBrightness(level) => Some(level),
             _ => None,
         })?;
-        let label = |level| match level {
-            MuteLedBrightness::Off => strings.mute_led_off,
-            MuteLedBrightness::Low => strings.mute_led_low,
-            MuteLedBrightness::Medium => strings.mute_led_medium,
-            MuteLedBrightness::High => strings.mute_led_high,
-        };
+        let label = |level| mute_led_name(level, strings);
         let choices = self.choices(
             &MUTE_LED_LEVELS,
             current,
@@ -837,11 +858,7 @@ impl<'a> Page<'a> {
             ));
         }
         if let Some(mode) = attenuation {
-            let label = |mode| match mode {
-                BluetoothCallAttenuation::DoNothing => strings.bluetooth_call_do_nothing,
-                BluetoothCallAttenuation::Lower12Db => strings.bluetooth_call_lower_12db,
-                BluetoothCallAttenuation::MuteGame => strings.bluetooth_call_mute_game,
-            };
+            let label = |mode| call_attenuation_name(mode, strings);
             group = group
                 .child(Label::new(strings.bluetooth_call_audio).role(TextRole::Caption))
                 .child(self.choices(
@@ -861,7 +878,67 @@ const fn change(key: DeviceKey, setting: HeadsetSetting) -> Msg {
     Msg::ApplySetting(key, Setting::Headset(setting))
 }
 
-/// Returns the name of `kind` in a message about a failure.
+/// Returns the value of `setting` as a headset with `capabilities` shows it on its page, for the
+/// step back; `None` for a setting that has none.
+pub(crate) fn value_text(
+    setting: HeadsetSetting,
+    capabilities: &Capabilities,
+    strings: &Strings,
+) -> Option<String> {
+    let percent = |level: Level| {
+        let percent = match capabilities.level_max_step(setting.kind()) {
+            Some(last) => percent_of_step(step_of_percent(level.get(), last), last),
+            None => level.get(),
+        };
+        format!("{percent}%")
+    };
+    Some(match setting {
+        HeadsetSetting::WakeOnMotion(on)
+        | HeadsetSetting::NoiseGate(on)
+        | HeadsetSetting::HearingBoost(on)
+        | HeadsetSetting::NoiseCancellation(on)
+        | HeadsetSetting::VolumeLimiter(on)
+        | HeadsetSetting::BluetoothOnPowerUp(on) => {
+            let state = if on {
+                strings.switch_on
+            } else {
+                strings.switch_off
+            };
+            state.to_owned()
+        }
+        HeadsetSetting::MicMonitoring(level) if offers_monitoring_steps(capabilities) => {
+            mic_monitoring_name(step_of_percent(level.get(), 3), strings).to_owned()
+        }
+        HeadsetSetting::MicSensitivity(level)
+        | HeadsetSetting::MicMonitoring(level)
+        | HeadsetSetting::NoiseGateLevel(level)
+        | HeadsetSetting::HearingBoostLevel(level)
+        | HeadsetSetting::NoiseCancellationBalance(level)
+        | HeadsetSetting::HubLight { level, .. } => percent(level),
+        HeadsetSetting::AutoShutOff(after) => auto_shut_off_name(after, strings),
+        HeadsetSetting::HearingBoostMode(mode) => hearing_boost_mode_name(mode, strings).to_owned(),
+        HeadsetSetting::Wheel(function) => wheel_name(function, strings).to_owned(),
+        HeadsetSetting::Button(function) => button_name(function, strings).to_owned(),
+        HeadsetSetting::MuteLedBrightness(level) => mute_led_name(level, strings).to_owned(),
+        HeadsetSetting::BluetoothCallAttenuation(mode) => {
+            call_attenuation_name(mode, strings).to_owned()
+        }
+        HeadsetSetting::MicMuted(_)
+        | HeadsetSetting::GamePreset(_)
+        | HeadsetSetting::MicPreset(_)
+        | HeadsetSetting::EqualizerBand { .. } => return None,
+    })
+}
+
+/// Returns the name of `light` on its page.
+pub(crate) const fn hub_light_name(light: HubLight, strings: &Strings) -> &'static str {
+    match light {
+        HubLight::First => strings.hub_light_first,
+        HubLight::Second => strings.hub_light_second,
+    }
+}
+
+/// Returns the name of `kind` in a message about a failure and in the hint of the step back.
 pub(crate) const fn failure_name(kind: HeadsetSettingKind, strings: &Strings) -> &'static str {
     use HeadsetSettingKind as Kind;
 

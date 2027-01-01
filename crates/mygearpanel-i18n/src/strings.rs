@@ -426,9 +426,9 @@ pub struct Strings {
     pub wake_on_motion: &'static str,
     /// Group with the brightness of the lights: "Charging hub lights".
     pub hub_lights: &'static str,
-    /// Slider for the first light: "Light 1".
+    /// Slider for the first light, also named in the hint of the step back: "Light 1".
     pub hub_light_first: &'static str,
-    /// Slider for the second light: "Light 2".
+    /// The same for the second light: "Light 2".
     pub hub_light_second: &'static str,
     /// Group with the battery that charges in the charging hub: "Spare battery".
     pub spare_battery: &'static str,
@@ -1726,6 +1726,13 @@ pub struct Strings {
     pub deselect: &'static str,
     /// Button that takes back the last color: "Undo".
     pub undo: &'static str,
+    /// Hint of the button that gives a setting its old value back, with the name of the setting
+    /// within a sentence and that value: "Back to: sensitivity, 1600 DPI".
+    pub back_to: fn(&str, &str) -> String,
+    /// The old value of a switch in that hint: "on".
+    pub switch_on: &'static str,
+    /// The same of a switch that was off: "off".
+    pub switch_off: &'static str,
     /// Title of the lighting group on a keyboard page: "Lighting".
     pub lighting: &'static str,
     /// Lighting mode that leaves the keyboard's own profile untouched:

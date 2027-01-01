@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Badge, Banner, Group, Groups, PageHead, Tabs};
-use mygearpanel_ui::{Element, Glyph, Length, Replay};
+use mygearpanel_ui::widget::{Badge, Banner, Button, Group, Groups, PageHead, Tabs};
+use mygearpanel_ui::{Align, Element, Glyph, Length, Replay, Space};
 
 use crate::app::{
     DeviceSummary, DeviceTab, HelpTopic, Model, Msg, ShownFailure, asked_of_headset, bar_number,
@@ -36,6 +36,7 @@ use crate::profile_menu::{self, ProfileList};
 use crate::profiles::ControlProfiles;
 use crate::programmed_keys::ProgrammedKeys;
 use crate::setting_rows::muted;
+use crate::setting_undo::{back_to, has_undo, undoable};
 use crate::settings_store::DeviceKey;
 use crate::snap_tap_page::{self, SnapTapState};
 use crate::stored_light_page::{self, KeysState, StoredState};
@@ -119,7 +120,7 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
 }
 
 /// Returns the head of the page of `device`, the selected one: its name, its state with the
-/// badges, and its profiles.
+/// badges, the step back to an old value, and its profiles.
 fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     let strings = model.strings();
     let view = model.device_views.get(model.selected_device);
@@ -154,6 +155,12 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     if view.is_some_and(headset_page::is_mic_muted) {
         head = head.badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));
     }
+    let mut end = Vec::new();
+    if let Some(view) = view
+        && view.supported.iter().any(|&kind| has_undo(kind))
+    {
+        end.push(undo_button(model, view));
+    }
     if let Some(view) = view
         && let Some(profiles) = profiles_of(model, view)
         && profiles.is_enabled()
@@ -164,7 +171,7 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             active: profiles.active(),
         };
         let open = model.profile_menu.filter(|(key, _)| *key == view.key);
-        head = head.end(profile_menu::view(
+        end.push(profile_menu::view(
             view.key,
             &list,
             open.map(|(_, menu)| menu),
@@ -172,9 +179,26 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             strings,
         ));
     }
+    if !end.is_empty() {
+        head = head.end(Element::row(end).spacing(Space::M).align(Align::Center));
+    }
     // The same control of another device is another control: the keyboard focus must not
     // move there.
     Element::from(head).key(&device.ids)
+}
+
+/// Returns the button that gives the setting of `view` changed last its old value back. Without
+/// one only its place is there, so nothing moves when it comes or goes.
+fn undo_button(model: &Model, view: &DeviceView) -> Element<Msg> {
+    let button = Button::square(Glyph::UNDO);
+    let before = undoable(model, view);
+    match before.and_then(|before| back_to(view, before, model.strings())) {
+        Some(text) => button
+            .hint(text)
+            .on_click(Msg::UndoSetting(view.key))
+            .into(),
+        None => Element::from(button).only_place(),
+    }
 }
 
 /// Returns the profiles of the keyboard `view`, if MyGearPanel can control it.

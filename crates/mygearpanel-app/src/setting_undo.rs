@@ -5,10 +5,14 @@
 //! page is built (`undoable`), so a device that sleeps needs no care here. The colors of
 //! keys have a history of their own ([`selection`](crate::selection)).
 
-use mygearpanel_core::{Dpi, HeadsetSettingKind, ScrollGuard, Setting, SettingKind};
+use mygearpanel_core::{
+    Dpi, HeadsetSetting, HeadsetSettingKind, ScrollGuard, Setting, SettingKind,
+};
+use mygearpanel_i18n::Strings;
 
 use crate::app::{Model, asked_of_headset};
 use crate::devices::{DeviceFailure, DeviceView};
+use crate::headset_page;
 use crate::mouse_page;
 use crate::settings_store::DeviceKey;
 
@@ -30,6 +34,45 @@ pub(crate) fn undoable(model: &Model, view: &DeviceView) -> Option<Setting> {
     }
     let now = shown(model, view, before.kind())?;
     (now != before).then_some(before)
+}
+
+/// Returns what the button for the step back to `before` says: the setting and its old value, as
+/// the page of `view` shows it. `None` for a setting without a step back.
+pub(crate) fn back_to(view: &DeviceView, before: Setting, strings: &Strings) -> Option<String> {
+    let value = match before {
+        Setting::Dpi(dpi) => dpi.to_string(),
+        Setting::DpiXy { x, y } => format!("{} / {y}", x.get()),
+        Setting::LiftOff(height) => mouse_page::lift_off_name(height, strings).to_owned(),
+        Setting::Surface(mode) => mouse_page::surface_name(mode, strings).to_owned(),
+        Setting::Switches(mode) => mouse_page::switches_name(mode, strings).to_owned(),
+        // Units are written the same in every language.
+        Setting::ScrollGuard(guard) => match guard.ms() {
+            Some(ms) => format!("{ms} ms"),
+            None => strings.switch_off.to_owned(),
+        },
+        Setting::Sleep(time) => match time.minutes() {
+            Some(minutes) => format!("{minutes} min"),
+            None => strings.switch_off.to_owned(),
+        },
+        Setting::Debounce(level) => {
+            format!("{} / {}", level.get(), view.capabilities.debounce_levels?)
+        }
+        Setting::Headset(setting) => {
+            headset_page::value_text(setting, &view.capabilities, strings)?
+        }
+        Setting::PollingRate(_)
+        | Setting::Lighting(_)
+        | Setting::Brightness(_)
+        | Setting::StoredLight(_) => return None,
+    };
+    let name = match before {
+        // Their common name does not tell which one.
+        Setting::Headset(HeadsetSetting::HubLight { light, .. }) => {
+            headset_page::hub_light_name(light, strings)
+        }
+        _ => mouse_page::setting_name(before.kind(), strings),
+    };
+    Some((strings.back_to)(name, &value))
 }
 
 /// Keeps what `device` shows now, before it is asked for `setting`. More changes of the same
@@ -68,7 +111,7 @@ pub(crate) fn forget_failed(model: &mut Model, failure: DeviceFailure) {
 /// Tells whether a change of the setting `kind` can be taken back. Lights and equalizers are
 /// more than one value, a new polling rate can restart the device, and the microphone is
 /// muted on the headset.
-const fn has_undo(kind: SettingKind) -> bool {
+pub(crate) const fn has_undo(kind: SettingKind) -> bool {
     use HeadsetSettingKind as Kind;
 
     match kind {
@@ -173,9 +216,11 @@ fn sensitivity(x: Dpi, y: Dpi) -> Setting {
 #[cfg(test)]
 mod tests {
     use mygearpanel_core::{
-        Band, Brightness, Dpi, Equalizer, Gain, GamePreset, HeadsetSetting, Level, LiftOff,
-        Lighting, MicPreset, PollingRate, ScrollGuard, SleepTime, StoredLight, SurfaceMode,
+        AutoShutOff, Band, Brightness, DebounceLevel, Equalizer, Gain, GamePreset, HeadsetSetting,
+        HubLight, Level, LiftOff, Lighting, MicPreset, PollingRate, SleepTime, StoredLight,
+        SurfaceMode, SwitchMode, WheelFunction,
     };
+    use mygearpanel_i18n::Language;
 
     use super::*;
     use crate::app::{DpiAxis, Effect, Msg, Page, update};
@@ -565,6 +610,152 @@ mod tests {
             change(&mut model, setting);
 
             assert_eq!(offered(&model), None, "{setting:?}");
+        }
+    }
+
+    /// Checks what the button says for each value of `view`, in Polish and in English.
+    fn assert_texts<const N: usize>(view: &DeviceView, cases: [(Setting, &str, &str); N]) {
+        for (setting, polish, english) in cases {
+            for (language, text) in [
+                (Language::Polish, format!("Wróć do: {polish}")),
+                (Language::English, format!("Back to: {english}")),
+            ] {
+                assert_eq!(back_to(view, setting, language.strings()), Some(text));
+            }
+        }
+    }
+
+    #[test]
+    fn undo_names_setting_and_value() {
+        let axes = Setting::DpiXy {
+            x: dpi(1600),
+            y: dpi(800),
+        };
+        let guard = ScrollGuard::after_ms(300).unwrap();
+        let (lod, surface) = (LiftOff::Low, SurfaceMode::Gaming);
+        let switches = "tryb przełączników LIGHTFORCE, Tylko optyczne";
+        let mouse = [
+            (
+                Setting::Dpi(dpi(1600)),
+                "czułość, 1600 DPI",
+                "sensitivity, 1600 DPI",
+            ),
+            (
+                axes,
+                "czułość X/Y, 1600 / 800 DPI",
+                "X/Y sensitivity, 1600 / 800 DPI",
+            ),
+            (
+                Setting::LiftOff(lod),
+                "odległość od powierzchni (LOD), Mała",
+                "lift-off distance (LOD), Low",
+            ),
+            (
+                Setting::Surface(surface),
+                "tryb powierzchni, Dla graczy",
+                "surface mode, Gaming",
+            ),
+            (
+                Setting::Switches(SwitchMode::Optical),
+                switches,
+                "LIGHTFORCE switch mode, Optical only",
+            ),
+            (
+                Setting::ScrollGuard(guard),
+                "filtr skoków kółka (BHOP), 300 ms",
+                "scroll step filter (BHOP), 300 ms",
+            ),
+            (
+                Setting::ScrollGuard(ScrollGuard::OFF),
+                "filtr skoków kółka (BHOP), wył.",
+                "scroll step filter (BHOP), off",
+            ),
+        ];
+        assert_texts(&sample_mouse(), mouse);
+
+        let sleep = SleepTime::after_minutes(10).unwrap();
+        let level = DebounceLevel::new(2).unwrap();
+        let keyboard = [
+            (
+                Setting::Sleep(sleep),
+                "czas usypiania, 10 min",
+                "sleep time, 10 min",
+            ),
+            (
+                Setting::Sleep(SleepTime::NEVER),
+                "czas usypiania, wył.",
+                "sleep time, off",
+            ),
+            (
+                Setting::Debounce(level),
+                "filtr drgań, 2 / 5",
+                "debounce level, 2 / 5",
+            ),
+        ];
+        assert_texts(&devices_in(SampleState::KeyboardLight)[0], keyboard);
+    }
+
+    #[test]
+    fn undo_names_setting_and_value_of_a_headset() {
+        use HeadsetSetting as Of;
+
+        let noise = Of::NoiseCancellationBalance(Level::new(70).unwrap());
+        let shut_off = Of::AutoShutOff(AutoShutOff::After10Minutes);
+        let hub = |light| Of::HubLight {
+            light,
+            level: Level::new(40).unwrap(),
+        };
+        let headset = [
+            (noise, "redukcja hałasu, 70%", "noise cancellation, 70%"),
+            (
+                shut_off,
+                "wyłączanie po bezczynności, 10 min",
+                "auto shut-off, 10 min",
+            ),
+            (
+                Of::VolumeLimiter(false),
+                "ogranicznik głośności, wył.",
+                "volume limiter, off",
+            ),
+            (
+                Of::VolumeLimiter(true),
+                "ogranicznik głośności, wł.",
+                "volume limiter, on",
+            ),
+            (
+                Of::Wheel(WheelFunction::Bass),
+                "funkcja pokrętła, Basy",
+                "wheel function, Bass",
+            ),
+            // The two lights have the names of their sliders.
+            (hub(HubLight::First), "Światło 1, 40%", "Light 1, 40%"),
+            (hub(HubLight::Second), "Światło 2, 40%", "Light 2, 40%"),
+        ];
+        let headset = headset.map(|(setting, pl, en)| (Setting::Headset(setting), pl, en));
+        let stealth = &devices_in(SampleState::Headset)[0];
+        assert_texts(stealth, headset);
+
+        // One headset has a percentage here, the other one names for its four levels.
+        let percent = (monitoring(30), "odsłuch głosu, 30%", "mic monitoring, 30%");
+        assert_texts(stealth, [percent]);
+        let named = (
+            monitoring(33),
+            "odsłuch głosu, Niski",
+            "mic monitoring, Low",
+        );
+        assert_texts(&devices_in(SampleState::HeadsetSimple)[0], [named]);
+    }
+
+    #[test]
+    fn every_setting_of_the_samples_that_can_be_undone_has_a_text() {
+        for state in SampleState::ALL {
+            for view in devices_in(state) {
+                for &setting in &view.settings {
+                    let text = back_to(&view, setting, Language::English.strings());
+
+                    assert_eq!(text.is_some(), has_undo(setting.kind()), "{setting:?}");
+                }
+            }
         }
     }
 }
