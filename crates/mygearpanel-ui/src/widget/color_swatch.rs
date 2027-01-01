@@ -96,12 +96,13 @@ impl<Msg: 'static> From<ColorSwatch<Msg>> for Element<Msg> {
     fn from(swatch: ColorSwatch<Msg>) -> Self {
         let key = swatch.face.color;
         let element = Self::leaf(swatch.face).key(key);
-        let Some(msg) = swatch.on_click else {
-            return element;
-        };
-        let element = element.on_click(msg);
-        match swatch.name {
+        // Also without a click: the sign is all that names it.
+        let element = match swatch.name {
             Some(name) => element.popup_on_hover(move || popup_text(&name), false),
+            None => element,
+        };
+        match swatch.on_click {
+            Some(msg) => element.on_click(msg),
             None => element,
         }
     }

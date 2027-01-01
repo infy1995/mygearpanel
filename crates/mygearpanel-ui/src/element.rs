@@ -2543,10 +2543,27 @@ impl<Msg> Element<Msg> {
         }
     }
 
-    /// Returns whether a popup opens while the mouse rests on element `id`.
-    pub(crate) fn has_hint(&self, id: WidgetId) -> bool {
-        let popup = self.find(id).and_then(|element| element.popup.as_ref());
-        popup.is_some_and(|popup| popup.on_hover.is_some())
+    /// Returns the innermost element at `point` whose popup opens while the mouse rests on it,
+    /// also one that cannot be clicked. An open popup covers as in [`Element::hit_test`].
+    pub(crate) fn hint_at(&self, point: Point) -> Option<WidgetId> {
+        if self.is_under_popup(point) {
+            return self.open_menu()?.hint_at_page(point);
+        }
+        self.hint_at_page(point)
+    }
+
+    fn hint_at_page(&self, point: Point) -> Option<WidgetId> {
+        let visible = self.scroll_view().is_none_or(|view| view.contains(point));
+        if !visible || !self.rect.contains(point) {
+            return None;
+        }
+        let popup = self.popup.as_ref();
+        let has_hint = popup.is_some_and(|popup| popup.on_hover.is_some());
+        self.children()
+            .iter()
+            .rev()
+            .find_map(|child| child.hint_at_page(point))
+            .or_else(|| has_hint.then_some(self.id))
     }
 
     /// Returns the innermost clickable element at `point`. The open popup covers what is
