@@ -15,7 +15,7 @@ use crate::control::{ControlChange, ControlConfig, WheelAction};
 use crate::devices::DeviceView;
 use crate::key_actions::{FUNCTIONS, KINDS, KeyAction, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor};
-use crate::keyboard_page::part_label;
+use crate::key_names::full_name;
 use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey, WideTiles};
 use crate::macro_rows::{macro_line, picked_press};
 use crate::macros::{MacroReplay, PlayMode};
@@ -115,7 +115,7 @@ impl ControlledKeys<'_> {
 
     /// Returns what is told of the picked `part`.
     fn picked(&self, part: &KeyboardPart) -> PickedKey {
-        let names = vec![part_label(part.label, self.strings).to_owned()];
+        let names = vec![full_name(self.layout, part, self.strings)];
         // Fn can be picked to read why it cannot be changed.
         if part.kind == PartKind::Fixed {
             return PickedKey {
@@ -280,6 +280,7 @@ mod tests {
     use super::*;
     use crate::key_actions::parse_action;
     use crate::key_editor::KeysMsg;
+    use crate::keyboard_page::part_label;
     use crate::macros::Pauses;
     use crate::sample::{SampleState, devices_in};
 
@@ -359,6 +360,30 @@ mod tests {
             marked(ControlChange::Shortcut(Shortcut::AltTab, true)),
             [LOCK]
         );
+    }
+
+    #[test]
+    fn head_of_a_picked_key_has_its_name_in_full() {
+        let device = devices_in(SampleState::Keyboard).remove(0);
+        let layout = device.layout.unwrap();
+        let name_of = |label: &str| {
+            let part = key_parts(layout)
+                .find(|part| part_label(part.label, Language::English.strings()) == label)
+                .unwrap();
+            picked_of(&ControlConfig::default(), part.id, None).names[0].clone()
+        };
+
+        for (label, name) in [
+            ("Del", "Delete"),
+            ("Caps", "Caps Lock"),
+            ("PgDn", "Page Down"),
+            ("Ctrl", "Left Ctrl"),
+            ("G1", "G1"),
+            ("Play", "Play / pause"),
+            ("Prev", "Previous track"),
+        ] {
+            assert_eq!(name_of(label), name);
+        }
     }
 
     #[test]

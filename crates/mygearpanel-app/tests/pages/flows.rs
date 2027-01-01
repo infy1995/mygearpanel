@@ -2477,7 +2477,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     let ctrl_c = Msg::ChangeControl(key, ControlChange::Key(PartId(57), ctrl_c));
     app.focus(|msg| *msg == ctrl_c);
     app.key(Key::Activate);
-    assert!(app.says("Caps", "Ctrl + C"));
+    assert!(app.says("Caps Lock", "Ctrl + C"));
     assert_eq!(app.effects().len(), 2);
 
     // Another key for the same shortcut, with the keyboard: right of C is V.
@@ -2491,7 +2491,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     app.click(strings.choose_key);
     app.focus_element(map);
     app.key(Key::Escape);
-    assert!(app.says("Caps", "Ctrl + V"));
+    assert!(app.says("Caps Lock", "Ctrl + V"));
 
     // A key without a code can not be chosen; the page says so and waits.
     app.click(strings.choose_key);
@@ -2504,10 +2504,10 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     app.click(strings.key_media);
     assert!(!app.shows(strings.key_cannot_be_chosen));
     assert_eq!(action(&app, 57).as_deref(), Some("key:ctrl+56"));
-    assert!(app.says("Caps", "Ctrl + V"));
+    assert!(app.says("Caps Lock", "Ctrl + V"));
     app.click(strings.volume_up);
     assert_eq!(action(&app, 57).as_deref(), Some("volume_up"));
-    assert!(app.says("Caps", strings.volume_up));
+    assert!(app.says("Caps Lock", strings.volume_up));
     app.click("V");
     assert_eq!(action(&app, 57).as_deref(), Some("volume_up"));
     app.click("Caps");
@@ -2634,7 +2634,7 @@ fn keyboard_macro_stays_when_nothing_is_recorded() {
 
     let config = app.model().preferences.control_config(key);
     assert_eq!(config.macros.get(&caps_lock), Some(&recorded));
-    assert!(app.says("Caps", strings.key_macro));
+    assert!(app.says("Caps Lock", strings.key_macro));
     assert!(app.says(strings.macro_recording, "C"));
     assert_eq!(app.clickables(strings.record).len(), 1);
     assert_eq!(app.effects(), [Effect::StartRecording(key, caps_lock)]);
