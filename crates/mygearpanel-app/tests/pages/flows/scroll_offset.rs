@@ -140,11 +140,14 @@ fn tab_that_appears_before_the_open_one_keeps_the_offset() {
     let keyboard = |control| {
         let mut devices = devices_in(SampleState::KeyboardControlled);
         devices[0].control = Some(control);
+        // With a drawing it has the tab "Keys" for the test alone.
+        devices[0].layout = None;
         devices
     };
     let mut app = TestApp::new(keyboard(LIGHTS_ALONE));
     // So low that the tab "Device" does not fit.
-    app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
+    let low = Size::new(WINDOW_MIN_SIZE.width, 360.0);
+    app.program.resize(low, &mut app.canvas);
     app.click(app.strings().device);
     let tab = app.model().selected_tab;
     wheel(&mut app, -1.0);

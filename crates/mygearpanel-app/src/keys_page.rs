@@ -376,6 +376,24 @@ pub(crate) fn keys_tab(
     }
 }
 
+/// Returns the keys and the wheel of `layout` as they are drawn on the tab "Keys".
+pub(crate) fn drawn_keys(
+    layout: &'static KeyboardLayout,
+    strings: &'static Strings,
+) -> impl Iterator<Item = (PartId, MapPart)> {
+    // The ring is no key: here the wheel is as large as with it.
+    let mut all = layout.parts();
+    let ring = all.find(|part| part.label == PartLabel::Named(PartName::WheelRing));
+    key_parts(layout).map(move |part| {
+        let is_wheel = layout.wheel_button == Some(part.id);
+        let place = ring
+            .filter(|_| is_wheel)
+            .map_or(part.place, |ring| ring.place);
+        let drawn = KeyboardPart { place, ..*part };
+        (part.id, map_part(layout, &drawn, strings))
+    })
+}
+
 /// Everything the groups of the tab are made from.
 #[derive(Clone, Copy)]
 struct KeysPage<'a> {
@@ -397,23 +415,16 @@ impl KeysPage<'_> {
     /// Returns the drawing of the keys, to pick one on it.
     fn drawing(&self) -> Drawing {
         let editor = self.editor;
-        // The ring is no key: here the wheel is as large as with it.
-        let mut all = self.layout.parts();
-        let ring = all.find(|part| part.label == PartLabel::Named(PartName::WheelRing));
-        let parts = key_parts(self.layout)
-            .map(|part| {
-                let is_wheel = self.layout.wheel_button == Some(part.id);
-                let place = ring
-                    .filter(|_| is_wheel)
-                    .map_or(part.place, |ring| ring.place);
-                let shown = map_part(self.layout, &KeyboardPart { place, ..*part }, self.strings)
-                    .marked(self.keys.marked.contains(&part.id))
-                    .selected(self.keys.picked.is_some() && editor.part() == Some(part.id));
-                let shown = match self.keys.told.get(&part.id) {
+        let parts = drawn_keys(self.layout, self.strings)
+            .map(|(part, shown)| {
+                let shown = shown
+                    .marked(self.keys.marked.contains(&part))
+                    .selected(self.keys.picked.is_some() && editor.part() == Some(part));
+                let shown = match self.keys.told.get(&part) {
                     Some(work) => shown.says(work),
                     None => shown,
                 };
-                let Some(face) = self.keys.faces.get(&part.id) else {
+                let Some(face) = self.keys.faces.get(&part) else {
                     return shown;
                 };
                 face.on(shown, self.layout)
@@ -720,7 +731,10 @@ impl KeysPage<'_> {
             let cancel = button_when(true, strings.cancel, Msg::Keys(KeysMsg::Choose(false)));
             lines.push(
                 titled_row(vec![
-                    Element::from(Label::new(hint)).width(Length::Fill),
+                    Element::from(Label::new(hint))
+                        .width(Length::Fill)
+                        .key("choose key hint")
+                        .kept_in_view(),
                     cancel.key(CHOOSE_KEY).once_per_press(),
                 ])
                 .spacing(Space::M),

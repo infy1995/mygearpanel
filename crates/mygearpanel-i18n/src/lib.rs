@@ -411,6 +411,27 @@ mod tests {
     }
 
     #[test]
+    fn strings_pl_and_en_have_the_texts_of_the_key_test() {
+        assert_translated(|strings| {
+            vec![
+                strings.key_test,
+                strings.key_test_hint,
+                strings.start_key_test,
+                strings.end_key_test,
+                strings.key_test_how,
+                strings.key_test_paused,
+                strings.no_double_presses,
+                strings.no_key_typed_twice,
+                strings.key_tested,
+                strings.key_typed_twice,
+                strings.key_cannot_be_tested,
+                strings.key_test_help,
+                strings.key_test_debounce_help,
+            ]
+        });
+    }
+
+    #[test]
     fn strings_pl_and_en_have_key_function_and_light_texts() {
         assert_translated(|strings| {
             [

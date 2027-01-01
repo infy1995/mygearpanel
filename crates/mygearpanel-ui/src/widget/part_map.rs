@@ -447,6 +447,8 @@ pub struct PartMap {
     enabled: bool,
     /// Whether its parts are picked, see [`PartMap::on_pick`].
     picks: bool,
+    /// See [`PartMap::told_parts`].
+    tells_parts: bool,
     /// How many of its parts a screen reader is told as chosen.
     chosen: Chosen,
     movement: Option<Movement>,
@@ -531,6 +533,7 @@ impl PartMap {
             cursor: None,
             enabled: true,
             picks: false,
+            tells_parts: false,
             chosen: Chosen::One,
             movement: None,
             replayed: Replayed(Vec::new()),
@@ -724,6 +727,14 @@ impl PartMap {
         for (index, part) in self.parts.iter_mut().enumerate() {
             part.color_moves = moves(index);
         }
+        self
+    }
+
+    /// Returns the map telling a screen reader its parts one by one also while none can be
+    /// picked, as texts.
+    #[must_use]
+    pub const fn told_parts(mut self) -> Self {
+        self.tells_parts = true;
         self
     }
 
@@ -1385,7 +1396,7 @@ impl Draw for PartMap {
             enabled: self.enabled,
             ..Telling::new(Kind::Picture)
         };
-        if !self.picks || self.size.width <= 0.0 {
+        if !(self.picks || self.tells_parts) || self.size.width <= 0.0 {
             return telling;
         }
         telling.kind = Kind::List;
@@ -1401,7 +1412,7 @@ impl Draw for PartMap {
             let words: Vec<_> = words.into_iter().filter(|word| !word.is_empty()).collect();
             let place = part.rect;
             PartTelling {
-                kind: Kind::Part,
+                kind: if self.picks { Kind::Part } else { Kind::Text },
                 name: words.join(", "),
                 rect: Rect::new(
                     rect.x + place.x * unit,
@@ -1409,7 +1420,7 @@ impl Draw for PartMap {
                     place.width * unit,
                     place.height * unit,
                 ),
-                is_on: (self.chosen != Chosen::None).then_some(part.selected),
+                is_on: (self.picks && self.chosen != Chosen::None).then_some(part.selected),
                 has_cursor: self.cursor == Some(index),
             }
         });
@@ -1492,6 +1503,23 @@ mod tests {
             picked_by(area((2.2, 0.5), (2.2, 0.5)), SIZE, &spots(rects())),
             None
         );
+    }
+
+    #[test]
+    fn told_parts_are_texts_while_nothing_can_be_picked() {
+        let rect = Rect::new(0.0, 0.0, 400.0, 200.0);
+        let tell = |map: PartMap| map.tell(rect, &Theme::dark());
+        assert_eq!(tell(map()).parts, []);
+
+        let telling = tell(map().told_parts());
+        assert_eq!(telling.kind, Kind::List);
+        let parts: Vec<_> = telling
+            .parts
+            .iter()
+            .map(|part| (part.kind, &*part.name))
+            .collect();
+        assert_eq!(parts[0], (Kind::Text, "Q"));
+        assert!(telling.parts.iter().all(|part| part.is_on.is_none()));
     }
 
     #[test]

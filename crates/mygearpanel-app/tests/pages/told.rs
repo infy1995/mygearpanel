@@ -1165,3 +1165,52 @@ fn selecting_or_unselecting_a_key_never_writes() {
         writes.join("\n")
     );
 }
+
+#[test]
+fn test_tells_how_to_end_it_and_which_key_types_twice() {
+    let strings = Language::English.strings();
+    let doubles = "Double presses: E (2×), Space (1×)";
+
+    let running = news_of("keyboard-key-test");
+    let over = news_of("keyboard-key-test-over");
+
+    let of = |tone| running.iter().filter(move |news| news.1 == tone);
+    let urgent: Vec<_> = of(Tone::Urgent).map(|news| &*news.2).collect();
+    assert_eq!(urgent, [doubles]);
+    let how = of(Tone::Polite).find(|news| news.2 == strings.key_test_how);
+    let (place, ..) = how.expect("how to end it");
+    let end = over
+        .iter()
+        .find(|news| news.0 == *place)
+        .expect("the result");
+    assert_eq!(end.1, Tone::Over);
+    assert!(end.2.contains(doubles), "{}", end.2);
+    assert!(end.2.ends_with("No press seen: F7, Num 5"), "{}", end.2);
+
+    let paused = news_of("keyboard-key-test-paused");
+    assert!(
+        paused
+            .iter()
+            .any(|news| news.0 == *place && news.2 == strings.key_test_paused)
+    );
+}
+
+#[test]
+fn key_of_the_drawing_says_whether_it_was_tested() {
+    let page = page_of("keyboard-key-test");
+    let names = names(&page);
+
+    for name in [
+        "Q, tested",
+        "E, double press",
+        "Fn, cannot be tested",
+        "Num 5",
+    ] {
+        assert!(names.contains(&name), "{name}: {names:#?}");
+    }
+    assert!(
+        page.nodes
+            .iter()
+            .all(|node| node.telling.name != "Q, tested" || !node.can.click)
+    );
+}

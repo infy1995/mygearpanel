@@ -9,7 +9,8 @@ mod stored_macros;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
@@ -23,7 +24,7 @@ use mygearpanel_core::{
     SurfaceMode, SwitchMode, WheelFunction,
 };
 use mygearpanel_ui::widget::{MapPick, Picking};
-use mygearpanel_ui::{ScanCode, Typing};
+use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode, Typing};
 
 use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{Load, PowerState, Reading};
@@ -41,6 +42,7 @@ use crate::gradient::GradientTheme;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{KeyAction, key_parts};
 use crate::key_editor::KeysMsg;
+use crate::key_test::{KeyTestMsg, TOO_SOON};
 use crate::keyboard_page::LightsView;
 use crate::macros::{Macro, PlayMode};
 use crate::oled::{
@@ -49,6 +51,7 @@ use crate::oled::{
 };
 use crate::pair_pick::PairsMsg;
 use crate::profiles::ProfileMsg;
+use crate::scan_codes::scan_code_of;
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
 
@@ -280,6 +283,11 @@ pub enum SampleState {
     KeyboardKeysReset,
     /// The same keyboard while several of its keys are held down.
     KeyboardKeysHeld,
+    /// The same keyboard in the middle of a test of its keys: some were pressed, two of them typed
+    /// twice, and one is held.
+    KeyboardKeyTest,
+    /// The same keyboard after that test.
+    KeyboardKeyTestOver,
     /// The same keyboard with Pause picked and its macro in this state.
     KeyboardStoredMacro(StoredMacroState),
     /// The headset with a backup that differs, whose curve replaces a kept one and whose
@@ -293,7 +301,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 122] = [
+    pub const ALL: [Self; 124] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -373,6 +381,8 @@ impl SampleState {
         Self::KeyboardKeysFnLock,
         Self::KeyboardKeysReset,
         Self::KeyboardKeysHeld,
+        Self::KeyboardKeyTest,
+        Self::KeyboardKeyTestOver,
         Self::KeyboardStoredMacro(StoredMacroState::Empty),
         Self::KeyboardStoredMacro(StoredMacroState::Saved),
         Self::KeyboardStoredMacro(StoredMacroState::Press),
@@ -501,6 +511,8 @@ impl SampleState {
             Self::KeyboardKeysFnLock => "keyboard-keys-fn-lock",
             Self::KeyboardKeysReset => "keyboard-keys-reset",
             Self::KeyboardKeysHeld => "keyboard-keys-held",
+            Self::KeyboardKeyTest => "keyboard-key-test",
+            Self::KeyboardKeyTestOver => "keyboard-key-test-over",
             Self::KeyboardStoredMacro(state) => state.name(),
             Self::HeadsetBackup(BackupSample::Failed) => "headset-backup-failed",
             Self::HeadsetBackup(_) => "headset-backup-differs",
@@ -695,15 +707,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardLightNotFound => {
             return vec![keyboard_with_light("on wave 100 3 right rainbow")];
         }
-        SampleState::KeyboardLightColor => {
-            return vec![keyboard_with_light("on tilt 75 4 right 9933ff")];
-        }
-        SampleState::KeyboardLightUnknown => {
-            return vec![keyboard_with_light("on breathing 100 3 - unknown")];
-        }
-        SampleState::KeyboardLightOff => {
-            return vec![keyboard_with_light("off wave 50 3 right rainbow")];
-        }
+        SampleState::KeyboardLightColor
+        | SampleState::KeyboardLightUnknown
+        | SampleState::KeyboardLightOff => return vec![keyboard_with_light(light_in(state))],
         SampleState::KeyboardLightKeys
         | SampleState::KeyboardLightKeysPicked
         | SampleState::KeyboardLightKeysBlend => {
@@ -728,7 +734,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardKeysFn
         | SampleState::KeyboardKeysFnLock
         | SampleState::KeyboardKeysReset
-        | SampleState::KeyboardKeysHeld => return vec![keyboard_with_stored_keys()],
+        | SampleState::KeyboardKeysHeld
+        | SampleState::KeyboardKeyTest
+        | SampleState::KeyboardKeyTestOver => return vec![keyboard_with_stored_keys()],
         SampleState::KeyboardKeysFnKey => return vec![keyboard_with_own_shortcut()],
         SampleState::KeyboardStoredMacro(state) => return vec![stored_macros::keyboard(state)],
         SampleState::HeadsetBackup(sample) => return vec![backups::headset(sample)],
@@ -736,6 +744,15 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::Bar(sample) => return bar::devices(sample),
     }
     vec![mouse]
+}
+
+/// Returns the stored light of `state` with a color of its own, an unknown one, or off.
+const fn light_in(state: SampleState) -> &'static str {
+    match state {
+        SampleState::KeyboardLightColor => "on tilt 75 4 right 9933ff",
+        SampleState::KeyboardLightUnknown => "on breathing 100 3 - unknown",
+        _ => "off wave 50 3 right rainbow",
+    }
 }
 
 /// Returns `device` while it is not connected.
@@ -832,6 +849,7 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
         SampleState::StartBlocked => blocked_start_steps(),
         SampleState::MouseButtonsLeftOut => vec![Msg::ButtonsLeftOut(sample_mouse().key, true)],
         SampleState::Failure => vec![failed_change()],
+        SampleState::KeyboardKeyTest | SampleState::KeyboardKeyTestOver => key_test_steps(state),
         SampleState::KeyboardInUse => vec![
             Msg::ChangeControl(keyboard().key, ControlChange::Enabled(true)),
             Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
@@ -1164,6 +1182,54 @@ fn keys_steps(layer: KeyLayer, picked: Option<PartId>) -> Vec<Msg> {
     ];
     let picked = picked.and_then(|part| pick_on(layout, part));
     steps.into_iter().chain(picked).collect()
+}
+
+/// Returns the steps through a test of the keys of the wireless keyboard, to its middle or its
+/// end, as `state` has it. Two keys type twice. In the middle one is held, at the end two were
+/// not pressed.
+fn key_test_steps(state: SampleState) -> Vec<Msg> {
+    const FROM_A_TO_F12: std::ops::RangeInclusive<u8> = 4..=69;
+    const NEVER_PRESSED: [PartId; 2] = [PartId(64), PartId(93)];
+    const DOUBLES: [(PartId, usize); 2] = [(PartId(8), 2), (PartId(44), 1)];
+    /// One for all, so that the same state is made twice alike.
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+    let is_over = state == SampleState::KeyboardKeyTestOver;
+    let mut steps = vec![
+        Msg::SelectTab(KEYS_TAB),
+        Msg::WindowVisible(true),
+        Msg::WindowFocused(true),
+        Msg::KeyTest(KeyTestMsg::Start),
+    ];
+    let mut at = *START;
+    let mut send = |key, change, after| {
+        at += after;
+        steps.push(Msg::KeyTest(KeyTestMsg::Key(RawKey { key, change, at })));
+    };
+    let held = Duration::from_millis(100);
+    for part in key_parts(&mygearpanel_devices::ALU104_LAYOUT) {
+        let is_pressed = if is_over {
+            !NEVER_PRESSED.contains(&part.id)
+        } else {
+            FROM_A_TO_F12.contains(&part.id.0)
+        };
+        let Some(key) = scan_code_of(part).filter(|_| is_pressed) else {
+            continue;
+        };
+        let doubles = DOUBLES.iter().find(|(double, _)| *double == part.id);
+        send(key, RawKeyChange::Down, 2 * TOO_SOON);
+        for _ in 0..doubles.map_or(0, |(_, count)| *count) {
+            send(key, RawKeyChange::Up, held);
+            send(key, RawKeyChange::Down, TOO_SOON);
+        }
+        if is_over || part.id != KEY_W {
+            send(key, RawKeyChange::Up, held);
+        }
+    }
+    if is_over {
+        steps.push(Msg::KeyTest(KeyTestMsg::Stop));
+    }
+    steps
 }
 
 /// Returns the message that picks `part` on the drawing of the K100.

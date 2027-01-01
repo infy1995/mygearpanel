@@ -118,6 +118,28 @@ pub(crate) const PL: Strings = Strings {
     debounce_help: "Zużyty przełącznik może zgłosić jedno naciśnięcie dwa razy. Wyższy poziom ma \
                     to odfiltrować, ale klawisze mogą reagować odrobinę później. Poziomy ustalił \
                     producent; przy krótkich naciśnięciach nie udało się zmierzyć różnicy.",
+    key_test: "Test klawiszy",
+    key_test_hint: "Znajdź klawisz, który nie działa albo pisze podwójnie.",
+    start_key_test: "Zacznij test",
+    end_key_test: "Zakończ",
+    key_test_how: "Naciśnij każdy klawisz kilka razy. Przytrzymaj Esc 2 sekundy i puść, aby zakończyć.",
+    key_test_paused: "Przerwa: kliknij to okno, żeby wrócić do testu.",
+    tested_keys,
+    double_presses,
+    no_double_presses: "Podwójne naciśnięcia: brak",
+    no_key_typed_twice: "W tym teście żaden klawisz nie pisał podwójnie.",
+    no_press_seen,
+    more_keys,
+    key_tested: "sprawdzony",
+    key_typed_twice: "podwójne naciśnięcie",
+    key_cannot_be_tested: "nie da się sprawdzić",
+    key_test_dimmed,
+    key_test_help: "Naciskaj spokojnie, po jednym klawiszu. Jedno podwójne naciśnięcie może \
+                    wynikać z bardzo szybkiego stukania: sprawdź ten klawisz jeszcze raz. Klawisze \
+                    innej klawiatury też się liczą.\nKlawisze głośności dalej zmieniają głośność, a klawisz \
+                    Windows może otworzyć Start. Gdy jest zablokowany, jego naciśnięcia nie \
+                    widać.\nNic nie jest zapisywane.",
+    key_test_debounce_help: "Jeśli klawisz pisze podwójnie, może pomóc wyższy poziom filtra drgań.",
     backup: "Kopia ustawień",
     backup_help: "MyGearPanel zapisuje ustawienia urządzenia, zanim zmieni je pierwszy raz, i nigdy nie nadpisuje tego pliku. Tutaj można je przywrócić.",
     backup_help_macros: "Kopia nie zawiera makr.",
@@ -1128,6 +1150,29 @@ fn charge_notice_at(percent: u8) -> String {
 
 fn charged_line(name: &str) -> String {
     format!("{name}: naładowano")
+}
+
+fn tested_keys(tested: usize, all: usize) -> String {
+    format!("Sprawdzone: {tested} z {all}")
+}
+
+fn double_presses(keys: &str) -> String {
+    format!("Podwójne naciśnięcia: {keys}")
+}
+
+fn no_press_seen(keys: &str) -> String {
+    format!("Bez reakcji: {keys}")
+}
+
+fn more_keys(count: usize) -> String {
+    format!("i {count} więcej")
+}
+
+fn key_test_dimmed(keys: &str) -> String {
+    format!(
+        "Przygaszonych klawiszy nie da się sprawdzić: {keys}. Zmienionemu \
+         klawiszowi ustaw najpierw „Domyślnie”."
+    )
 }
 
 fn macro_more_keys(count: usize) -> String {

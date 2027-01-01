@@ -70,7 +70,7 @@ fn drawing_beside_other_settings_takes_no_picks_and_is_no_stop() {
         // Not controlled: the keys and the tab "Device".
         (SampleState::Keyboard, &[1, 2][..]),
         (SampleState::KeyboardControlled, &[2]),
-        (SampleState::KeyboardOneColor, &[0, 1, 2]),
+        (SampleState::KeyboardOneColor, &[0, 1, 2, 3]),
         // Pairs, the battery and the tab "Device".
         (SampleState::KeyboardLight, &[2, 3, 4]),
     ] {

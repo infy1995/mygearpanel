@@ -3348,6 +3348,7 @@ fn wireless_keyboard_has_five_tabs_and_says_how_full_its_battery_is() {
 #[test]
 fn wireless_keyboard_without_a_light_starts_with_its_battery() {
     let mut keyboard = devices_in(SampleState::KeyboardWireless).remove(0);
+    keyboard.layout = None;
     keyboard.capabilities.lighting = None;
     keyboard.capabilities.key_pairs = None;
     keyboard.capabilities.stored_keys = None;
@@ -3510,14 +3511,14 @@ fn keyboard_of_one_color_is_drawn_in_it_and_nothing_on_it_can_be_picked() {
     let named = app.texts().into_iter().filter(|text| text == "OLED");
     assert_eq!(named.count(), 1);
     assert_eq!(app.clickables("W"), []);
-    // The three tabs, the desk, the device and Settings, two modes, the field and the strip of
+    // The four tabs, the desk, the device and Settings, two modes, the field and the strip of
     // the color, its code and parts, nine ready colors, the brightness with a field
     // and the explanation: the drawing is no stop.
     let stops = app.program.root().clickable_ids().len();
-    assert_eq!(stops, 6 + 2 + 2 + 4 + 9 + 2 + 1);
+    assert_eq!(stops, 7 + 2 + 2 + 4 + 9 + 2 + 1);
 
     // Only what this keyboard has.
-    let absent = [strings.keys, strings.profile, strings.effect, "WASD"];
+    let absent = [strings.profile, strings.effect, "WASD"];
     assert!(absent.iter().all(|text| !app.shows(text)));
 
     let green = RgbColor::new(0x00, 0xFF, 0x00);
@@ -4669,7 +4670,7 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     assert!(app.shows(strings.take_control));
     assert!(app.shows(strings.lighting_onboard));
     assert!(app.shows(strings.lighting_static));
-    assert!(!app.shows(strings.keys));
+    assert!(app.shows(strings.keys), "for their test");
     assert!(app.shows(strings.display));
     assert!(app.shows(strings.device));
     // "The keyboard controls itself." appears only once (in the take-over group).

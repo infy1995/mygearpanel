@@ -798,6 +798,8 @@ pub enum HelpTopic {
     SnapTap,
     /// How a keyboard filters double presses.
     Debounce,
+    /// The test of the keys of a keyboard.
+    KeyTest,
     /// What the backup of a device is.
     Backup,
     /// Picking keys on the drawing of a keyboard.
@@ -3532,7 +3534,11 @@ fn device_item(model: &Model, index: usize, device: &DeviceSummary) -> Element<M
     let item = Element::from(item).told_value(told_state_lines(model, index));
     // Two devices can have the same name.
     let item = item.key(&device.ids);
-    if is_selected {
+    // A page keeps one element in view. That is another one while a key is chosen on the drawing
+    // and while the result of a test is new.
+    let has_result = model.key_test.as_ref();
+    let has_result = has_result.is_some_and(KeyTest::has_new_result);
+    if is_selected && !model.key_editor.is_choosing() && !has_result {
         item.kept_in_view()
     } else {
         item
@@ -3579,7 +3585,8 @@ fn beside_bar(model: &Model, page: Element<Msg>) -> Element<Msg> {
 }
 
 /// Returns what the page shows: the page and, on that of a device, the device, its open tab
-/// and there the picked key and its layer. Something else opens at its top.
+/// and there the picked key and its layer, or the test of the keys or its result. Something
+/// else opens at its top.
 pub(crate) fn shown_on_page(model: &Model) -> impl Hash + use<> {
     let is_device = model.page == Page::Main;
     let view = model.device_views.get(model.selected_device);
@@ -3587,7 +3594,8 @@ pub(crate) fn shown_on_page(model: &Model) -> impl Hash + use<> {
     let tab = open_tab(model).filter(|_| is_device);
     let editor = &model.key_editor;
     let key = (tab == Some(DeviceTab::Keys)).then(|| (editor.layer(), editor.part()));
-    (model.page, device, tab, key)
+    let test = model.key_test.as_ref().map(KeyTest::is_over);
+    (model.page, device, tab, key, test)
 }
 
 /// Returns the messages about the running applications of vendors that concern the selected
@@ -7007,10 +7015,10 @@ mod tests {
             ..lights_alone
         };
 
-        assert_eq!(tabs_with(None), [DeviceTab::Device]);
+        assert_eq!(tabs_with(None), [DeviceTab::Keys, DeviceTab::Device]);
         assert_eq!(
             tabs_with(Some(lights_alone)),
-            [DeviceTab::Lighting, DeviceTab::Device]
+            [DeviceTab::Lighting, DeviceTab::Keys, DeviceTab::Device]
         );
         assert_eq!(
             tabs_with(Some(with_keys)),

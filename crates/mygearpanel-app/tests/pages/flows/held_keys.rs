@@ -48,10 +48,12 @@ fn has_drawing(app: &TestApp) -> bool {
 #[test]
 fn held_key_is_down_on_every_drawing_of_a_keyboard() {
     let mut drawings = 0;
-    // While a macro is recorded, the keys go to that alone.
+    // While a macro is recorded or the keys are tested, they go to that alone.
     let is_recording = SampleState::KeyboardStoredMacro(StoredMacroState::Recording);
     let states = SampleState::ALL.into_iter();
-    for state in states.filter(|state| *state != is_recording) {
+    for state in
+        states.filter(|state| ![is_recording, SampleState::KeyboardKeyTest].contains(state))
+    {
         for tab in 0..6 {
             let mut app = app_in(state);
             if !app.can_send(&Msg::SelectTab(tab)) {
