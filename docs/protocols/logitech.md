@@ -340,7 +340,7 @@ index [S2][S4]:
   "Report rate getter after a set".
 - See "Open questions" for the connection-type parameter.
 
-### Onboard profiles (0x8100), mode only
+### Onboard profiles (0x8100)
 
 - **getOnboardMode** (function 2): reply `[0]` = mode, 1 = onboard (the
   mouse uses its stored profiles), 2 = host (the mouse takes settings from
@@ -350,8 +350,44 @@ index [S2][S4]:
   [capture](captures/logitech-pro-x-superlight-2.md), "Set functions": after G HUB was closed the mouse
   was in onboard mode (1); set 2 was answered with zero parameters and
   every later read gave 2.
-- Never used by MyGearPanel: functions 5..8 (profile memory read and write)
-  and every other function of this feature.
+- **Description of the memory** (function 0): reply `[1]` = format of the profiles, `[3]` =
+  number of profiles, `[7..9]` = size of a sector in bytes (big endian) [S9]. This mouse
+  answers format 7, 5 profiles and 255 bytes.
+- **Active profile** (function 4): reply `[0..2]` = its sector (big endian): `00 01` in
+  onboard mode, `00 00` in host mode [S9]. No other answer was recorded; that 2 to 5 mean the
+  profiles in those sectors is inferred from the directory.
+- **Current DPI slot** (function 11): reply `[0]` = slot, from 0. G HUB reads it in onboard
+  mode, and the answer was always 0 [S9]. That it is the slot in use comes from other
+  projects [S2][S3] and is not proven yet on this mouse.
+- **Read the memory** (function 5): request `[0..2]` = sector, `[2..4]` = offset (both big
+  endian); reply = 16 bytes from there. The last offset is the size of the sector less 16
+  (239) [S9]. The reply does not name its offset, so a late one can be taken for
+  another part: check the checksum.
+- **Sectors**: 0 is the directory (4 bytes for each profile: sector, 1 = enabled, `ff`), 1 to
+  5 are the profiles in this order, 0x0101 is the factory profile, without a checksum [S9].
+- **Checksum**: the last two bytes of a sector (big endian), CRC-CCITT (start `FFFF`,
+  polynomial `1021`) of all bytes before them. Right in every sector from 0 to 5 that was
+  recorded [S9].
+- Never used by MyGearPanel: the functions that change the memory or what is in force, 3 (set
+  the active profile), 6, 7 and 8 (write a sector) and 12 (set the DPI slot), and every
+  function that is not named here.
+
+Layout of a profile of format 7. A test profile with other values than the factory one
+confirmed it [S9], except for the left and the right button, which kept their factory values:
+
+| Offset | Meaning |
+| ------ | ------- |
+| `0x00` | index of the report rate over the air, as in 0x8061 |
+| `0x02` | default DPI slot, from 0 |
+| `0x04` | 5 DPI slots of 5 bytes: X, Y (**little endian**), lift-off as in setDpi; X and Y are 0 in a slot that is off |
+| `0x25` | BHOP, ms / 10; `ff` = off |
+| `0x30` | 5 buttons of 4 bytes: left, right, middle, back, forward; `80 01 00` and `01`, `02`, `04`, `08`, `10` from the factory |
+| `0x70` | the same buttons on the second layer (G-Shift) |
+| `0xa0` | name, UTF-16 little endian, 24 characters |
+| `0xfd` | checksum |
+
+`0x01` is probably the report rate over the cable, but it was 1000 Hz in every recording, so
+nothing confirms it.
 
 ### Mode status (0x8090): surface mode and LIGHTFORCE
 
@@ -796,7 +832,8 @@ from it.
   2026-12-19, mouse firmware 32.5.29, receiver firmware 7.2.11: receiver,
   cable, connection notifications and events; 2026-12-20: setDpi,
   setOnboardMode and setRate with G HUB closed; 2026-12-29 and 2026-12-30: 0x8090 and
-  0x80E0 as G HUB uses them, and its reads of the firmware versions.
+  0x80E0 as G HUB uses them, and its reads of the firmware versions and of the
+  profile memory (0x8100), and a test profile that it wrote.
 - [S10] Solaar issue 2631, "add 8000Hz wireless polling rate support",
   <https://github.com/pwr-Solaar/Solaar/issues/2631>.
 - [S11] Solaar issue 2823, "Optical/mechanical button switches support"
