@@ -60,6 +60,7 @@ mod blend;
 mod colors;
 mod debounce;
 mod desk;
+mod dpi_levels;
 mod drawing;
 mod effects_box;
 mod equalizer;
@@ -729,6 +730,12 @@ fn settings_and_back_by_keyboard() {
     assert_eq!(app.effects(), read_twice);
 }
 
+/// Returns what asks the mouse for these levels of the DPI.
+fn sends_levels(text: &str) -> Effect {
+    let levels = text.parse().expect("levels");
+    Effect::ApplySetting(mouse().key, Setting::DpiLevels(levels))
+}
+
 #[test]
 fn dragging_the_dpi_slider_sends_one_setting_on_release() {
     let mut app = app_with_mouse();
@@ -742,9 +749,10 @@ fn dragging_the_dpi_slider_sends_one_setting_on_release() {
     app.release_slider(0, 0.9);
 
     let effects = app.effects();
-    let [Effect::ApplySetting(sent, Setting::Dpi(dpi))] = effects.as_slice() else {
+    let [Effect::ApplySetting(sent, Setting::DpiLevels(levels))] = effects.as_slice() else {
         panic!("expected one DPI setting, got {effects:?}");
     };
+    let (dpi, _) = levels.in_use();
     assert_eq!(*sent, key);
     assert!(dpi.get() > 1600, "{dpi:?}");
     // The page follows the user before the mouse reports back.
@@ -804,11 +812,7 @@ fn arrow_key_on_the_dpi_slider_sends_the_next_value() {
     app.key(Key::Right);
 
     // The mouse has 1600, where the DPI goes in steps of 10.
-    let dpi = Dpi::new(1610).unwrap();
-    assert_eq!(
-        app.effects(),
-        vec![Effect::ApplySetting(mouse().key, Setting::Dpi(dpi))]
-    );
+    assert_eq!(app.effects(), [sends_levels("400 800 [1610] 3200")]);
     assert!(app.shows("1610"));
 }
 
@@ -821,11 +825,7 @@ fn typing_a_dpi_and_enter_sends_it() {
     assert_eq!(app.effects(), Vec::new());
     app.key(Key::Activate);
 
-    let dpi = Dpi::new(800).unwrap();
-    assert_eq!(
-        app.effects(),
-        vec![Effect::ApplySetting(mouse().key, Setting::Dpi(dpi))]
-    );
+    assert_eq!(app.effects(), [sends_levels("400 800 [800] 3200")]);
 }
 
 #[test]
@@ -843,9 +843,10 @@ fn separate_axes_change_one_axis_and_turn_off() {
     app.press_slider(0, 0.2);
     app.release_slider(0, 0.2);
     let effects = app.effects();
-    let [Effect::ApplySetting(sent, Setting::DpiXy { x, y })] = effects.as_slice() else {
+    let [Effect::ApplySetting(sent, Setting::DpiLevels(levels))] = effects.as_slice() else {
         panic!("expected one X and Y setting, got {effects:?}");
     };
+    let (x, y) = levels.in_use();
     assert_eq!(*sent, key);
     assert_eq!(y.get(), 1600);
     assert_ne!(x.get(), 1600);
@@ -854,7 +855,10 @@ fn separate_axes_change_one_axis_and_turn_off() {
     assert_eq!(app.sliders().len(), 1);
     assert_eq!(
         app.effects(),
-        vec![Effect::ApplySetting(key, Setting::Dpi(*x))]
+        [Effect::ApplySetting(
+            key,
+            Setting::DpiLevels(levels.change(x, x))
+        )]
     );
 }
 

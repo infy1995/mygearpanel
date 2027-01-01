@@ -14,13 +14,13 @@ use std::sync::Arc;
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
     ButtonFunction, Capabilities, Connection, ControlCapabilities, DebounceLevel, DeviceInfo,
-    DeviceKind, DeviceParts, Dpi, DpiRange, DpiSegment, Equalizer, FirmwarePart, FirmwareVersion,
-    Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors,
-    KeyLayer, KeyPair, KeyPairs, KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level,
-    LiftOff, Lighting, LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness,
-    OledSpec, PairRule, PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, ScrollGuard,
-    Setting, SettingKind, SleepTime, SpareBattery, StoredKeys, StoredWork, SurfaceMode, SwitchMode,
-    WheelFunction,
+    DeviceKind, DeviceParts, Dpi, DpiLevels, DpiRange, DpiSegment, Equalizer, FirmwarePart,
+    FirmwareVersion, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode,
+    HubLight, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyUsage, KeyWork, KeyboardFunction,
+    KeyboardLayout, Level, LiftOff, Lighting, LightingCapabilities, MediaKey, MicPreset, Modifiers,
+    MuteLedBrightness, OledSpec, PairRule, PartId, PartKind, PartLabel, PlayCount, PollingRate,
+    RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, SpareBattery, StoredKeys, StoredWork,
+    SurfaceMode, SwitchMode, WheelFunction,
 };
 use mygearpanel_ui::widget::{MapPick, Picking};
 use mygearpanel_ui::{ScanCode, Typing};
@@ -128,6 +128,9 @@ pub enum SampleState {
     NotConnected,
     /// The sample mouse after its settings were taken over from its memory, but not its buttons.
     MouseButtonsLeftOut,
+    /// The sample mouse with five levels of the DPI that need the widest row, the one in use
+    /// with different axes.
+    MouseLevels,
     /// A mouse, a keyboard and a headset.
     Several,
     /// The same devices after the headset did not take a value.
@@ -287,13 +290,14 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 121] = [
+    pub const ALL: [Self; 122] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
         Self::Charging,
         Self::NotConnected,
         Self::MouseButtonsLeftOut,
+        Self::MouseLevels,
         Self::Several,
         Self::Failure,
         Self::StartBlocked,
@@ -421,6 +425,7 @@ impl SampleState {
             Self::Charging => "charging",
             Self::NotConnected => "not-connected",
             Self::MouseButtonsLeftOut => "mouse-buttons-left-out",
+            Self::MouseLevels => "mouse-levels",
             Self::Several => "several",
             Self::Failure => "failure",
             Self::StartBlocked => "start-blocked",
@@ -516,6 +521,7 @@ pub fn sample_mouse() -> DeviceView {
     let settings = [
         dpi.map(Setting::Dpi),
         dpi.map(|dpi| Setting::DpiXy { x: dpi, y: dpi }),
+        "400 800 [1600] 3200".parse().ok().map(Setting::DpiLevels),
         Some(Setting::PollingRate(PollingRate::Hz2000)),
         Some(Setting::LiftOff(LiftOff::Low)),
         Some(Setting::Surface(SurfaceMode::Auto)),
@@ -566,6 +572,7 @@ pub fn sample_mouse() -> DeviceView {
         supported: vec![
             SettingKind::Dpi,
             SettingKind::DpiXy,
+            SettingKind::DpiLevels,
             SettingKind::PollingRate,
             SettingKind::LiftOff,
             SettingKind::Surface,
@@ -585,6 +592,22 @@ pub fn sample_mouse() -> DeviceView {
             firmware(FirmwarePart::Device, "32.5.29"),
             firmware(FirmwarePart::Receiver, "7.2.11"),
         ],
+    }
+}
+
+/// Gives `mouse` the levels of `text`, and the DPI of the one in use.
+fn set_levels(mouse: &mut DeviceView, text: &str) {
+    let Ok(levels) = text.parse::<DpiLevels>() else {
+        return;
+    };
+    let (x, y) = levels.in_use();
+    for setting in &mut mouse.settings {
+        match setting {
+            Setting::Dpi(dpi) => *dpi = x,
+            Setting::DpiXy { .. } => *setting = Setting::DpiXy { x, y },
+            Setting::DpiLevels(shown) => *shown = levels,
+            _ => {}
+        }
     }
 }
 
@@ -617,6 +640,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::LowBattery => mouse.battery = Battery::new(15, false).ok(),
         SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
         SampleState::NotConnected => mouse.connection = None,
+        SampleState::MouseLevels => set_levels(&mut mouse, "12000 16000 [20000,32000] 32000 44000"),
         SampleState::Several | SampleState::Failure => return vec![mouse, keyboard(), headset()],
         SampleState::Headset => return vec![headset_with_settings()],
         SampleState::HeadsetAttention => return vec![headset_that_needs_attention()],

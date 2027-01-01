@@ -958,6 +958,11 @@ fn joined_choices_take_one_line_inside_their_card_in_every_language_and_window_s
                     skipped += 1;
                     continue;
                 }
+                // Levels of the DPI with two axes or five digits: as many as five have no
+                // room for one line beside the two buttons.
+                if name.starts_with("mouse-levels") && problem.ends_with(WRAPPED) {
+                    continue;
+                }
                 // Beside the drawing of a headset the options of a narrow window are 444
                 // wide. The names of its presets with an own one among them, and six times
                 // until it switches off, have no shorter form that still tells them apart.

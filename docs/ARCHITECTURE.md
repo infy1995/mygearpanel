@@ -357,7 +357,7 @@ word for word. Do not use these names for anything else.
 `dpi` and `dpi_xy` are what is in force and what is sent on a connect; `dpi_levels` is never
 sent. Choosing a level writes all three, and the device gets the level in use as a DPI. If they
 disagree, for example because an older version changed `dpi`, `dpi` and `dpi_xy` win: the level
-in use takes their value when it is shown.
+with their value is shown as the one in use, and if there is none, the level in use takes it.
 
 - **Shared or own**: a setting without a `p<N>` line is shared, and the line without a number,
   the base line, holds for all profiles. An own setting has a `p<N>` line in every profile after

@@ -5,12 +5,10 @@
 //! page is built (`undoable`), so a device that sleeps needs no care here. The colors of
 //! keys have a history of their own ([`selection`](crate::selection)).
 
-use mygearpanel_core::{
-    Dpi, HeadsetSetting, HeadsetSettingKind, ScrollGuard, Setting, SettingKind,
-};
+use mygearpanel_core::{HeadsetSetting, HeadsetSettingKind, ScrollGuard, Setting, SettingKind};
 use mygearpanel_i18n::Strings;
 
-use crate::app::{Model, asked_of_headset};
+use crate::app::{Model, asked_of_headset, shown_dpi_levels};
 use crate::devices::{DeviceFailure, DeviceView};
 use crate::headset_page;
 use crate::mouse_page;
@@ -23,6 +21,8 @@ pub struct SettingUndo {
     device: DeviceKey,
     /// The value that was shown before the first change in a row of this setting.
     before: Setting,
+    /// Whether the next change of this setting is a step of its own.
+    is_over: bool,
 }
 
 impl SettingUndo {
@@ -35,7 +35,7 @@ impl SettingUndo {
 /// Returns the value that `view` can get back with one step, if there is one now: its settings
 /// can be changed, and it shows another value than before the last change.
 pub(crate) fn undoable(model: &Model, view: &DeviceView) -> Option<Setting> {
-    let SettingUndo { device, before } = model.setting_undo?;
+    let SettingUndo { device, before, .. } = model.setting_undo?;
     if device != view.key || !view.can_change() {
         return None;
     }
@@ -46,6 +46,13 @@ pub(crate) fn undoable(model: &Model, view: &DeviceView) -> Option<Setting> {
 /// Returns what the button for the step back to `before` says: the setting and its old value, as
 /// the page of `view` shows it. `None` for a setting without a step back.
 pub(crate) fn back_to(view: &DeviceView, before: Setting, strings: &Strings) -> Option<String> {
+    let before = match before {
+        Setting::DpiLevels(levels) => match levels.in_use() {
+            (x, y) if x == y => Setting::Dpi(x),
+            (x, y) => Setting::DpiXy { x, y },
+        },
+        _ => before,
+    };
     let value = match before {
         Setting::Dpi(dpi) => dpi.to_string(),
         Setting::DpiXy { x, y } => format!("{} / {y}", x.get()),
@@ -84,27 +91,40 @@ pub(crate) fn back_to(view: &DeviceView, before: Setting, strings: &Strings) -> 
 }
 
 /// Keeps what `device` shows now, before it is asked for `setting`. More changes of the same
-/// setting keep the value from before the first one, until one of them brings it back.
+/// setting keep the value from before the first one, until one of them brings it back or
+/// [`end_step`] is called.
 pub(crate) fn note_change(model: &mut Model, device: DeviceKey, setting: Setting) {
     let kind = setting.kind();
-    let setting = match setting {
-        Setting::DpiXy { x, y } => sensitivity(x, y),
-        _ => setting,
-    };
     let mut views = model.device_views.iter();
     let view = views.find(|view| view.key == device);
     let before = view
         .filter(|_| has_undo(kind))
         .and_then(|view| shown(model, view, kind));
     match model.setting_undo {
-        Some(undo) if undo.device == device && is_same(undo.before.kind(), kind) => {
+        Some(undo)
+            if !undo.is_over && undo.device == device && is_same(undo.before.kind(), kind) =>
+        {
             if undo.before == setting {
                 model.setting_undo = None;
             }
         }
         // A click on the chosen value.
         _ if before == Some(setting) => {}
-        _ => model.setting_undo = before.map(|before| SettingUndo { device, before }),
+        _ => {
+            model.setting_undo = before.map(|before| SettingUndo {
+                device,
+                before,
+                is_over: false,
+            });
+        }
+    }
+}
+
+/// Makes the next change a step of its own. A DPI level that is chosen, added or removed, and
+/// axes that are split or joined, would else go back together with what was changed before.
+pub(crate) const fn end_step(model: &mut Model) {
+    if let Some(undo) = &mut model.setting_undo {
+        undo.is_over = true;
     }
 }
 
@@ -125,14 +145,14 @@ pub(crate) const fn has_undo(kind: SettingKind) -> bool {
     match kind {
         SettingKind::Dpi
         | SettingKind::DpiXy
+        | SettingKind::DpiLevels
         | SettingKind::LiftOff
         | SettingKind::Surface
         | SettingKind::Switches
         | SettingKind::ScrollGuard
         | SettingKind::Sleep
         | SettingKind::Debounce => true,
-        SettingKind::DpiLevels
-        | SettingKind::PollingRate
+        SettingKind::PollingRate
         | SettingKind::Lighting
         | SettingKind::Brightness
         | SettingKind::StoredLight => false,
@@ -160,16 +180,26 @@ pub(crate) const fn has_undo(kind: SettingKind) -> bool {
     }
 }
 
-/// Tells whether `one` and `other` are the same setting: one sensitivity for both axes and one
-/// for each are.
+/// Tells whether `kind` is a sensitivity: for both axes, for each, or all levels. The page
+/// shows and changes only whole levels.
+const fn is_dpi(kind: SettingKind) -> bool {
+    matches!(
+        kind,
+        SettingKind::Dpi | SettingKind::DpiXy | SettingKind::DpiLevels
+    )
+}
+
+/// Tells whether `one` and `other` are the same setting: all sensitivities are.
 fn is_same(one: SettingKind, other: SettingKind) -> bool {
-    let is_dpi = |kind| matches!(kind, SettingKind::Dpi | SettingKind::DpiXy);
     one == other || (is_dpi(one) && is_dpi(other))
 }
 
 /// Returns the value of the setting `kind` that the page of `view` shows: the one asked for and
 /// not answered yet, else the reported one.
 fn shown(model: &Model, view: &DeviceView, kind: SettingKind) -> Option<Setting> {
+    if is_dpi(kind) {
+        return shown_dpi_levels(model, view).map(Setting::DpiLevels);
+    }
     asked(model, view.key, kind).or_else(|| reported(view, kind))
 }
 
@@ -181,11 +211,6 @@ fn asked(model: &Model, device: DeviceKey, kind: SettingKind) -> Option<Setting>
         found.map(|&(_, value)| value)
     }
     match kind {
-        SettingKind::Dpi | SettingKind::DpiXy => {
-            let mut pending = model.pending_dpi.iter();
-            let found = pending.find(|(key, ..)| *key == device);
-            found.map(|&(_, x, y)| sensitivity(x, y))
-        }
         SettingKind::ScrollGuard => {
             of(&model.pending_scroll_guard, device).map(Setting::ScrollGuard)
         }
@@ -202,9 +227,6 @@ fn asked(model: &Model, device: DeviceKey, kind: SettingKind) -> Option<Setting>
 /// Returns the value of the setting `kind` that `view` has, as its page shows it.
 fn reported(view: &DeviceView, kind: SettingKind) -> Option<Setting> {
     match kind {
-        SettingKind::Dpi | SettingKind::DpiXy => {
-            mouse_page::dpi_xy(view).map(|(x, y)| sensitivity(x, y))
-        }
         // The mouse cannot tell it, so without a saved one it is shown off.
         SettingKind::ScrollGuard => Some(Setting::ScrollGuard(
             mouse_page::scroll_guard(view).unwrap_or(ScrollGuard::OFF),
@@ -213,26 +235,17 @@ fn reported(view: &DeviceView, kind: SettingKind) -> Option<Setting> {
     }
 }
 
-/// Returns the setting for the sensitivities `x` and `y`.
-fn sensitivity(x: Dpi, y: Dpi) -> Setting {
-    if x == y {
-        Setting::Dpi(x)
-    } else {
-        Setting::DpiXy { x, y }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use mygearpanel_core::{
-        AutoShutOff, Band, Brightness, DebounceLevel, Equalizer, Gain, GamePreset, HeadsetSetting,
-        HubLight, Level, LiftOff, Lighting, MicPreset, PollingRate, SleepTime, StoredLight,
-        SurfaceMode, SwitchMode, WheelFunction,
+        AutoShutOff, Band, Brightness, DebounceLevel, Dpi, DpiLevels, Equalizer, Gain, GamePreset,
+        HeadsetSetting, HubLight, Level, LiftOff, Lighting, MicPreset, PollingRate, SleepTime,
+        StoredLight, SurfaceMode, SwitchMode, WheelFunction,
     };
     use mygearpanel_i18n::Language;
 
     use super::*;
-    use crate::app::{DpiAxis, Effect, Msg, Page, update};
+    use crate::app::{DpiAxis, Effect, LevelChange, Msg, Page, update};
     use crate::devices::{FailedAction, FailureReason};
     use crate::profiles::ProfileMsg;
     use crate::sample::{SampleState, devices_in, sample_mouse};
@@ -247,25 +260,32 @@ mod tests {
         Dpi::new(value).unwrap()
     }
 
+    /// Returns the levels of the sample mouse with `x` and `y` for the one in use.
+    fn at(x: u32, y: u32) -> Setting {
+        let levels: DpiLevels = "400 800 [1600] 3200".parse().unwrap();
+        Setting::DpiLevels(levels.change(dpi(x), dpi(y)))
+    }
+
+    /// Returns the levels that a mouse was asked for.
+    fn pending(model: &Model) -> Vec<Setting> {
+        let pending = model.pending_dpi.iter();
+        pending.map(|&(_, it)| Setting::DpiLevels(it)).collect()
+    }
+
     fn monitoring(percent: u8) -> Setting {
         Setting::Headset(HeadsetSetting::MicMonitoring(Level::new(percent).unwrap()))
     }
 
     /// Returns `view` after it took `setting`.
     fn with(mut view: DeviceView, setting: Setting) -> DeviceView {
-        let (x, y) = match setting {
-            Setting::Dpi(dpi) => (dpi, dpi),
-            Setting::DpiXy { x, y } => (x, y),
-            _ => {
-                view.settings.retain(|it| it.kind() != setting.kind());
-                view.settings.push(setting);
-                return view;
-            }
-        };
-        let is_dpi = |it: &Setting| matches!(it, Setting::Dpi(_) | Setting::DpiXy { .. });
-        view.settings.retain(|it| !is_dpi(it));
         view.settings
-            .extend([Setting::Dpi(x), Setting::DpiXy { x, y }]);
+            .retain(|it| !is_same(it.kind(), setting.kind()));
+        view.settings.push(setting);
+        if let Setting::DpiLevels(levels) = setting {
+            let (x, y) = levels.in_use();
+            view.settings
+                .extend([Setting::Dpi(x), Setting::DpiXy { x, y }]);
+        }
         view
     }
 
@@ -313,18 +333,18 @@ mod tests {
         let mut model = model_with(vec![sample_mouse()]);
         let key = model.device_views[0].key;
         set_dpi(&mut model, DpiAxis::Both, 800);
-        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
-        take(&mut model, Setting::Dpi(dpi(800)));
-        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        assert_eq!(offered(&model), Some(at(1600, 1600)));
+        take(&mut model, at(800, 800));
+        assert_eq!(offered(&model), Some(at(1600, 1600)));
         set_dpi(&mut model, DpiAxis::Both, 3200);
-        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
-        take(&mut model, Setting::Dpi(dpi(3200)));
+        assert_eq!(offered(&model), Some(at(1600, 1600)));
+        take(&mut model, at(3200, 3200));
 
         let effect = undo(&mut model);
 
-        let first = Setting::Dpi(dpi(1600));
+        let first = at(1600, 1600);
         assert_eq!(effect, Effect::ApplySetting(key, first));
-        assert_eq!(model.pending_dpi, [(key, dpi(1600), dpi(1600))]);
+        assert_eq!(pending(&model), [at(1600, 1600)]);
         take(&mut model, first);
         assert_eq!(offered(&model), None);
         assert_eq!(undo(&mut model), Effect::None, "there is one step");
@@ -338,11 +358,11 @@ mod tests {
 
         let effect = undo(&mut model);
 
-        let first = Setting::Dpi(dpi(1600));
+        let first = at(1600, 1600);
         assert_eq!(effect, Effect::ApplySetting(key, first));
         // The change that waited is answered first.
-        take(&mut model, Setting::Dpi(dpi(800)));
-        assert_eq!(model.pending_dpi, [(key, dpi(1600), dpi(1600))]);
+        take(&mut model, at(800, 800));
+        assert_eq!(pending(&model), [at(1600, 1600)]);
         assert_eq!(offered(&model), None);
         take(&mut model, first);
         assert_eq!(offered(&model), None);
@@ -360,47 +380,146 @@ mod tests {
         ] {
             set_dpi(&mut model, axis, value);
         }
-        take(&mut model, Setting::Dpi(dpi(1600)));
+        take(&mut model, at(1600, 1600));
 
         // Changed on the mouse itself.
-        take(&mut model, Setting::Dpi(dpi(3200)));
+        take(&mut model, at(3200, 3200));
         assert_eq!(offered(&model), None);
 
         set_dpi(&mut model, DpiAxis::Both, 400);
-        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(3200))));
+        assert_eq!(offered(&model), Some(at(3200, 3200)));
     }
 
     #[test]
     fn different_axes_come_back_as_both() {
-        let axes = Setting::DpiXy {
-            x: dpi(1600),
-            y: dpi(800),
-        };
+        let axes = at(1600, 800);
         let mut model = model_with(vec![with(sample_mouse(), axes)]);
         let key = model.device_views[0].key;
         set_dpi(&mut model, DpiAxis::X, 400);
-        let other = Setting::DpiXy {
-            x: dpi(400),
-            y: dpi(800),
-        };
+        let other = at(400, 800);
         take(&mut model, other);
-        // One slider for both axes is a change of the same setting.
-        update(&mut model, Msg::SetSeparateXy(key, false));
-        take(&mut model, Setting::Dpi(dpi(400)));
-
+        // The other axis is a change of the same setting.
+        set_dpi(&mut model, DpiAxis::Y, 900);
+        take(&mut model, at(400, 900));
         assert_eq!(undo(&mut model), Effect::ApplySetting(key, axes));
 
-        let equal = Setting::Dpi(dpi(1600));
+        let equal = at(1600, 1600);
         let mut model = model_with(vec![sample_mouse()]);
         set_dpi(&mut model, DpiAxis::X, 400);
-        take(
-            &mut model,
-            Setting::DpiXy {
-                x: dpi(400),
-                y: dpi(1600),
-            },
-        );
+        take(&mut model, at(400, 1600));
         assert_eq!(undo(&mut model), Effect::ApplySetting(key, equal));
+    }
+
+    fn change_level(model: &mut Model, change: LevelChange) -> Effect {
+        let key = model.device_views[0].key;
+        update(model, Msg::DpiLevel(key, change))
+    }
+
+    fn levels(text: &str) -> Setting {
+        Setting::DpiLevels(text.parse().unwrap())
+    }
+
+    #[test]
+    fn undo_of_a_chosen_level_changes_no_level() {
+        // Also where the user never changed a level, so none is saved.
+        let mut never_changed = sample_mouse();
+        never_changed
+            .settings
+            .retain(|it| it.kind() != SettingKind::DpiLevels);
+        for mouse in [sample_mouse(), never_changed] {
+            let mut model = model_with(vec![mouse]);
+            let key = model.device_views[0].key;
+            change_level(&mut model, LevelChange::Choose(0));
+            take(&mut model, levels("[400] 800 1600 3200"));
+            let back = levels("400 800 [1600] 3200");
+            assert_eq!(offered(&model), Some(back));
+
+            assert_eq!(undo(&mut model), Effect::ApplySetting(key, back));
+            take(&mut model, back);
+            assert_eq!(offered(&model), None);
+        }
+    }
+
+    #[test]
+    fn undo_takes_back_only_the_last_change_of_the_levels() {
+        let mut model = model_with(vec![sample_mouse()]);
+        let key = model.device_views[0].key;
+        // Level 800, a new one, 400, then 3200.
+        for (asked, then, back) in [
+            (
+                LevelChange::Choose(1),
+                "400 [800] 1600 3200",
+                "400 800 [1600] 3200",
+            ),
+            (
+                LevelChange::Add,
+                "400 800 [1200] 1600 3200",
+                "400 [800] 1600 3200",
+            ),
+            (
+                LevelChange::Choose(0),
+                "[400] 800 1200 1600 3200",
+                "400 800 [1200] 1600 3200",
+            ),
+            (
+                LevelChange::Choose(4),
+                "400 800 1200 1600 [3200]",
+                "[400] 800 1200 1600 3200",
+            ),
+        ] {
+            change_level(&mut model, asked);
+            take(&mut model, levels(then));
+            assert_eq!(offered(&model), Some(levels(back)), "{asked:?}");
+        }
+
+        let back = levels("[400] 800 1200 1600 3200");
+        assert_eq!(undo(&mut model), Effect::ApplySetting(key, back));
+    }
+
+    #[test]
+    fn slider_after_a_level_or_the_switch_starts_a_step_of_its_own() {
+        let mut model = model_with(vec![sample_mouse()]);
+        let key = model.device_views[0].key;
+        change_level(&mut model, LevelChange::Choose(1));
+        set_dpi(&mut model, DpiAxis::Both, 900);
+        set_dpi(&mut model, DpiAxis::Both, 1000);
+        assert_eq!(offered(&model), Some(levels("400 [800] 1600 3200")));
+
+        update(&mut model, Msg::SetSeparateXy(key, true));
+        set_dpi(&mut model, DpiAxis::X, 1100);
+        set_dpi(&mut model, DpiAxis::Y, 1200);
+        assert_eq!(offered(&model), Some(levels("400 [1000] 1600 3200")));
+
+        update(&mut model, Msg::SetSeparateXy(key, false));
+        assert_eq!(offered(&model), Some(levels("400 [1100,1200] 1600 3200")));
+        set_dpi(&mut model, DpiAxis::Both, 1300);
+        assert_eq!(offered(&model), Some(levels("400 [1100] 1600 3200")));
+    }
+
+    #[test]
+    fn joining_equal_axes_ends_the_step() {
+        let mut model = model_with(vec![sample_mouse()]);
+        let key = model.device_views[0].key;
+        update(&mut model, Msg::SetSeparateXy(key, true));
+        set_dpi(&mut model, DpiAxis::X, 1100);
+        set_dpi(&mut model, DpiAxis::Y, 1100);
+
+        let joined = update(&mut model, Msg::SetSeparateXy(key, false));
+        assert_eq!(joined, Effect::None);
+        set_dpi(&mut model, DpiAxis::Both, 1200);
+
+        assert_eq!(offered(&model), Some(at(1100, 1100)));
+    }
+
+    #[test]
+    fn undo_brings_a_removed_level_back() {
+        let mut model = model_with(vec![sample_mouse()]);
+        let key = model.device_views[0].key;
+        change_level(&mut model, LevelChange::Remove);
+        take(&mut model, levels("400 [800] 3200"));
+
+        let back = levels("400 800 [1600] 3200");
+        assert_eq!(undo(&mut model), Effect::ApplySetting(key, back));
     }
 
     #[test]
@@ -409,13 +528,13 @@ mod tests {
         let before = model.device_views.clone();
         set_dpi(&mut model, DpiAxis::Both, 800);
         update(&mut model, Msg::DevicesChanged(before));
-        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        assert_eq!(offered(&model), Some(at(1600, 1600)));
         // The second change starts from what is shown, not from the old report.
         set_dpi(&mut model, DpiAxis::Both, 3200);
-        take(&mut model, Setting::Dpi(dpi(800)));
-        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
-        take(&mut model, Setting::Dpi(dpi(3200)));
-        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        take(&mut model, at(800, 800));
+        assert_eq!(offered(&model), Some(at(1600, 1600)));
+        take(&mut model, at(3200, 3200));
+        assert_eq!(offered(&model), Some(at(1600, 1600)));
 
         // The same for a choice, which the page shows only once it is reported.
         let mut model = model_with(vec![sample_mouse()]);
@@ -468,10 +587,10 @@ mod tests {
         update(&mut model, failed);
         assert_eq!(offered(&model), None);
 
-        for kind in [SettingKind::Dpi, SettingKind::DpiXy] {
+        for kind in [SettingKind::Dpi, SettingKind::DpiXy, SettingKind::DpiLevels] {
             let mut model = model_with(vec![sample_mouse()]);
             set_dpi(&mut model, DpiAxis::Both, 800);
-            take(&mut model, Setting::Dpi(dpi(800)));
+            take(&mut model, at(800, 800));
             let failed = refused(&model, kind);
             update(&mut model, failed);
             assert_eq!(offered(&model), None, "{kind:?}");
@@ -480,11 +599,11 @@ mod tests {
         // A refused step back leaves the new value, and nothing to take back.
         let mut model = model_with(vec![sample_mouse()]);
         set_dpi(&mut model, DpiAxis::Both, 800);
-        take(&mut model, Setting::Dpi(dpi(800)));
+        take(&mut model, at(800, 800));
         undo(&mut model);
         let failed = refused(&model, SettingKind::Dpi);
         update(&mut model, failed);
-        assert_eq!(model.pending_dpi, []);
+        assert_eq!(pending(&model), []);
         assert_eq!(model.failures.len(), 1);
         assert_eq!(offered(&model), None);
     }
@@ -651,6 +770,11 @@ mod tests {
             ),
             (
                 axes,
+                "czułość X/Y, 1600 / 800 DPI",
+                "X/Y sensitivity, 1600 / 800 DPI",
+            ),
+            (
+                levels("400 [1600,800] 3200"),
                 "czułość X/Y, 1600 / 800 DPI",
                 "X/Y sensitivity, 1600 / 800 DPI",
             ),

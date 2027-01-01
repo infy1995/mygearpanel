@@ -24,6 +24,7 @@ use crate::widget::ring::{paint_gap, paint_outer_ring};
 #[derive(Debug, Clone)]
 pub struct Choices<Msg> {
     options: Vec<(String, Msg)>,
+    told: Vec<String>,
     samples: Vec<Vec<Vec<Color>>>,
     are_samples_alone: bool,
     selected: usize,
@@ -38,6 +39,7 @@ impl<Msg> Choices<Msg> {
     pub fn new(options: impl IntoIterator<Item = (String, Msg)>, selected: usize) -> Self {
         Self {
             options: options.into_iter().collect(),
+            told: Vec::new(),
             samples: Vec::new(),
             are_samples_alone: false,
             selected,
@@ -51,6 +53,14 @@ impl<Msg> Choices<Msg> {
     #[must_use]
     pub const fn once_per_press(mut self) -> Self {
         self.once_per_press = true;
+        self
+    }
+
+    /// Returns the choices with a name for a screen reader in place of each label, one for each
+    /// option in its order.
+    #[must_use]
+    pub fn told(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.told = names.into_iter().collect();
         self
     }
 
@@ -88,12 +98,21 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
         let mut samples = choices.samples;
         let is_joined = samples.is_empty();
         let are_samples_alone = choices.are_samples_alone;
+        let labels: Vec<String> = choices.options.iter().map(|it| it.0.clone()).collect();
+        let mut told = choices.told.into_iter();
         let buttons = choices
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (label, msg))| {
                 let joined = is_joined.then(Joined::default);
+                // Equal labels are buttons of their own, told with a number.
+                let before = labels[..index].iter().filter(|it| **it == label).count();
+                let mut name = told.next();
+                if before > 0 {
+                    let equal = name.as_ref().unwrap_or(&label);
+                    name = Some(format!("{equal} ({})", before + 1));
+                }
                 let key = label.clone();
                 let hint = are_samples_alone.then(|| label.clone());
                 let button = Self::leaf(Choice {
@@ -110,6 +129,15 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                     kind: Kind::Choice,
                 })
                 .key(key);
+                let button = if before > 0 {
+                    button.key((&labels[index], before))
+                } else {
+                    button
+                };
+                let button = match name {
+                    Some(name) => button.told(name),
+                    None => button,
+                };
                 let button = if once_per_press {
                     button.once_per_press()
                 } else {
@@ -490,7 +518,10 @@ impl Draw for Choice {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+    use crate::Program;
     use crate::canvas::{BlendWay, DrawCall, FontWeight, RecordingCanvas};
     use crate::geometry::Point;
     use crate::widget::test_support::{Look, Touch, assert_looks, look, message_at, render};
@@ -538,6 +569,24 @@ mod tests {
             _ => None,
         });
         fills.next().unwrap()
+    }
+
+    #[test]
+    fn equal_labels_are_two_buttons() {
+        let view = |_: &usize| {
+            let options = ["800", "800/1600", "800"].map(|label| (label.to_owned(), 0));
+            let names = ["800", "X 800, Y 1600", "800"].map(str::to_owned);
+            Choices::new(options, 2).told(names).into()
+        };
+        let mut program = Program::new(0, |_, _| {}, view, Theme::dark());
+        program.resize(SIZE, &mut RecordingCanvas::new());
+
+        let nodes = program.describe().nodes;
+
+        let ids: HashSet<_> = nodes.iter().map(|node| node.id).collect();
+        assert_eq!(ids.len(), 3);
+        let names: Vec<_> = nodes.iter().map(|node| &*node.telling.name).collect();
+        assert_eq!(names, ["800", "X 800, Y 1600", "800 (2)"]);
     }
 
     #[test]
