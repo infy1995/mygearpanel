@@ -347,6 +347,9 @@ pub struct Program<Model, Msg> {
     pointer: Option<Point>,
     interaction: Interaction,
     focused: Option<WidgetId>,
+    /// Set when a click moved the focus to a control near it
+    /// ([`Element::leaves_focus_near`]): a key still held must not click that one.
+    is_focus_passed_on: bool,
     /// Set while the focus came from a click on something to pick on: the frame
     /// of the focus shows once a key is pressed.
     is_ring_hidden: bool,
@@ -416,6 +419,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             pointer: None,
             interaction: Interaction::default(),
             focused: None,
+            is_focus_passed_on: false,
             is_ring_hidden: false,
             pressed_at: None,
             moved: None,
@@ -619,6 +623,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             }
             InputEvent::Key(key) => {
                 let shows_ring = self.show_ring();
+                self.is_focus_passed_on = false;
                 self.handle_key(key, text) || shows_ring
             }
             InputEvent::KeyRepeat(key) => {
@@ -1391,8 +1396,19 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         ids.retain(|&other| other == id || self.root.is_tab_stop(other));
         let at = ids.iter().position(|&other| other == id).unwrap_or(0);
         let (before, after) = ids.split_at(at);
-        let nearest = before.iter().rev().chain(after.iter().skip(1));
-        let nearest: Vec<Identity> = nearest.filter_map(|&id| self.root.identity(id)).collect();
+        let mut nearest: Vec<_> = before.iter().rev().collect();
+        let next = if self
+            .root
+            .find(id)
+            .is_some_and(Element::does_leave_focus_next)
+        {
+            0
+        } else {
+            nearest.len()
+        };
+        nearest.splice(next..next, after.iter().skip(1));
+        let nearest = nearest.into_iter().filter_map(|&id| self.root.identity(id));
+        let nearest: Vec<Identity> = nearest.collect();
         self.click(id, text);
         if self.focused.is_none() {
             let clickable = self.root.clickable_ids();
@@ -1400,6 +1416,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 .into_iter()
                 .filter_map(|identity| self.root.find_identity(identity))
                 .find(|id| clickable.contains(id));
+            self.is_focus_passed_on = self.focused.is_some();
             self.reveal_focus(text);
         }
     }
@@ -1837,7 +1854,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         }
         let focused = self.focused.and_then(|id| self.root.find(id));
         let is_click = matches!(key, Key::Activate | Key::Space);
-        if self.root.open_menu().is_some() {
+        if self.root.open_menu().is_some() || is_click && self.is_focus_passed_on {
             return is_click;
         }
         let changes_value = key.adjust().is_some() || is_click;
@@ -3698,19 +3715,23 @@ mod tests {
     #[test]
     fn program_moves_the_focus_to_the_nearest_control_when_its_button_goes() {
         // The buttons in `gone` are not there once the one in the middle was clicked.
-        for (gone, expected) in [
-            (&["middle"][..], Some("first")),
-            (&["middle", "first"], Some("last")),
-            (&["middle", "first", "last"], None),
+        for (is_next_first, gone, expected) in [
+            (false, &["middle"][..], Some("first")),
+            (false, &["middle", "first"], Some("last")),
+            (false, &["middle", "first", "last"], None),
+            (true, &["middle"], Some("last")),
+            (true, &["middle", "last"], Some("first")),
         ] {
             let view = move |clicked: &bool| {
                 let names = ["first", "middle", "last"].into_iter();
                 let shown = names.filter(|name| !clicked || !gone.contains(name));
                 let button = |name| {
-                    Element::leaf(Block)
-                        .key(name)
-                        .on_click(name)
-                        .leaves_focus_near()
+                    let button = Element::leaf(Block).key(name).on_click(name);
+                    if is_next_first {
+                        button.leaves_focus_next()
+                    } else {
+                        button.leaves_focus_near()
+                    }
                 };
                 Element::column(shown.map(button).collect())
             };

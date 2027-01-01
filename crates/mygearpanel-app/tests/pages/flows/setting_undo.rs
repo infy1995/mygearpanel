@@ -194,3 +194,52 @@ fn click_on_undo_sends_the_old_value_once() {
     }
     assert_eq!(app.effects(), back);
 }
+
+#[test]
+fn undo_with_a_key_leaves_the_focus_on_the_next_control_of_the_head() {
+    let keyboard = keyboard_with_profiles();
+    let mut app = app_in(WINDOW_SIZE, &keyboard, true);
+    let setting = Setting::Sleep(SleepTime::NEVER);
+    change(&mut app, setting);
+
+    undo_with_a_key(&mut app, Setting::Sleep(SleepTime::DEFAULT));
+}
+
+#[test]
+fn undo_on_the_desk_does_not_leave_the_focus_to_the_bar() {
+    let mut app = app_with_mouse();
+    app.worker(Msg::ShowPage(Page::Home));
+    let low = Setting::LiftOff(LiftOff::Low);
+    change(&mut app, Setting::LiftOff(LiftOff::High));
+
+    undo_with_a_key(&mut app, low);
+}
+
+/// Clicks "Undo" with a held key. The focus goes to the control after it in the order of Tab
+/// and stays there.
+#[track_caller]
+fn undo_with_a_key(app: &mut TestApp, old: Setting) {
+    let key = app.model().device_views[0].key;
+    let undo = undo_msg(app);
+    app.focus(|msg| *msg == undo);
+    app.key(Key::Tab);
+    let next = focused(app);
+    app.key(Key::BackTab);
+
+    app.key(Key::Activate);
+    assert_eq!(app.effects(), [Effect::ApplySetting(key, old)]);
+    take(app, old);
+    app.event(InputEvent::KeyRepeat(Key::Activate));
+
+    assert_eq!(app.effects(), []);
+    assert_eq!(focused(app), next);
+    assert!(next.is_some());
+}
+
+/// Returns the name of what has the keyboard focus.
+fn focused(app: &TestApp) -> Option<String> {
+    let page = app.program.describe();
+    let focus = page.focus?;
+    let node = page.nodes.into_iter().find(|node| node.id == focus)?;
+    Some(node.telling.name)
+}
