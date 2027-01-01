@@ -1,5 +1,6 @@
 # Enables the repository's git hooks (.githooks/): commit-msg checks the
-# commit message, pre-commit runs scripts/check.ps1. Run once after cloning.
+# commit message, pre-commit runs scripts/check.ps1 --quick, pre-push runs
+# scripts/check.ps1. Run once after cloning.
 #
 # Usage (from PowerShell, in the repository):
 #   .\scripts\setup-hooks.ps1

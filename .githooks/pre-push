@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs every check (scripts/check.ps1: fmt, clippy, test, doc) before a push; a
+# failing check stops the push. Enabled by scripts/setup-hooks.ps1. Never
+# bypass it with --no-verify.
+
+# Git names each pushed ref on stdin; a deleted one has only zeros as its sha.
+pushed=
+while read -r _ sha _ _; do
+    case $sha in *[!0]*) pushed=yes ;; esac
+done
+[ -n "$pushed" ] || exit 0
+
+# The checks read the files on disk, so they must be those of the commit.
+# Limit: a push of a branch that is not checked out checks the wrong files;
+# CI still checks the pushed one.
+if [ -n "$(git status --porcelain)" ]; then
+    echo "pre-push: the working tree has uncommitted or untracked files; commit or remove them" >&2
+    exit 1
+fi
+if command -v pwsh >/dev/null 2>&1; then
+    exec pwsh -NoProfile -NonInteractive -File scripts/check.ps1
+fi
+echo "pre-push: pwsh (PowerShell 7) not found; install it to run scripts/check.ps1" >&2
+exit 1

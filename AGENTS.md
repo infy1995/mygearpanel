@@ -17,11 +17,13 @@ follows, and where to find the rest.
   starts it.
 - Skills lie in `.agents/skills/` and `.claude/skills/` (Claude Code); both
   copies of a skill must stay the same.
-- Every commit must pass `scripts/check.ps1` (fmt, clippy, test, doc, natively
-  on Windows); the pre-commit hook runs it. Run it yourself from PowerShell
-  when you want the result before you commit. Formatting fixes:
-  `scripts/check.ps1 --fix`.
-- Git hooks (`.githooks/`: commit-msg, pre-commit) are installed; never
+- Every commit must pass fmt and clippy: the pre-commit hook runs
+  `scripts/check.ps1 --quick`. Every push must pass `scripts/check.ps1` (fmt,
+  clippy, test, doc, natively on Windows): the pre-push hook runs it. Do not
+  run either by hand before a commit or a push, the hooks do. Before you
+  commit or hand over, run the tests of the crates you changed
+  (`cargo test -q -p <crate>`). Formatting fixes: `scripts/check.ps1 --fix`.
+- Git hooks (`.githooks/`: commit-msg, pre-commit, pre-push) are installed; never
   bypass them (`--no-verify` is forbidden). Guardrails: CONTRIBUTING.md.
 - This project is built, tested and run on Windows (MSVC toolchain), not in
   WSL. This is an exception for MyGearPanel only; it overrides the global

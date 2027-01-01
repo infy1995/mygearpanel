@@ -71,8 +71,8 @@ through one too. The tag comes after the merge.
 1. On a new branch, bump `version` in the root `Cargo.toml`
    (`[workspace.package]`), following [Semantic Versioning](https://semver.org/).
 2. Update the crate versions in `Cargo.lock` (CI builds with `--locked`):
-   `cargo update --workspace`, in the repository. Then run
-   `scripts/check.ps1`.
+   `cargo update --workspace`, in the repository. The git hooks run the
+   checks.
    Do checks 4 to 6 of [Checks by hand](#checks-by-hand) with a release build.
    Checks 1 to 3 need an installed one: do them with a test release (below), or
    right after publishing.
