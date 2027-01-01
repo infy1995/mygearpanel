@@ -85,6 +85,25 @@ fn click_below(app: &mut TestApp, index: usize, text: &str) {
 }
 
 #[test]
+fn mouse_with_one_level_has_as_much_room_for_its_name_as_another_device() {
+    let mut mouse = several().remove(0);
+    for setting in &mut mouse.settings {
+        if let Setting::DpiLevels(levels) = setting {
+            *levels = "[1600]".parse().unwrap();
+        }
+    }
+    let mut app = app_on_desk(vec![mouse, several().remove(2)]);
+    app.program.resize(WINDOWS[0], &mut app.canvas);
+
+    let widths: Vec<_> = devices_on(&app)
+        .iter()
+        .map(|it| it[1].rect().width)
+        .collect();
+
+    assert!(widths.iter().all(|&width| width >= 216.0), "{widths:?}");
+}
+
+#[test]
 fn first_list_opens_the_desk_only_with_several_devices() {
     for (count, page) in [(0, Page::Main), (1, Page::Main), (2, Page::Home)] {
         let mut app = TestApp::new(Vec::new());
@@ -189,7 +208,7 @@ fn second_of_two_equal_mice_opens_and_changes_itself() {
 
     click_below(&mut app, 1, "400");
 
-    let asked = Setting::Dpi(Dpi::new(400).unwrap());
+    let asked = Setting::DpiLevels("[400] 800 1600 3200".parse().unwrap());
     assert_eq!(app.effects(), [Effect::ApplySetting(second, asked)]);
     assert_eq!(app.model().page, Page::Home);
 

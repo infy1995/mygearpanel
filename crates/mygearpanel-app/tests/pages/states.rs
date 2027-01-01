@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::ErrorKind;
 
-use mygearpanel_app::app::{self, HelpTopic, Model, Msg, Page, UpdateState};
+use mygearpanel_app::app::{self, HelpTopic, LevelChange, Model, Msg, Page, UpdateState};
 use mygearpanel_app::battery_chart::BatteryRange;
 use mygearpanel_app::battery_view::Look;
 use mygearpanel_app::control::ControlChange;
@@ -25,10 +25,9 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, ControlCapabilities,
-    DeviceInfo, DeviceKind, DeviceParts, Dpi, Equalizer, GamePreset, HalfPair, HeadsetSetting,
-    KeyLayer, KeyPair, KeyPairs, LiftOff, Lighting, LightingCapabilities, OledSpec, PairRule,
-    PartId, PlayCount, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect,
-    StoredWork,
+    DeviceInfo, DeviceKind, DeviceParts, Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer,
+    KeyPair, KeyPairs, LiftOff, Lighting, LightingCapabilities, OledSpec, PairRule, PartId,
+    PlayCount, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -200,7 +199,7 @@ fn desk_states(language: Language) -> Vec<(&'static str, Model)> {
     };
     let in_bar = |sample| desk(SampleState::Bar(sample), Vec::new());
     let changed = vec![
-        Msg::ApplySetting(mouse().key, Setting::Dpi(Dpi::new(400).unwrap())),
+        Msg::DpiLevel(mouse().key, LevelChange::Choose(0)),
         Msg::SaveFailed(SaveFailure::NoLocation),
     ];
     let g_hub = vec![Msg::VendorAppsRunning(vec![VendorApp::LogitechGHub])];
@@ -209,6 +208,10 @@ fn desk_states(language: Language) -> Vec<(&'static str, Model)> {
         ("no-device", main(Msg::DevicesChanged(Vec::new()))),
         ("searching", main(Msg::SearchingDevices)),
         ("desk-no-device", desk(SampleState::NoDevices, Vec::new())),
+        (
+            "desk-mouse-levels",
+            desk(SampleState::MouseLevels, Vec::new()),
+        ),
         ("desk-one", in_bar(BarSample::One)),
         ("desk-two", in_bar(BarSample::Two)),
         ("desk-several", desk(SampleState::Several, changed)),
@@ -229,6 +232,7 @@ fn desk_states(language: Language) -> Vec<(&'static str, Model)> {
 
 /// Returns the tabs of a mouse, also with an open explanation.
 fn mouse_states(language: Language) -> Vec<(&'static str, Model)> {
+    let remove = Msg::DpiLevel(mouse().key, LevelChange::Remove);
     let main = |devices: Vec<DeviceView>, msgs: Vec<Msg>| {
         let msgs = std::iter::once(Msg::DevicesChanged(devices)).chain(msgs);
         model(Page::Main, language, msgs)
@@ -273,6 +277,24 @@ fn mouse_states(language: Language) -> Vec<(&'static str, Model)> {
                 devices_in(SampleState::MouseButtonsLeftOut),
                 steps_in(SampleState::MouseButtonsLeftOut),
             ),
+        ),
+        (
+            "mouse-levels",
+            main(devices_in(SampleState::MouseLevels), Vec::new()),
+        ),
+        (
+            "mouse-levels-away",
+            main(
+                vec![DeviceView {
+                    connection: None,
+                    ..devices_in(SampleState::MouseLevels).remove(0)
+                }],
+                Vec::new(),
+            ),
+        ),
+        (
+            "mouse-one-level",
+            main(vec![mouse()], vec![remove.clone(), remove.clone(), remove]),
         ),
         ("mouse-device", main(vec![mouse()], vec![Msg::SelectTab(3)])),
         (

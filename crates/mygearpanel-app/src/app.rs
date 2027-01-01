@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
 
 use mygearpanel_core::{
-    Battery, Brightness, Connection, DebounceLevel, DeviceInfo, DeviceKind, Dpi, Equalizer,
-    HeadsetSetting, KeyChange, KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting, PartId,
-    RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
+    Battery, Brightness, Connection, DebounceLevel, DeviceInfo, DeviceKind, Dpi, DpiLevels,
+    Equalizer, HeadsetSetting, KeyChange, KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting,
+    PartId, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
+    StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::TextAlign;
@@ -245,13 +246,13 @@ pub struct Model {
     pub battery_past: Option<BatteryPast>,
     /// The time the chart of a battery shows.
     pub battery_view: BatteryView,
-    /// X and Y sensitivity asked of a device that the device worker has not
+    /// Sensitivities asked of a device, with the one in use, that the device worker has not
     /// reported back yet. It is shown, and steps start from it, so the page
     /// follows the user at once (a released slider does not jump back, quick
     /// arrow presses do not repeat a value). It goes when the worker reports
     /// it, when the request fails (the device keeps its value, and the page
     /// shows that value again), or when the device goes away.
-    pub pending_dpi: Vec<(DeviceKey, Dpi, Dpi)>,
+    pub pending_dpi: Vec<(DeviceKey, DpiLevels)>,
     /// The sensitivity under the thumb of a slider that is being dragged, which the device is
     /// not asked for yet. The drawing of the mouse shows it.
     pub dragged_dpi: Option<(DeviceKey, DpiAxis, Dpi)>,
@@ -433,6 +434,17 @@ pub enum DpiAxis {
     Y,
 }
 
+/// What the user does with the sensitivities of a mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LevelChange {
+    /// Use the one with this number, counted from 0.
+    Choose(usize),
+    /// Add one above the one in use, and use it.
+    Add,
+    /// Remove the one in use.
+    Remove,
+}
+
 /// Something that happened in the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Msg {
@@ -491,9 +503,10 @@ pub enum Msg {
     Fill(FillMsg),
     /// The user chose which color of an effect with two to change.
     ChooseColorSlot(usize),
-    /// The user picked a DPI (from a slider or a preset) for some axes of
-    /// a device.
+    /// The user picked a DPI with a slider for some axes of the sensitivity in use.
     SetDpi(DeviceKey, DpiAxis, u32),
+    /// The user chose, added or removed a sensitivity of a mouse.
+    DpiLevel(DeviceKey, LevelChange),
     /// The user drags a slider for the DPI, which is here now; `None` ends a drag that
     /// changed nothing.
     DragDpi(Option<(DeviceKey, DpiAxis, Dpi)>),
@@ -863,6 +876,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::Fill(msg) => blend_picker::update(model, &msg),
         Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
+        Msg::DpiLevel(device, change) => change_level(model, device, change),
         Msg::DragDpi(dragged) => drag_dpi(model, dragged),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
         Msg::DismissProblem => dismiss_problem(model),
@@ -897,10 +911,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         // For an update too: exiting the normal way writes waiting changes
         // before the updater replaces the files.
         Msg::Exit | Msg::UpdateReady => Effect::Exit,
-        Msg::SetShowOnTaskbar(device, on) => {
-            model.preferences.set_show_on_taskbar(device, on);
-            Effect::SavePreferences
-        }
+        Msg::SetShowOnTaskbar(device, on) => set_show_on_taskbar(model, device, on),
         Msg::SetLowBattery(device, percent) => set_low_battery(model, device, percent),
         Msg::SetChargeNotice(device, notice) => set_charge_notice(model, device, notice),
         Msg::SetCloseToTray(on) => set_close_to_tray(model, on),
@@ -935,6 +946,11 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::WindowVisible(visible) => window_visible(model, visible),
         Msg::AnimationsShown(are_shown) => animations_shown(model, are_shown),
     }
+}
+
+fn set_show_on_taskbar(model: &mut Model, device: DeviceKey, on: bool) -> Effect {
+    model.preferences.set_show_on_taskbar(device, on);
+    Effect::SavePreferences
 }
 
 fn set_language(model: &mut Model, language: Language) -> Effect {
@@ -1815,9 +1831,11 @@ fn has_colors_from_outside(model: &Model, view: &DeviceView) -> bool {
 fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
     // A request is done once the device reports its value; a device
     // that went away or is not connected shows what it has.
-    model.pending_dpi.retain(|&(key, x, y)| {
+    model.pending_dpi.retain(|&(key, expected)| {
         views.iter().any(|view| {
-            view.key == key && view.connection.is_some() && mouse_page::dpi_xy(view) != Some((x, y))
+            view.key == key
+                && view.connection.is_some()
+                && mouse_page::dpi_levels(view) != Some(expected)
         })
     });
     model.pending_lighting.retain(|&(key, expected)| {
@@ -1928,78 +1946,87 @@ const fn drag_dpi(model: &mut Model, dragged: Option<(DeviceKey, DpiAxis, Dpi)>)
     Effect::None
 }
 
-/// Sends the DPI `value` for `axis`; the other axis keeps its value.
-///
-/// A preset (both axes) picked while the X and Y sliders are shown keeps
-/// them shown.
+/// Sends the DPI `value` for `axis` of the level in use; the other axis keeps its value.
 fn set_dpi(model: &mut Model, device: DeviceKey, axis: DpiAxis, value: u32) -> Effect {
     model.dragged_dpi = None;
     // The sliders only offer values in the range of the device, which lies
     // within the range of `Dpi`.
-    let Ok(dpi) = Dpi::new(value) else {
+    let (Ok(dpi), Some(levels)) = (Dpi::new(value), levels_of(model, device)) else {
         return Effect::None;
     };
-    let current = model
-        .device_views
-        .iter()
-        .find(|view| view.key == device)
-        .and_then(|view| shown_dpi_xy(model, view))
-        .unwrap_or((dpi, dpi));
-    // The X and Y sliders are shown while the axes differ, even without the
-    // switch turned on; a preset makes them equal, so it is recorded here.
-    if axis == DpiAxis::Both && current.0 != current.1 && !model.separate_xy.contains(&device) {
-        model.separate_xy.push(device);
-    }
-    let setting = match axis {
-        DpiAxis::Both => Setting::Dpi(dpi),
-        DpiAxis::X => Setting::DpiXy {
-            x: dpi,
-            y: current.1,
-        },
-        DpiAxis::Y => Setting::DpiXy {
-            x: current.0,
-            y: dpi,
-        },
+    let (x, y) = levels.in_use();
+    let levels = match axis {
+        DpiAxis::Both => levels.change(dpi, dpi),
+        DpiAxis::X => levels.change(dpi, y),
+        DpiAxis::Y => levels.change(x, dpi),
     };
-    request_dpi(model, device, setting)
+    request_dpi(model, device, levels)
 }
 
-/// Asks the device worker for the DPI `setting` and shows it until the
-/// worker reports it (see [`Model::pending_dpi`]).
-fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect {
-    let (x, y) = match setting {
-        Setting::Dpi(dpi) => (dpi, dpi),
-        Setting::DpiXy { x, y } => (x, y),
-        Setting::DpiLevels(levels) => levels.in_use(),
-        Setting::PollingRate(_)
-        | Setting::LiftOff(_)
-        | Setting::Surface(_)
-        | Setting::Switches(_)
-        | Setting::ScrollGuard(_)
-        | Setting::Lighting(_)
-        | Setting::Brightness(_)
-        | Setting::Sleep(_)
-        | Setting::Debounce(_)
-        | Setting::StoredLight(_)
-        | Setting::Headset(_) => {
-            return Effect::ApplySetting(device, setting);
-        }
+/// Chooses, adds or removes a level of `device`. Its page then shows the axes of the other
+/// level, apart only where they differ.
+fn change_level(model: &mut Model, device: DeviceKey, change: LevelChange) -> Effect {
+    let mut views = model.device_views.iter();
+    let changed = views.find(|view| view.key == device).and_then(|view| {
+        let levels = shown_dpi_levels(model, view)?;
+        mouse_page::changed_levels(view, levels, change)
+    });
+    let Some(levels) = changed else {
+        return Effect::None;
     };
+    model.separate_xy.retain(|key| *key != device);
+    request_dpi_step(model, device, levels)
+}
+
+/// Returns the levels that the page shows for `device`.
+fn levels_of(model: &Model, device: DeviceKey) -> Option<DpiLevels> {
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == device)?;
+    shown_dpi_levels(model, view)
+}
+
+/// Like [`request_dpi`], as one step of "Undo" with no change before or after it.
+fn request_dpi_step(model: &mut Model, device: DeviceKey, levels: DpiLevels) -> Effect {
+    setting_undo::end_step(model);
+    let effect = request_dpi(model, device, levels);
+    setting_undo::end_step(model);
+    effect
+}
+
+/// Asks the device worker for `levels` and shows them until the worker reports them (see
+/// [`Model::pending_dpi`]). A mouse without levels gets the DPI alone.
+fn request_dpi(model: &mut Model, device: DeviceKey, levels: DpiLevels) -> Effect {
+    let setting = Setting::DpiLevels(levels);
     setting_undo::note_change(model, device, setting);
-    model.pending_dpi.retain(|&(key, ..)| key != device);
-    model.pending_dpi.push((device, x, y));
+    model.pending_dpi.retain(|&(key, _)| key != device);
+    model.pending_dpi.push((device, levels));
+    let mut views = model.device_views.iter();
+    let supported = views
+        .find(|view| view.key == device)
+        .map(|view| &view.supported);
+    let takes = |kind| supported.is_some_and(|supported| supported.contains(&kind));
+    let (x, y) = levels.in_use();
+    let setting = if takes(SettingKind::DpiLevels) {
+        setting
+    } else if takes(SettingKind::DpiXy) {
+        Setting::DpiXy { x, y }
+    } else {
+        Setting::Dpi(x)
+    };
     Effect::ApplySetting(device, setting)
 }
 
-/// Returns the X and Y sensitivity to show for `view`: the one asked for
-/// and not reported yet, else the reported one.
+/// Returns the levels of the DPI to show for `view`: those asked for and not reported yet, else
+/// the reported ones.
+pub(crate) fn shown_dpi_levels(model: &Model, view: &DeviceView) -> Option<DpiLevels> {
+    let mut pending = model.pending_dpi.iter();
+    let pending = pending.find(|(key, _)| *key == view.key);
+    pending.map_or_else(|| mouse_page::dpi_levels(view), |&(_, levels)| Some(levels))
+}
+
+/// Returns the X and Y sensitivity to show for `view`, see [`shown_dpi_levels`].
 pub(crate) fn shown_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi)> {
-    model
-        .pending_dpi
-        .iter()
-        .find(|(key, ..)| *key == view.key)
-        .map(|&(_, x, y)| (x, y))
-        .or_else(|| mouse_page::dpi_xy(view))
+    shown_dpi_levels(model, view).map(|levels| levels.in_use())
 }
 
 /// Records optimistic UI state for light, brightness and sleep time requests
@@ -2074,7 +2101,7 @@ fn undo_setting(model: &mut Model, device: DeviceKey) -> Effect {
         return Effect::None;
     };
     let effect = match before {
-        Setting::Dpi(_) | Setting::DpiXy { .. } => request_dpi(model, device, before),
+        Setting::DpiLevels(levels) => request_dpi(model, device, levels),
         _ => apply_setting(model, device, before),
     };
     model.setting_undo = None;
@@ -2550,7 +2577,7 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
 fn drop_asked(model: &mut Model, failure: DeviceFailure) {
     let dpi_failed = matches!(
         failure.setting,
-        Some(SettingKind::Dpi | SettingKind::DpiXy) | None
+        Some(SettingKind::Dpi | SettingKind::DpiXy | SettingKind::DpiLevels) | None
     );
     if dpi_failed {
         model.pending_dpi.retain(|&(key, ..)| key != failure.device);
@@ -3242,19 +3269,20 @@ fn macro_recorded(model: &mut Model, device: DeviceKey, part: PartId, recorded: 
 /// Shows one slider per axis, or one for both; going back to one slider
 /// sets Y to X, so the mouse matches the screen.
 fn set_separate_xy(model: &mut Model, device: DeviceKey, separate: bool) -> Effect {
+    setting_undo::end_step(model);
     model.separate_xy.retain(|key| *key != device);
     if separate {
         model.separate_xy.push(device);
         return Effect::None;
     }
-    let current = model
-        .device_views
-        .iter()
-        .find(|view| view.key == device)
-        .and_then(|view| shown_dpi_xy(model, view));
-    match current {
-        Some((x, y)) if x != y => request_dpi(model, device, Setting::Dpi(x)),
-        _ => Effect::None,
+    let Some(levels) = levels_of(model, device) else {
+        return Effect::None;
+    };
+    let (x, y) = levels.in_use();
+    if x == y {
+        Effect::None
+    } else {
+        request_dpi_step(model, device, levels.change(x, x))
     }
 }
 
@@ -4430,6 +4458,7 @@ mod tests {
             supported: vec![
                 mygearpanel_core::SettingKind::Dpi,
                 mygearpanel_core::SettingKind::DpiXy,
+                mygearpanel_core::SettingKind::DpiLevels,
                 mygearpanel_core::SettingKind::PollingRate,
                 mygearpanel_core::SettingKind::LiftOff,
             ],
@@ -4482,7 +4511,7 @@ mod tests {
     fn changes_a_setting(msg: &Msg) -> bool {
         matches!(
             msg,
-            Msg::ApplySetting(..) | Msg::SetDpi(..) | Msg::SetSeparateXy(..)
+            Msg::ApplySetting(..) | Msg::SetDpi(..) | Msg::DpiLevel(..) | Msg::SetSeparateXy(..)
         )
     }
 
@@ -5476,23 +5505,19 @@ mod tests {
     fn update_set_dpi_on_one_axis_keeps_the_other() {
         let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wired)));
         let key = model.device_views[0].key;
-        let dpi = |value| mygearpanel_core::Dpi::new(value).unwrap();
 
         let both = update(&mut model, Msg::SetDpi(key, DpiAxis::Both, 800));
         let y = update(&mut model, Msg::SetDpi(key, DpiAxis::Y, 3200));
         let invalid = update(&mut model, Msg::SetDpi(key, DpiAxis::X, 1));
 
-        assert_eq!(both, Effect::ApplySetting(key, Setting::Dpi(dpi(800))));
+        assert_eq!(
+            both,
+            Effect::ApplySetting(key, levels("400 800 [800] 3200"))
+        );
         // X is the 800 just asked for, not the 1600 last reported.
         assert_eq!(
             y,
-            Effect::ApplySetting(
-                key,
-                Setting::DpiXy {
-                    x: dpi(800),
-                    y: dpi(3200)
-                }
-            )
+            Effect::ApplySetting(key, levels("400 800 [800,3200] 3200"))
         );
         assert_eq!(invalid, Effect::None);
     }
@@ -5514,7 +5539,10 @@ mod tests {
 
         assert_eq!(on, Effect::None);
         assert_eq!(separate, [key]);
-        assert_eq!(off, Effect::ApplySetting(key, Setting::Dpi(x)));
+        assert_eq!(
+            off,
+            Effect::ApplySetting(key, levels("400 800 [1600] 1600 3200"))
+        );
         assert_eq!(model.separate_xy, []);
     }
 
@@ -5659,30 +5687,176 @@ mod tests {
         );
     }
 
+    fn levels(text: &str) -> Setting {
+        Setting::DpiLevels(text.parse().unwrap())
+    }
+
+    /// Returns the levels that the page shows for the first device.
+    fn shown_levels(model: &Model) -> String {
+        let levels = shown_dpi_levels(model, &model.device_views[0]);
+        levels.expect("levels").to_string()
+    }
+
+    fn change(model: &mut Model, change: LevelChange) -> Effect {
+        let key = model.device_views[0].key;
+        update(model, Msg::DpiLevel(key, change))
+    }
+
+    /// Returns a model with [`superlight`], which has `saved` levels.
+    fn model_with_levels(saved: &str) -> Model {
+        let mut view = superlight(1600);
+        let all: DpiLevels = saved.parse().unwrap();
+        let (x, y) = all.in_use();
+        view.settings[0] = Setting::Dpi(x);
+        view.settings[1] = Setting::DpiXy { x, y };
+        view.settings.push(Setting::DpiLevels(all));
+        model_with(view)
+    }
+
     #[test]
-    fn view_dpi_presets_are_shown_only_when_the_device_takes_them() {
-        use mygearpanel_core::{DpiRange, DpiSegment};
+    fn slider_changes_the_level_in_use_alone() {
+        let mut model = model_with_levels("400 [800] 1600,1700 3200");
+        let key = model.device_views[0].key;
 
-        let mut view = mouse(Some(mygearpanel_core::Connection::Wireless));
-        view.capabilities.dpi = Some(
-            DpiRange::new(vec![DpiSegment {
-                from: 800,
-                to: 2000,
-                step: 400,
-            }])
-            .unwrap(),
-        );
-        let model = model_with(view);
+        let inside = set_dpi(&model, 1000);
+        let inside = update(&mut model, inside);
+        let past_another = set_dpi(&model, 2000);
+        let past_another = update(&mut model, past_another);
 
-        let presets: Vec<Msg> = messages(&model)
-            .into_iter()
-            .filter(|msg| {
-                matches!(msg, Msg::SetDpi(_, DpiAxis::Both, value)
-                    if [400, 800, 1600, 3200].contains(value))
-            })
-            .collect();
+        let sent = |text| Effect::ApplySetting(key, levels(text));
+        assert_eq!(inside, sent("400 [1000] 1600,1700 3200"));
+        assert_eq!(past_another, sent("400 1600,1700 [2000] 3200"));
+    }
 
-        assert_eq!(presets, [set_dpi(&model, 800), set_dpi(&model, 1600)]);
+    #[test]
+    fn add_is_off_with_five_levels_and_remove_with_one() {
+        for (saved, can_add, can_remove) in [
+            ("400 [800] 1600 3200", true, true),
+            ("400 [800] 1600 3200 6400", false, true),
+            ("[800]", true, false),
+            // Nothing above the highest value.
+            ("800 [44000]", false, true),
+        ] {
+            let mut model = model_with_levels(saved);
+            let key = model.device_views[0].key;
+            let offered = messages(&model);
+            let has = |change| offered.contains(&Msg::DpiLevel(key, change));
+
+            assert_eq!(has(LevelChange::Add), can_add, "{saved}");
+            assert_eq!(has(LevelChange::Remove), can_remove, "{saved}");
+            for (can, asked) in [
+                (can_add, LevelChange::Add),
+                (can_remove, LevelChange::Remove),
+            ] {
+                if !can {
+                    assert_eq!(change(&mut model, asked), Effect::None, "{saved}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn added_and_removed_levels_are_sent() {
+        let mut model = model_with_levels("400 [800] 1600");
+        let key = model.device_views[0].key;
+        let sent = |text| Effect::ApplySetting(key, levels(text));
+
+        let added = change(&mut model, LevelChange::Add);
+        let removed = change(&mut model, LevelChange::Remove);
+
+        assert_eq!(added, sent("400 800 [1200] 1600"));
+        assert_eq!(removed, sent("400 [800] 1600"));
+    }
+
+    #[test]
+    fn quick_choices_send_the_last_level() {
+        let mut model = model_with_levels("400 800 [1600] 3200");
+        let key = model.device_views[0].key;
+        let before = model.device_views.clone();
+
+        change(&mut model, LevelChange::Choose(0));
+        let last = change(&mut model, LevelChange::Choose(3));
+        update(&mut model, Msg::DevicesChanged(before));
+
+        let chosen = "400 800 1600 [3200]";
+        assert_eq!(last, Effect::ApplySetting(key, levels(chosen)));
+        assert_eq!(shown_levels(&model), chosen, "an old report");
+        let taken = model_with_levels(chosen).device_views;
+        update(&mut model, Msg::DevicesChanged(taken));
+        assert_eq!(model.pending_dpi, []);
+        assert_eq!(shown_levels(&model), chosen);
+    }
+
+    #[test]
+    fn click_on_the_level_in_use_changes_nothing() {
+        let mut model = model_with(superlight(1600));
+
+        assert_eq!(change(&mut model, LevelChange::Choose(2)), Effect::None);
+        assert_eq!(model.pending_dpi, []);
+    }
+
+    #[test]
+    fn failed_choice_shows_the_old_level() {
+        let mut model = model_with_levels("400 800 [1600] 3200");
+        change(&mut model, LevelChange::Choose(0));
+        assert_eq!(shown_levels(&model), "[400] 800 1600 3200");
+
+        let failed = DeviceFailure {
+            device: model.device_views[0].key,
+            setting: Some(SettingKind::DpiLevels),
+            ..failure(FailedAction::Apply, FailureReason::TimedOut)
+        };
+        update(&mut model, Msg::ApplyFailed(failed));
+
+        assert_eq!(shown_levels(&model), "400 800 [1600] 3200");
+        assert_eq!(undoable(&model, &model.device_views[0]), None);
+    }
+
+    #[test]
+    fn separate_axes_belong_to_the_level() {
+        let mut model = model_with_levels("400 [800,900] 1600");
+        let key = model.device_views[0].key;
+        let sliders = |model: &Model| {
+            let changes = messages(model).into_iter();
+            let axes = changes.filter_map(|msg| match msg {
+                Msg::SetDpi(_, axis, _) => Some(axis),
+                _ => None,
+            });
+            axes.collect::<std::collections::HashSet<_>>().len()
+        };
+        assert_eq!(sliders(&model), 2);
+
+        change(&mut model, LevelChange::Choose(0));
+        assert_eq!(sliders(&model), 1);
+        // The switch is turned on for this level alone.
+        update(&mut model, Msg::SetSeparateXy(key, true));
+        assert_eq!(sliders(&model), 2);
+        change(&mut model, LevelChange::Choose(2));
+        assert_eq!(sliders(&model), 1);
+        change(&mut model, LevelChange::Choose(1));
+        assert_eq!(sliders(&model), 2);
+
+        let off = update(&mut model, Msg::SetSeparateXy(key, false));
+        assert_eq!(off, Effect::ApplySetting(key, levels("400 [800] 1600")));
+    }
+
+    #[test]
+    fn mouse_that_keeps_its_dpi_has_the_slider_alone() {
+        let mut view = superlight(1600);
+        view.supported
+            .retain(|kind| *kind != SettingKind::DpiLevels);
+        let mut model = model_with(view);
+        let key = model.device_views[0].key;
+        let dpi = Dpi::new(800).unwrap();
+
+        let offered = messages(&model);
+        let to_800 = set_dpi(&model, 800);
+        let sent = update(&mut model, to_800);
+
+        assert!(offered.iter().all(|msg| !matches!(msg, Msg::DpiLevel(..))));
+        assert!(offered.iter().any(|msg| matches!(msg, Msg::SetDpi(..))));
+        let both = Setting::DpiXy { x: dpi, y: dpi };
+        assert_eq!(sent, Effect::ApplySetting(key, both));
     }
 
     #[test]
@@ -6200,7 +6374,8 @@ mod tests {
         update(&mut model, to_1200);
         update(&mut model, Msg::DevicesChanged(views));
         assert_eq!(shown_dpi(&model), "1200", "a report from before the apply");
-        update(&mut model, Msg::DevicesChanged(vec![superlight(1200)]));
+        let taken = model_with_levels("400 [1200] 1600 3200").device_views;
+        update(&mut model, Msg::DevicesChanged(taken));
         assert_eq!(model.pending_dpi, Vec::new());
         assert_eq!(shown_dpi(&model), "1200");
     }
@@ -6475,26 +6650,6 @@ mod tests {
 
             assert_eq!(model.pending_stored_light, [(failure.device, light)]);
         }
-    }
-
-    #[test]
-    fn update_preset_while_axes_differ_keeps_switch_on() {
-        let mut view = mouse(Some(mygearpanel_core::Connection::Wired));
-        let (x, y) = (
-            mygearpanel_core::Dpi::new(1600).unwrap(),
-            mygearpanel_core::Dpi::new(800).unwrap(),
-        );
-        view.settings[1] = Setting::DpiXy { x, y };
-        let key = view.key;
-        let mut model = model_with(view);
-
-        let effect = update(&mut model, Msg::SetDpi(key, DpiAxis::Both, 400));
-
-        assert_eq!(
-            effect,
-            Effect::ApplySetting(key, Setting::Dpi(mygearpanel_core::Dpi::new(400).unwrap()))
-        );
-        assert_eq!(model.separate_xy, [key]);
     }
 
     #[test]

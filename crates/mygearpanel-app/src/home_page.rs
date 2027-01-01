@@ -7,13 +7,13 @@
 
 use std::borrow::Cow;
 
-use mygearpanel_core::{DeviceKind, Lighting, SettingKind};
+use mygearpanel_core::{DeviceKind, DpiLevels, Lighting, SettingKind};
 use mygearpanel_ui::widget::{DrawingButton, KEYS_BODY_MARGIN, PageHead, PartMap, ShapeMap};
 use mygearpanel_ui::{DeskItem, Element, Glyph, Length, Size, Space};
 
 use crate::app::{
-    Model, Msg, asked_of_headset, bar_line, full_name, shown_dpi_xy, shown_light, shown_lighting,
-    shown_on_page, told_state_lines,
+    Model, Msg, asked_of_headset, bar_line, full_name, shown_dpi_levels, shown_light,
+    shown_lighting, shown_on_page, told_state_lines,
 };
 use crate::device_page::{banners, profiles_of, still_map, undo_button, undo_text};
 use crate::devices::DeviceView;
@@ -23,10 +23,13 @@ use crate::keyboard_page;
 use crate::mouse_page;
 use crate::stored_light_page;
 
-/// The width that the DPI presets of a mouse need, in DIPs.
-const PRESETS_WIDTH: f32 = 228.0;
+/// The width that the DPI levels of a mouse need, in DIPs: at the ends of them all, around the
+/// text of each, and for each character. They always have one line.
+const LEVELS_ENDS: f32 = 4.0;
+const LEVEL_ROOM: f32 = 28.0;
+const LEVEL_CHARACTER: f32 = 8.0;
 
-/// The width that the setting of another device needs, in DIPs.
+/// The least width of what stands below a drawing, in DIPs.
 const SETTING_WIDTH: f32 = 216.0;
 
 /// The size of the drawing of a keyboard with an unknown layout without its body, in the unit of
@@ -75,11 +78,10 @@ fn device(
     let kind = view.info.kind;
     let item = DeskItem {
         proportion,
-        least_width: if kind == DeviceKind::Mouse {
-            PRESETS_WIDTH
-        } else {
-            SETTING_WIDTH
-        },
+        // The name and the state need room also above one short level.
+        least_width: shown_dpi_levels(model, view)
+            .map_or(0.0, levels_width)
+            .max(SETTING_WIDTH),
         is_wide: kind == DeviceKind::Keyboard,
     };
     let name = (model.strings().open_device)(&full_name(model, index));
@@ -140,13 +142,23 @@ fn unknown_keyboard() -> PartMap {
     body.glyph(Glyph::KEYBOARD)
 }
 
+/// Returns how wide the DPI `levels` are.
+fn levels_width(levels: DpiLevels) -> f32 {
+    let widths = levels.levels().iter().map(|&level| {
+        let label = mouse_page::level_label(level);
+        label
+            .chars()
+            .fold(LEVEL_ROOM, |width, _| width + LEVEL_CHARACTER)
+    });
+    widths.fold(LEVELS_ENDS, |all, width| all + width)
+}
+
 /// Returns the one setting of `view` on this page; `None` if it has none of those.
 fn control(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
     match view.info.kind {
         DeviceKind::Mouse => {
-            let is_separate = model.separate_xy.contains(&view.key);
-            let dpi = shown_dpi_xy(model, view)?;
-            mouse_page::dpi_presets(view, dpi, is_separate, model.strings())
+            let levels = shown_dpi_levels(model, view)?;
+            mouse_page::level_choices(view, levels, model.strings())
         }
         DeviceKind::Headset => {
             let asked = asked_of_headset(model, view.key);

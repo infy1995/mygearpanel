@@ -820,7 +820,7 @@ pub struct Strings {
     pub sensitivity: &'static str,
     /// Name of a slider below buttons with common values: "Exact value".
     pub exact_value: &'static str,
-    /// Second sentence of the explanation of the sensitivity: "MyGearPanel
+    /// Last sentence of the explanation of the sensitivity: "MyGearPanel
     /// applies its values every time the mouse connects."
     pub values_kept_by_app: &'static str,
     /// Unit of mouse sensitivity: "DPI".
@@ -830,6 +830,16 @@ pub struct Strings {
     /// Explanation of the sensitivity: "Lower values give finer aim, higher
     /// values faster turns."
     pub dpi_hint: &'static str,
+    /// Second sentence of that explanation: "Up to five levels. The slider changes the chosen
+    /// one." A level is one of the sensitivities that the user switches between.
+    pub levels_help: &'static str,
+    /// Hint of the square button that adds a sensitivity: "Add level".
+    pub add_level: &'static str,
+    /// The same while there is no room for one more: "Up to 5 levels. Remove one to add another."
+    pub levels_full: &'static str,
+    /// Hint of the square button that removes the chosen sensitivity, with its value:
+    /// "Remove level 1600" or "Remove level X 800, Y 1600".
+    pub remove_level: fn(&str) -> String,
     /// How often the mouse reports, as a tile caption and a group title:
     /// "Polling rate".
     pub polling_rate: &'static str,

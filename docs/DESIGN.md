@@ -197,7 +197,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   setting. Its hint names the setting and the old value, on "Desk" also the device. It goes
   with another tab, device, page or profile, when the old value is set by hand, and while the
   device is away. It follows the value that the page shows, also one that the device has not
-  reported yet. The colors of keys have their own "Undo", on the tab "Lighting" alone.
+  reported yet. Changes of one setting in a row go back together; a DPI level that is chosen,
+  added or removed, and axes that are split or joined, go back alone. The colors of keys have their own "Undo", on the tab "Lighting" alone.
 - **Two densities**: a part of the window whose height counts
   (`Element::tightens`) is roomy where all of it fits, and tight where it would be
   higher than its place; only below that it scrolls. Both have the same elements in
@@ -323,7 +324,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **The page with all devices** ("Desk", `home_page.rs`) opens at the start when several
   devices are found ([ARCHITECTURE.md](ARCHITECTURE.md) says when). Each device has its drawing
   and the setting that is changed most:
-  the DPI presets of a mouse, noise cancellation of a headset or else its volume limiter, the
+  the DPI levels of a mouse, noise cancellation of a headset or else its volume limiter, the
   brightness of a keyboard. One without it has no other in its place. A device that is away
   has its drawing off and the last value disabled. A failed change switches nothing off: it is in
   the words of the bar, and the page of the device says more. Keyboards come first, then mice,
@@ -414,11 +415,16 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   button beside it stays where it is (the row that saves a macro). A button that can do
   nothing now is not shown, except as an item of a menu; some stay and are off: "Clear own
   keys", "Save in the keyboard" while it cannot save, an update button while it works, and
-  a control of a device that is away. Where buttons
-  come and go, the one that is clicked again and again keeps its place.
+  a control of a device that is away, and the buttons that add and
+  remove a DPI level. Where buttons come and go, the one that is clicked again and again keeps its place.
   A button that asks for confirmation never has the confirming button at its
   own place: a double click must not answer the question. The exception is a
   menu, where the question keeps a double click away (`Menu::question`).
+- **The DPI levels of a mouse** (`levels_row` in `mouse_page.rs`): one to five, in rising order,
+  one of them always in use. The slider, the fields and the switch for X and Y change that one
+  alone. The buttons that add and remove a level stay at the right end of the first line, also
+  where long levels (five digits, two axes) take two lines.
+  Adding is off with five levels and its hint says why; removing is off with one.
 - **The body of a drawing**: the parts lie on a body of `drawing_ground`
   (`PartMap::body`), as wide as the drawing. It reaches 45 units of the layout (a
   letter key is 100) beyond the keys, on a keyboard with lights on its edge 20

@@ -10,14 +10,18 @@
 use std::rc::Rc;
 
 use mygearpanel_core::{
-    Connection, Dpi, DpiRange, LiftOff, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode,
+    Connection, Dpi, DpiLevels, DpiRange, LiftOff, ScrollGuard, Setting, SettingKind, SurfaceMode,
+    SwitchMode,
 };
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::widget::{Choices, Group, Note, NumberField, Slider, Switch};
+use mygearpanel_ui::element::Align;
+use mygearpanel_ui::theme::{Glyph, Space};
+use mygearpanel_ui::widget::{Button, Choices, Group, Note, NumberField, Slider, Switch};
 use mygearpanel_ui::{Element, Length};
 
 use crate::app::{
-    AppProblem, DeviceTab, DpiAxis, HelpTopic, Model, Msg, shown_dpi_xy, shown_scroll_guard,
+    AppProblem, DeviceTab, DpiAxis, HelpTopic, LevelChange, Model, Msg, shown_dpi_xy,
+    shown_scroll_guard,
 };
 use crate::device_page::TabContent;
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
@@ -26,7 +30,7 @@ use crate::headset_page;
 use crate::keyboard_page::Drawing;
 use crate::setting_rows::{NumberSteps, row_name, steps_row, with_help};
 
-/// DPI values offered above the slider, where the device accepts them.
+/// The levels of a mouse that the user never changed, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
 
 /// Digits the DPI field has room for (44 000).
@@ -34,20 +38,20 @@ const DPI_DIGITS: usize = 5;
 
 /// Returns the settings groups of the mouse `view`.
 ///
-/// `dpi` is the X and Y sensitivity to show: what the user asked for until
+/// `levels` are the sensitivities to show: what the user asked for until
 /// the device worker reports it (see `Model::pending_dpi`), else the
-/// reported one. `separate_xy` says whether the user switched on separate X
+/// reported ones. `separate_xy` says whether the user switched on separate X
 /// and Y; the switch is also on while X and Y differ. `help` is the
 /// explanation that is open.
 pub(crate) fn settings(
     view: &DeviceView,
-    dpi: Option<(Dpi, Dpi)>,
+    levels: Option<DpiLevels>,
     separate_xy: bool,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> TabContent {
     let groups = [
-        dpi.and_then(|dpi| dpi_group(view, dpi, separate_xy, help, strings)),
+        levels.and_then(|levels| dpi_group(view, levels, separate_xy, help, strings)),
         surface_group(view, help, strings),
         lift_off_group(view, help, strings),
     ];
@@ -77,6 +81,61 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
         }
     }
     plain
+}
+
+/// Returns the levels of the DPI of `view`: the saved ones, or else the starting ones. The
+/// one in use always has the DPI in force. Where an older version or the command line changed
+/// that alone, it is the level with this DPI, or else the one in use gets it.
+/// A mouse for which the app keeps no levels has that one.
+pub(crate) fn dpi_levels(view: &DeviceView) -> Option<DpiLevels> {
+    let in_force = dpi_xy(view)?;
+    let range = view.capabilities.dpi.as_ref();
+    let keeps_levels = view.supported.contains(&SettingKind::DpiLevels);
+    let Some(range) = range.filter(|_| keeps_levels) else {
+        return DpiLevels::new(&[in_force], 0).ok();
+    };
+    let takes_xy = view.supported.contains(&SettingKind::DpiXy);
+    // One value that the mouse does not take would make it refuse every change of the levels.
+    let nearest = |(x, y): (Dpi, Dpi)| {
+        let y = if takes_xy { y } else { x };
+        (range.nearest(x.get()), range.nearest(y.get()))
+    };
+    let in_force = nearest(in_force);
+    let saved = view.settings.iter().find_map(|setting| match setting {
+        Setting::DpiLevels(levels) => Some(levels),
+        _ => None,
+    });
+    let (mut levels, used): (Vec<_>, _) = if let Some(saved) = saved {
+        let levels = saved.levels().iter().copied().map(nearest);
+        (levels.collect(), Some(saved.used()))
+    } else {
+        let presets = DPI_PRESETS.into_iter().filter_map(|dpi| Dpi::new(dpi).ok());
+        let presets = presets.filter(|&dpi| range.contains(dpi));
+        (presets.map(|dpi| (dpi, dpi)).collect(), None)
+    };
+    // Of two equal levels the one in use stays so.
+    let same = used.filter(|&used| levels[used] == in_force);
+    let same = same.or_else(|| levels.iter().position(|&level| level == in_force));
+    let used = same.or(used).unwrap_or_else(|| {
+        levels.push(in_force);
+        levels.len() - 1
+    });
+    levels[used] = in_force;
+    DpiLevels::new(&levels, used).ok()
+}
+
+/// Returns the DPI `levels` of `view` after `change`; `None` if it cannot be done or changes
+/// nothing.
+pub(crate) fn changed_levels(
+    view: &DeviceView,
+    levels: DpiLevels,
+    change: LevelChange,
+) -> Option<DpiLevels> {
+    match change {
+        LevelChange::Choose(index) => Some(levels.choose(index)).filter(|it| *it != levels),
+        LevelChange::Add => levels.add(view.capabilities.dpi.as_ref()?),
+        LevelChange::Remove => levels.remove(),
+    }
 }
 
 /// Returns why a device cannot be used now: it is not connected, or it
@@ -277,37 +336,75 @@ pub(crate) fn reason_text(
     }
 }
 
-/// Returns the DPI presets of the mouse `view`, which has `x` and `y`: none is chosen while X
-/// and Y are apart, as the switch `separate_xy` or their values say.
-pub(crate) fn dpi_presets(
+/// Returns the DPI `levels` of the mouse `view`, of which one is in use; `None` if the app
+/// keeps none for it.
+pub(crate) fn level_choices(
     view: &DeviceView,
-    (x, y): (Dpi, Dpi),
-    separate_xy: bool,
+    levels: DpiLevels,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let range = view.capabilities.dpi.as_ref()?;
-    if !view.supported.contains(&SettingKind::Dpi) {
+    if !view.supported.contains(&SettingKind::DpiLevels) {
         return None;
     }
-    let key = view.key;
-    let separate = is_separate(view, (x, y), separate_xy);
-    let presets: Vec<u32> = DPI_PRESETS
-        .into_iter()
-        .filter(|&preset| Dpi::new(preset).is_ok_and(|dpi| range.contains(dpi)))
-        .collect();
-    let selected = presets
-        .iter()
-        .position(|&preset| !separate && preset == x.get())
-        .unwrap_or(presets.len());
-    let presets = Choices::new(
-        presets
-            .into_iter()
-            .map(|preset| (preset.to_string(), Msg::SetDpi(key, DpiAxis::Both, preset))),
-        selected,
-    )
-    .enabled(view.connection.is_some());
+    let options = levels.levels().iter().enumerate();
+    let options = options.map(|(index, &level)| {
+        let choose = LevelChange::Choose(index);
+        (level_label(level), Msg::DpiLevel(view.key, choose))
+    });
+    let choices = Choices::new(options, levels.used())
+        .told(levels.levels().iter().map(|&level| told_level(level)))
+        .enabled(view.connection.is_some());
     let title = format!("{} ({})", strings.sensitivity, strings.unit_dpi);
-    Some(Element::from(presets).told_group(title))
+    Some(Element::from(choices).told_group(title))
+}
+
+/// Returns what stands on the button of a level: "1600", or "800/1600" for X and Y.
+pub(crate) fn level_label((x, y): (Dpi, Dpi)) -> String {
+    if x == y {
+        x.get().to_string()
+    } else {
+        format!("{}/{}", x.get(), y.get())
+    }
+}
+
+/// Returns a level in words: "1600", or "X 800, Y 1600".
+fn told_level((x, y): (Dpi, Dpi)) -> String {
+    // Axis names are the same in every language.
+    if x == y {
+        x.get().to_string()
+    } else {
+        format!("X {}, Y {}", x.get(), y.get())
+    }
+}
+
+/// Returns the levels with the buttons that add and remove one, which stay at the right end
+/// of the first line when the levels go on in a next one.
+fn levels_row(view: &DeviceView, levels: DpiLevels, strings: &Strings) -> Option<Element<Msg>> {
+    let choices = level_choices(view, levels, strings)?;
+    let button = |glyph, hint: &str, change| {
+        let button = Button::square(glyph).hint(hint);
+        let can = view.connection.is_some() && changed_levels(view, levels, change).is_some();
+        let button = if can {
+            button.on_click(Msg::DpiLevel(view.key, change))
+        } else {
+            button
+        };
+        // A held key would add all levels there can be.
+        Element::from(button).key(change).once_per_press()
+    };
+    let add = if levels.levels().len() == DpiLevels::MAX {
+        strings.levels_full
+    } else {
+        strings.add_level
+    };
+    let remove = (strings.remove_level)(&told_level(levels.in_use()));
+    let row = vec![
+        choices.width(Length::Fill),
+        button(Glyph::ADD, add, LevelChange::Add),
+        // With one level left it is off, and the one before it is not.
+        button(Glyph::DELETE, &remove, LevelChange::Remove).leaves_focus_near(),
+    ];
+    Some(Element::row(row).spacing(Space::S).align(Align::Start))
 }
 
 /// Tells whether X and Y of `view` are shown apart.
@@ -315,16 +412,19 @@ fn is_separate(view: &DeviceView, (x, y): (Dpi, Dpi), separate_xy: bool) -> bool
     view.supported.contains(&SettingKind::DpiXy) && (separate_xy || x != y)
 }
 
-/// Returns the sensitivity group: presets, one slider (two with separate X
-/// and Y) and the X/Y switch, showing `x` and `y`.
+/// Returns the sensitivity group: the levels, one slider for the one in use (two with separate X
+/// and Y) and the X/Y switch.
 fn dpi_group(
     view: &DeviceView,
-    (x, y): (Dpi, Dpi),
+    levels: DpiLevels,
     separate_xy: bool,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let presets = dpi_presets(view, (x, y), separate_xy, strings)?;
+    if !view.supported.contains(&SettingKind::Dpi) {
+        return None;
+    }
+    let (x, y) = levels.in_use();
     let enabled = view.connection.is_some();
     let range = Rc::new(view.capabilities.dpi.clone()?);
     let key = view.key;
@@ -352,9 +452,10 @@ fn dpi_group(
         )
         .key(name)
     };
-    let mut group = Group::new()
-        .title(format!("{} ({})", strings.sensitivity, strings.unit_dpi))
-        .child(presets);
+    let mut group = Group::new().title(format!("{} ({})", strings.sensitivity, strings.unit_dpi));
+    if let Some(levels) = levels_row(view, levels, strings) {
+        group = group.child(levels);
+    }
     // Axis names are the same in every language.
     group = if separate {
         group
@@ -371,7 +472,12 @@ fn dpi_group(
             switch
         });
     }
-    let text = format!("{} {}", strings.dpi_hint, strings.values_kept_by_app);
+    let text = [
+        strings.dpi_hint,
+        strings.levels_help,
+        strings.values_kept_by_app,
+    ];
+    let text = text.join(" ");
     Some(
         with_help(
             group,
@@ -637,7 +743,86 @@ mod tests {
     use mygearpanel_i18n::Language;
 
     use super::*;
+    use crate::sample::sample_mouse;
     use crate::settings_store::DeviceKey;
+
+    fn levels_shown(view: &DeviceView) -> String {
+        dpi_levels(view).expect("levels").to_string()
+    }
+
+    /// Returns the sample mouse with `x` and `y` in force and these saved levels.
+    fn mouse_at((x, y): (u32, u32), saved: Option<&str>) -> DeviceView {
+        let [x, y] = [x, y].map(|value| Dpi::new(value).unwrap());
+        let mut view = sample_mouse();
+        view.settings = vec![Setting::Dpi(x), Setting::DpiXy { x, y }];
+        let saved = saved.map(|text| Setting::DpiLevels(text.parse().unwrap()));
+        view.settings.extend(saved);
+        view
+    }
+
+    #[test]
+    fn mouse_without_levels_shows_the_four_values_and_its_own() {
+        for (dpi, expected) in [
+            ((1600, 1600), "400 800 [1600] 3200"),
+            ((1200, 1200), "400 800 [1200] 1600 3200"),
+            ((800, 1600), "400 800 [800,1600] 1600 3200"),
+        ] {
+            assert_eq!(levels_shown(&mouse_at(dpi, None)), expected);
+        }
+
+        let mut low = mouse_at((800, 800), None);
+        let segment = mygearpanel_core::DpiSegment {
+            from: 800,
+            to: 2000,
+            step: 400,
+        };
+        low.capabilities.dpi = DpiRange::new(vec![segment]).ok();
+        assert_eq!(levels_shown(&low), "[800] 1600");
+
+        low.settings.clear();
+        assert_eq!(dpi_levels(&low), None, "the DPI is not known");
+    }
+
+    #[test]
+    fn level_in_use_follows_a_dpi_changed_by_an_older_version() {
+        let saved = "400 [800] 1600,1700";
+
+        let same = mouse_at((800, 800), Some(saved));
+        assert_eq!(levels_shown(&same), saved);
+        let changed = mouse_at((3200, 3200), Some(saved));
+        assert_eq!(levels_shown(&changed), "400 1600,1700 [3200]");
+    }
+
+    #[test]
+    fn dpi_changed_outside_the_page_to_that_of_a_level_chooses_it() {
+        for (dpi, saved, shown) in [
+            ((800, 800), "400 800 [1600] 3200", "400 [800] 1600 3200"),
+            ((1600, 1700), "[400] 1600 1600,1700", "400 1600 [1600,1700]"),
+            // Of two equal levels the one in use stays so.
+            ((800, 800), "400 800 [800] 3200", "400 800 [800] 3200"),
+        ] {
+            assert_eq!(levels_shown(&mouse_at(dpi, Some(saved))), shown, "{saved}");
+        }
+    }
+
+    #[test]
+    fn levels_of_a_mouse_with_one_sensitivity_have_equal_axes() {
+        let mut view = mouse_at((800, 800), Some("400,500 [800,900] 1600"));
+        view.supported.retain(|kind| *kind != SettingKind::DpiXy);
+        view.settings.retain(|it| it.kind() != SettingKind::DpiXy);
+
+        assert_eq!(levels_shown(&view), "400 [800] 1600");
+    }
+
+    #[test]
+    fn saved_level_that_the_mouse_does_not_take_is_shown_as_the_nearest() {
+        let saved = Some("50 [800] 1601,48000");
+
+        assert_eq!(
+            levels_shown(&mouse_at((800, 800), saved)),
+            "100 [800] 1600,44000"
+        );
+    }
 
     #[test]
     fn failure_text_names_action_setting_and_reason() {

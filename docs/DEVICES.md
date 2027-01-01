@@ -32,6 +32,9 @@ cable since MyGearPanel was started.
 | PRO X SUPERLIGHT 2 | mouse | wireless through a receiver (wireless PID `0x40A9`); cable (USB `046D:C09B`) | DPI (X and Y), polling rate, lift-off distance, surface mode, switch mode (LIGHTFORCE), single scroll step filter (BHOP), battery |
 <!-- devices:logitech:end -->
 
+MyGearPanel keeps up to five DPI levels of a mouse, each with X and Y of its own if you want. They are saved on
+this computer, not in the mouse, which only gets the DPI of the level you choose.
+
 Change these settings in the app, or with the `mygearpanel-cli` command
 ([CLI.md](CLI.md)). The protocol behind them:
 [protocols/logitech.md](protocols/logitech.md).

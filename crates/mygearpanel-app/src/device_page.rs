@@ -16,9 +16,9 @@ use mygearpanel_ui::{Align, Element, Glyph, Length, Replay, Space};
 use crate::app::{
     DeviceSummary, DeviceTab, HelpTopic, Model, Msg, Page, ShownFailure, asked_of_headset,
     bar_number, controlled_lights, device_line, failure_message, has_low_battery, is_in_use,
-    is_left_alone, last_static_color, other_layer, shown_debounce, shown_dpi_xy, shown_key_pairs,
-    shown_keys, shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep, shown_stored_light,
-    shown_works, vendor_app_texts,
+    is_left_alone, last_static_color, other_layer, shown_debounce, shown_dpi_levels,
+    shown_key_pairs, shown_keys, shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep,
+    shown_stored_light, shown_works, vendor_app_texts,
 };
 use crate::battery_page::{self, BatteryState};
 use crate::control::ControlConfig;
@@ -414,8 +414,8 @@ fn keyboard_tab_state(model: &Model) -> keyboard_page::TabState<'_> {
 /// Returns the tab "Sensor" of the mouse `view`.
 fn sensor_tab(model: &Model, view: &DeviceView) -> TabContent {
     let separate = model.separate_xy.contains(&view.key);
-    let dpi = shown_dpi_xy(model, view);
-    mouse_page::settings(view, dpi, separate, model.open_help, model.strings())
+    let levels = shown_dpi_levels(model, view);
+    mouse_page::settings(view, levels, separate, model.open_help, model.strings())
 }
 
 /// Returns the tab with the keys that the keyboard `view` stores, if it stores any, and the
