@@ -69,9 +69,9 @@ use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
-    DeviceInfo, DeviceParts, Equalizer, Error, FirmwareVersion, KeyChange, KeyColors, KeyLayer,
-    KeyPairs, KeyboardLayout, Lighting, PartId, Setting, SettingKind, SpareBattery, StoredKeys,
-    StoredMacros, WaitHandle,
+    DeviceInfo, DeviceParts, DpiLevels, Equalizer, Error, FirmwareVersion, KeyChange, KeyColors,
+    KeyLayer, KeyPairs, KeyboardLayout, Lighting, PartId, Setting, SettingKind, SpareBattery,
+    StoredKeys, StoredMacros, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -1392,6 +1392,19 @@ struct Slot {
     oled_dirty: OledDirty,
 }
 
+/// Returns the settings of `device`, and the levels of its DPI, which the app keeps for every
+/// mouse that takes its DPI from the computer.
+fn supported_kinds_of(device: &dyn Device) -> Vec<SettingKind> {
+    let mut supported = device.supported_settings().to_vec();
+    let takes_dpi = supported.contains(&SettingKind::Dpi)
+        && !device.keeps_settings()
+        && !device.keeps_setting(SettingKind::Dpi);
+    if takes_dpi && !supported.contains(&SettingKind::DpiLevels) {
+        supported.push(SettingKind::DpiLevels);
+    }
+    supported
+}
+
 /// Returns the supported settings that `device` keeps itself.
 fn kept_kinds_of(device: &dyn Device) -> Vec<SettingKind> {
     let supported = device.supported_settings().iter().copied();
@@ -1404,6 +1417,16 @@ impl Slot {
     /// Tells whether the device keeps the setting `kind` itself.
     fn keeps(&self, kind: SettingKind) -> bool {
         self.keeps_all || self.kept_kinds.contains(&kind)
+    }
+
+    /// Returns the level in use of `levels` as the setting that the device takes.
+    fn dpi_in_use(&self, levels: DpiLevels) -> Setting {
+        let (x, y) = levels.in_use();
+        if self.supported.contains(&SettingKind::DpiXy) {
+            Setting::DpiXy { x, y }
+        } else {
+            Setting::Dpi(x)
+        }
     }
 
     /// Returns the last known value of a setting `kind` that the device keeps itself.
@@ -2530,12 +2553,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Sends the checked `setting`; a timeout is tried once more, except on a
-    /// device that is asleep then and reports when it wakes up.
+    /// device that is asleep then and reports when it wakes up. Of the DPI levels the
+    /// device gets the one in use, as a DPI.
     fn send_checked(&mut self, index: usize, setting: Setting) -> mygearpanel_core::Result<()> {
         let curve = self.chosen_curve(index, setting);
         let curve = curve.map(|(equalizer, curve)| (equalizer, curve.to_owned()));
         let slot = &mut self.slots[index];
         let is_tried_once = slot.reports_waking();
+        let setting = match setting {
+            Setting::DpiLevels(levels) => slot.dpi_in_use(levels),
+            _ => setting,
+        };
         let device = slot.device.as_mut().ok_or(Error::Disconnected)?;
         let mut send = || match &curve {
             Some((equalizer, curve)) => device.set_custom_curve(*equalizer, curve),
@@ -2548,14 +2576,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Stores `setting` as saved, keeping DPI and DPI X/Y in step so the
-    /// next connect does not send an older value of the other.
+    /// next connect does not send an older value of the other. A level in use is saved as
+    /// both too: they are what is sent, and all that an older version reads.
     fn remember(&mut self, index: usize, setting: Setting, connection: Connection) {
+        if let Setting::DpiLevels(levels) = setting {
+            self.remember(index, self.slots[index].dpi_in_use(levels), connection);
+        }
         let slot = &self.slots[index];
         let key = slot.key;
         let mirrored = match setting {
             Setting::Dpi(dpi) => Some(Setting::DpiXy { x: dpi, y: dpi }),
             Setting::DpiXy { x, .. } => Some(Setting::Dpi(x)),
-            Setting::PollingRate(_)
+            Setting::DpiLevels(_)
+            | Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Surface(_)
             | Setting::Switches(_)
@@ -3022,7 +3055,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             lost_since: closed_for.map(|_| self.now),
             connection: device.connection(),
             capabilities,
-            supported: device.supported_settings().to_vec(),
+            supported: supported_kinds_of(device.as_ref()),
             battery: known_battery(battery.as_ref(), old.and_then(|old| old.battery)),
             spare_battery: None,
             key_colors: old.and_then(|old| old.key_colors.clone()),
@@ -3180,6 +3213,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let (key, connection) = (slot.key, slot.connection);
         let mut changed = false;
         for kind in slot.supported.clone() {
+            // The mouse does not know the levels, and the DPI in force is sent by itself.
+            if kind == SettingKind::DpiLevels {
+                continue;
+            }
             let scope = scope(kind, connection);
             let keeps = self.slots[index].keeps(kind);
             let saved = self.store.get(key, kind, scope).filter(|_| !keeps);
@@ -4200,9 +4237,14 @@ fn outcome<E: fmt::Display>(result: &Result<(), E>) -> String {
 }
 
 /// Whether a new value of kind `new` makes a waiting one of kind `old`
-/// useless: the same kind does, and DPI and DPI X/Y set the same thing.
+/// useless: the same kind does, and DPI, DPI X/Y and the DPI levels set the same thing.
 fn replaces(new: SettingKind, old: SettingKind) -> bool {
-    let is_dpi = |kind| matches!(kind, SettingKind::Dpi | SettingKind::DpiXy);
+    let is_dpi = |kind| {
+        matches!(
+            kind,
+            SettingKind::Dpi | SettingKind::DpiXy | SettingKind::DpiLevels
+        )
+    };
     new == old || (is_dpi(new) && is_dpi(old))
 }
 
@@ -4226,6 +4268,7 @@ const fn scope(kind: SettingKind, connection: Connection) -> Option<Connection> 
         SettingKind::PollingRate => Some(connection),
         SettingKind::Dpi
         | SettingKind::DpiXy
+        | SettingKind::DpiLevels
         | SettingKind::LiftOff
         | SettingKind::Surface
         | SettingKind::Switches
@@ -4253,6 +4296,7 @@ fn check(
     let dpis = match setting {
         Setting::Dpi(dpi) => vec![dpi],
         Setting::DpiXy { x, y } => vec![x, y],
+        Setting::DpiLevels(all) => all.levels().iter().flat_map(|it| [it.0, it.1]).collect(),
         Setting::PollingRate(rate) => {
             if capabilities.polling_rates.contains(&rate) {
                 return Ok(());
@@ -4411,6 +4455,7 @@ mod tests {
     use crate::preferences::Preferences;
     use crate::profiles::ProfileMsg;
 
+    mod dpi_levels;
     mod firmware;
     mod key_colors;
     mod key_pairs;

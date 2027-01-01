@@ -62,7 +62,8 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
         match *setting {
             Setting::DpiXy { x, y } => return Some((x, y)),
             Setting::Dpi(dpi) => plain = Some((dpi, dpi)),
-            Setting::PollingRate(_)
+            Setting::DpiLevels(_)
+            | Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Surface(_)
             | Setting::Switches(_)
@@ -219,7 +220,7 @@ pub(crate) fn problem_text(problem: AppProblem, strings: &Strings) -> String {
 /// Returns the name of the setting `kind` within a sentence.
 pub(crate) const fn setting_name(kind: SettingKind, strings: &Strings) -> &'static str {
     match kind {
-        SettingKind::Dpi => strings.setting_dpi,
+        SettingKind::Dpi | SettingKind::DpiLevels => strings.setting_dpi,
         SettingKind::DpiXy => strings.setting_dpi_xy,
         SettingKind::PollingRate => strings.setting_polling_rate,
         SettingKind::LiftOff => strings.setting_lift_off,

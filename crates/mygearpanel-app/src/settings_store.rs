@@ -6,6 +6,7 @@
 //! ```text
 //! 046d:40a9.dpi = 1600
 //! 046d:40a9.dpi_xy = 800,1600
+//! 046d:40a9.dpi_levels = 400 [800,1600] 3200
 //! 046d:40a9.polling_rate.wired = 4000
 //! 046d:40a9.polling_rate.wireless = 1000
 //! 046d:40a9.lift_off = low
@@ -433,6 +434,7 @@ macro_rules! setting_names {
 setting_names! {
     Dpi => "dpi",
     DpiXy => "dpi_xy",
+    DpiLevels => "dpi_levels",
     PollingRate => "polling_rate",
     LiftOff => "lift_off",
     Surface => "surface",
@@ -487,6 +489,7 @@ fn value_text(setting: Setting) -> String {
     match setting {
         Setting::Dpi(dpi) => dpi.get().to_string(),
         Setting::DpiXy { x, y } => format!("{},{}", x.get(), y.get()),
+        Setting::DpiLevels(levels) => levels.to_string(),
         Setting::PollingRate(rate) => rate.as_hz().to_string(),
         Setting::LiftOff(lift_off) => lift_off.to_string(),
         Setting::Surface(mode) => mode.to_string(),
@@ -609,6 +612,7 @@ fn parse_value(kind: SettingKind, value: &str) -> Option<Setting> {
                 y: dpi(y)?,
             })
         }
+        SettingKind::DpiLevels => value.parse().ok().map(Setting::DpiLevels),
         SettingKind::PollingRate => PollingRate::from_hz(value.parse().ok()?)
             .ok()
             .map(Setting::PollingRate),
@@ -1027,6 +1031,34 @@ mod tests {
             store.set(KEY, setting, connection);
             assert!(!store.to_text().contains(line), "{}", store.to_text());
             assert!(store.to_text().contains(&value_text(setting)));
+        }
+    }
+
+    #[test]
+    fn levels_are_read_and_written_back() {
+        let text = "046d:40a9.dpi = 1600\n046d:40a9.dpi_levels = 400 [800] 1600,1700\n";
+
+        let (store, errors) = parse(text);
+
+        assert_eq!(errors, [""; 0]);
+        let levels = Setting::DpiLevels("400 [800] 1600,1700".parse().unwrap());
+        assert_eq!(store.get(KEY, SettingKind::DpiLevels, None), Some(levels));
+        assert_eq!(store.to_text(), text);
+    }
+
+    #[test]
+    fn line_of_levels_that_is_not_understood_is_kept() {
+        for value in ["400 800", "[400] [800]", "[10]", "[400] 1 2 3 4 5"] {
+            let text = format!("046d:40a9.dpi_levels = {value}\n");
+
+            let (mut store, errors) = parse(&text);
+
+            assert_eq!(errors, [""; 0]);
+            assert_eq!(store.get(KEY, SettingKind::DpiLevels, None), None);
+            assert_eq!(store.to_text(), text);
+
+            store.set(KEY, Setting::DpiLevels("[800]".parse().unwrap()), None);
+            assert_eq!(store.to_text(), "046d:40a9.dpi_levels = [800]\n");
         }
     }
 

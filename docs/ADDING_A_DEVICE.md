@@ -348,6 +348,10 @@ Decide for every setting who keeps it:
 - The app, for a value that the device cannot tell: `read` returns `Ok(None)`. The
   app shows and sends only what the user chose.
 
+The DPI levels of a mouse need nothing in the driver: the app keeps them for every device that
+takes `SettingKind::Dpi` and does not keep it itself, and sends the one in use as `Dpi` or
+`DpiXy`.
+
 A device that works with settings of its own until `Device::take_control` also implements
 `Device::own_settings`, so that it feels the same under the control of the app. Send only
 requests that were recorded as reads, and check the answer (format, size, checksum) before you

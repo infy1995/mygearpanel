@@ -1478,8 +1478,16 @@ fn dpi_settings(x: u32, y: u32) -> Result<[(Setting, Option<Connection>); 2]> {
     Ok([(Setting::Dpi(x), None), (Setting::DpiXy { x, y }, None)])
 }
 
-// What the test profile holds, with slot 2 in use.
+// What the test profile holds, with slot 2 in use. Slot 4 is off.
 fn own_settings_of_the_test_profile() -> Result<OwnSettings> {
+    let mut own = own_settings_without_levels()?;
+    let levels = Setting::DpiLevels("800 1200 [1600,1700] 2400".parse()?);
+    own.settings.push((levels, None));
+    Ok(own)
+}
+
+// The same without the levels, which are only there if slot 2 can be used.
+fn own_settings_without_levels() -> Result<OwnSettings> {
     let mut settings = dpi_settings(1600, 1700)?.to_vec();
     settings.extend([
         (Setting::LiftOff(LiftOff::Medium), None),
@@ -1539,6 +1547,53 @@ fn own_settings_sends_only_the_reads_that_are_known() {
 }
 
 #[test]
+fn own_settings_have_the_levels_that_are_on() {
+    // Slot 4 of the test profile is off.
+    for (slot, expected) in [
+        (0, "[800] 1200 1600,1700 2400"),
+        (3, "800 1200 1600,1700 [2400]"),
+    ] {
+        let (mut mouse, transport) = connect_receiver().unwrap();
+        push_profile_2(&transport, slot);
+        push_sector(&transport, &test_profile());
+
+        let own = mouse.own_settings().unwrap();
+
+        let levels = Setting::DpiLevels(expected.parse().unwrap());
+        assert!(own.settings.contains(&(levels, None)), "{own:?}");
+    }
+}
+
+#[test]
+fn own_settings_leave_out_a_level_that_the_mouse_does_not_offer() {
+    // Built here: a mouse with 100 to 1500 DPI.
+    let dpi_list = [
+        0x11, 0x01, 0x09, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x64, 0xe0, 0x01, 0x05, 0xdc,
+    ];
+    let transport = ScriptedTransport::default();
+    push_connect(
+        &transport,
+        RECEIVER_SLOT,
+        &[&dpi_list],
+        &on(RECEIVER_SLOT, &RATE_LIST_RECEIVER),
+    );
+    let mut mouse = LogitechMouse::connect(
+        transport.clone(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    )
+    .unwrap();
+    push_profile_2(&transport, 1);
+    push_sector(&transport, &test_profile());
+
+    let own = mouse.own_settings().unwrap();
+
+    let levels = Setting::DpiLevels("800 [1200]".parse().unwrap());
+    assert!(own.settings.contains(&(levels, None)), "{own:?}");
+}
+
+#[test]
 fn own_settings_with_factory_buttons_leave_none_out() {
     let (mut mouse, transport) = connect_receiver().unwrap();
     push_profile_2(&transport, 2);
@@ -1553,7 +1608,7 @@ fn own_settings_with_factory_buttons_leave_none_out() {
     assert_eq!(own, expected);
     assert_eq!(
         mouse.take_notes(),
-        ["stored profile: format 7, 255 bytes, checksum right"]
+        ["stored profile: format 7, 255 bytes, checksum right; levels: 4"]
     );
 }
 
@@ -1717,7 +1772,7 @@ fn own_settings_of_a_mouse_that_stays_busy_fail_after_the_second_answer() {
 }
 
 #[test]
-fn own_settings_with_a_dpi_slot_that_is_off_or_missing_ask_for_its_values() {
+fn own_settings_without_the_slot_in_use_have_no_levels() {
     // Slot 4 of the test profile is off; there is no slot 5.
     for slot in [4, 5] {
         let (mut mouse, transport) = connect_receiver().unwrap();
@@ -1734,7 +1789,7 @@ fn own_settings_with_a_dpi_slot_that_is_off_or_missing_ask_for_its_values() {
         let own = mouse.own_settings().unwrap();
 
         // The scroll filter and the report rate of the profile stay.
-        let mut expected = own_settings_of_the_test_profile().unwrap();
+        let mut expected = own_settings_without_levels().unwrap();
         expected.settings.drain(..3);
         expected.settings.extend(dpi_settings(800, 800).unwrap());
         let high = (Setting::LiftOff(LiftOff::High), None);
@@ -1786,7 +1841,7 @@ fn own_settings_outside_the_limits_of_the_mouse_are_not_taken_from_the_profile()
 
     let own = mouse.own_settings().unwrap();
 
-    let mut expected = own_settings_of_the_test_profile().unwrap();
+    let mut expected = own_settings_without_levels().unwrap();
     // Its DPI and its report rate.
     expected.settings.drain(..2);
     expected.settings.pop();
@@ -1829,7 +1884,7 @@ fn note_of_a_stored_profile_has_no_bytes_of_it() {
 
     assert_eq!(
         mouse.take_notes(),
-        ["stored profile: format 7, 255 bytes, checksum right; left out: buttons"]
+        ["stored profile: format 7, 255 bytes, checksum right; levels: 4; left out: buttons"]
     );
 }
 

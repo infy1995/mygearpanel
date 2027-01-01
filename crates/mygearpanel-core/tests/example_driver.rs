@@ -69,6 +69,7 @@ impl<T: Transport> Device for ExampleMouse<T> {
             // Listing every variant (no `_`) makes the compiler point here
             // when a new setting is added.
             other @ (Setting::DpiXy { .. }
+            | Setting::DpiLevels(_)
             | Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Surface(_)

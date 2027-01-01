@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use mygearpanel_core::{
-    Battery, Connection, Dpi, DpiRange, DpiSegment, Error, LiftOff, PollingRate, Result,
+    Battery, Connection, Dpi, DpiLevels, DpiRange, DpiSegment, Error, LiftOff, PollingRate, Result,
     ScrollGuard, SurfaceMode, SwitchMode,
 };
 
@@ -770,6 +770,8 @@ pub struct StoredProfile {
     pub wireless_rate: Option<PollingRate>,
     /// X and Y DPI of the asked slot.
     pub dpi: Option<(Dpi, Dpi)>,
+    /// X and Y DPI of every slot; `None` is one that is off.
+    pub slots: [Option<(Dpi, Dpi)>; DpiLevels::MAX],
     /// The lift-off distance of the asked slot.
     pub lift_off: Option<LiftOff>,
     /// The filter for a single scroll step.
@@ -854,7 +856,8 @@ pub fn is_sector_whole(sector: &[u8]) -> bool {
         .is_some_and(|(data, stored)| crc_ccitt(data) == u16::from_be_bytes(*stored))
 }
 
-/// Reads the settings out of a profile of format 7, with the DPI of `slot`, counted from 0.
+/// Reads the settings out of a profile of format 7, with the DPI of every slot and of `slot`,
+/// counted from 0, alone.
 ///
 /// A slot that is off or does not exist has no DPI and no lift-off distance.
 ///
@@ -867,12 +870,13 @@ pub fn is_sector_whole(sector: &[u8]) -> bool {
 pub fn decode_profile(sector: &[u8], slot: u8) -> Result<StoredProfile> {
     let sector = require(sector, SECTOR_LEN, "stored profile")?;
     let (slots, _) = sector[PROFILE_DPI_SLOTS].as_chunks();
-    let slot = slots.get(usize::from(slot)).and_then(|slot| {
-        let [x_low, x_high, y_low, y_high, lift_off] = *slot;
+    let slots = std::array::from_fn(|index| {
+        let [x_low, x_high, y_low, y_high, lift_off] = *slots.get(index)?;
         let x = Dpi::new(u32::from(u16::from_le_bytes([x_low, x_high]))).ok()?;
         let y = Dpi::new(u32::from(u16::from_le_bytes([y_low, y_high]))).ok()?;
         Some(((x, y), lift_off_from_wire(lift_off).ok()))
     });
+    let slot = slots.get(usize::from(slot)).copied().flatten();
     let scroll_guard = match sector[PROFILE_SCROLL_GUARD] {
         PROFILE_SCROLL_GUARD_OFF => Some(ScrollGuard::OFF),
         units => ScrollGuard::after_ms(u16::from(units) * ScrollGuard::STEP_MS).ok(),
@@ -880,6 +884,7 @@ pub fn decode_profile(sector: &[u8], slot: u8) -> Result<StoredProfile> {
     Ok(StoredProfile {
         wireless_rate: decode_rate(sector).ok(),
         dpi: slot.map(|(dpi, _)| dpi),
+        slots: slots.map(|slot| slot.map(|(dpi, _)| dpi)),
         lift_off: slot.and_then(|(_, lift_off)| lift_off),
         scroll_guard,
         has_factory_buttons: sector[PROFILE_BUTTONS] == *FACTORY_BUTTONS.as_flattened(),
@@ -2402,6 +2407,13 @@ mod tests {
             StoredProfile {
                 wireless_rate: Some(PollingRate::Hz1000),
                 dpi: Some((dpi(800), dpi(800))),
+                slots: [
+                    Some((dpi(800), dpi(800))),
+                    Some((dpi(1200), dpi(1200))),
+                    Some((dpi(1600), dpi(1600))),
+                    Some((dpi(2400), dpi(2400))),
+                    Some((dpi(3200), dpi(3200))),
+                ],
                 lift_off: Some(LiftOff::Medium),
                 scroll_guard: Some(ScrollGuard::OFF),
                 has_factory_buttons: true,
@@ -2418,6 +2430,13 @@ mod tests {
             StoredProfile {
                 wireless_rate: Some(PollingRate::Hz2000),
                 dpi: Some((dpi(1600), dpi(1700))),
+                slots: [
+                    Some((dpi(800), dpi(800))),
+                    Some((dpi(1200), dpi(1200))),
+                    Some((dpi(1600), dpi(1700))),
+                    Some((dpi(2400), dpi(2400))),
+                    None,
+                ],
                 lift_off: Some(LiftOff::Medium),
                 scroll_guard: Some(ScrollGuard::after_ms(600).unwrap()),
                 has_factory_buttons: false,
