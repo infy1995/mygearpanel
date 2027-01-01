@@ -1079,31 +1079,35 @@ mod tests {
     }
 
     #[test]
-    fn what_a_wheel_can_do_fits_into_one_line_of_the_smallest_window() {
+    fn names_of_what_a_wheel_can_do_fit_on_their_tiles() {
         let mut theme = Theme::dark();
-        // The width of the smallest window without the bar and the sides of the panel.
-        let room = 880.0 - theme.metrics.sidebar_width - 2.0 * theme.spacing.xl;
+        let spacing = theme.spacing;
+        // Four side by side in the narrowest panel, and seven from their least width on.
+        let narrowest = theme.metrics.options_width_narrow - 2.0 * spacing.xl;
+        let tile = ((narrowest - 3.0 * spacing.s) / 4.0).min(theme.metrics.wheel_tile_width);
         for family in [theme.fonts.text, &["Segoe UI"]] {
             theme.fonts.text = family;
             let mut system = TextSystem::new(&theme.fonts).unwrap();
+            // As the name of the chosen tile.
+            let style = TextStyle {
+                weight: FontWeight::Semibold,
+                ..theme.text_style(TextRole::Caption)
+            };
             for language in Language::ALL {
                 let strings = language.strings();
-                let names = [
-                    strings.wheel_key_brightness,
+                for name in [
+                    strings.lighting_brightness,
                     strings.wheel_volume,
                     strings.wheel_tracks,
                     strings.wheel_scroll,
                     strings.wheel_scroll_sideways,
                     strings.wheel_zoom,
                     strings.wheel_nothing,
-                ];
-                let buttons = names.map(|name| ChoiceButton::<()>::new(name, false).into());
-                let row = Element::row(buttons.into()).spacing(Space::Xs);
-                let endless = Size::new(f32::INFINITY, f32::INFINITY);
-
-                let width = row.measure(endless, &mut system, &theme).width;
-
-                assert!(width <= room, "{language:?}: {width} in {room}");
+                ] {
+                    let width = system.measure_text(name, &style, f32::INFINITY).width;
+                    let needed = width + 2.0 * spacing.xs;
+                    assert!(needed <= tile, "{name}: {needed} in {tile}");
+                }
             }
         }
     }

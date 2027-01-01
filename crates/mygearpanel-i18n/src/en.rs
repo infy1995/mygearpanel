@@ -505,7 +505,6 @@ pub(crate) const EN: Strings = Strings {
     ask_delete_profile,
     keyboard_profiles_stay: "Profiles in the memory of the keyboard stay as they are.",
     keys: "Keys",
-    wheel_key_brightness: "Key brightness",
     wheel_volume: "Volume",
     wheel_tracks: "Tracks",
     wheel_scroll: "Scroll",

@@ -23,6 +23,7 @@ use mygearpanel_ui::widget::{
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole, Theme};
 
 use crate::app::{HelpTopic, Msg};
+use crate::control::WheelAction;
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
@@ -46,6 +47,7 @@ const COUNT_DIGITS: usize = 3;
 /// How many kinds of work stand in one row, and how many where they have the room.
 const KIND_COLUMNS: usize = 4;
 const WIDE_KIND_COLUMNS: usize = 8;
+const WIDE_WHEEL_COLUMNS: usize = WheelAction::ALL.len();
 
 /// The key of the button that starts to choose a key and of the one that gives it up, so the
 /// keyboard focus goes from one to the other.
@@ -170,6 +172,16 @@ pub(crate) struct PickedKey {
     pub rows: Vec<KeyRow>,
 }
 
+/// How many tiles of a [`KeyRow::Tiles`] stand side by side in a wide panel. In a narrow one
+/// four do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WideTiles {
+    /// Eight, for the kinds of work.
+    Kinds,
+    /// All that turning a wheel can do.
+    Wheel,
+}
+
 /// One group of choices for the picked part.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum KeyRow {
@@ -197,9 +209,15 @@ pub(crate) enum KeyRow {
         /// What follows from it.
         then: String,
     },
-    /// The kinds of work, each with its sign. The options of the chosen one are below; none
-    /// is chosen if what the key does is none of them.
-    Tiles(Vec<KeyOption>),
+    /// Tiles of which one is chosen, each with its sign: the kinds of work, whose options
+    /// are below, or what turning the wheel does. None is chosen if what the key does is
+    /// none of them.
+    Tiles {
+        /// One for each tile.
+        options: Vec<KeyOption>,
+        /// How many stand side by side in a wide panel.
+        wide: WideTiles,
+    },
     /// Buttons of which one is chosen.
     Buttons(Vec<KeyOption>),
     /// The shortcut that is pressed.
@@ -555,7 +573,7 @@ impl KeysPage<'_> {
                 button_when(self.is_enabled(), name, msg.clone()).once_per_press(),
                 muted(then).width(Length::Fill),
             ])],
-            KeyRow::Tiles(options) => vec![self.tiles(options)],
+            KeyRow::Tiles { options, wide } => vec![self.tiles(options, *wide)],
             KeyRow::Buttons(options) => {
                 let buttons = options.iter().map(|option| self.button(option));
                 vec![Element::wrapping_row(buttons.collect()).spacing(Space::Xs)]
@@ -665,16 +683,25 @@ impl KeysPage<'_> {
     }
 
     /// Returns one tile for each of `options`.
-    fn tiles(&self, options: &[KeyOption]) -> Element<Msg> {
-        let tiles = options.iter().filter_map(|option| {
-            let tile = Tile::new(option.icon?, option.name);
-            Some((tile, option.msg.clone()))
-        });
-        let chosen = options.iter().position(|option| option.is_chosen);
+    fn tiles(&self, options: &[KeyOption], wide: WideTiles) -> Element<Msg> {
+        let options = options
+            .iter()
+            .filter_map(|option| Some((option.icon?, option)));
+        let chosen = options.clone().position(|(_, option)| option.is_chosen);
+        let tiles =
+            options.map(|(sign, option)| (Tile::new(sign, option.name), option.msg.clone()));
         let tiles = Tiles::new(tiles, KIND_COLUMNS, chosen.unwrap_or(usize::MAX))
             .enabled(self.is_enabled())
             .once_per_press();
-        Element::from(tiles).widens_to(WIDE_KIND_COLUMNS, |theme| theme.metrics.kind_tile_width)
+        let tiles = Element::from(tiles);
+        match wide {
+            WideTiles::Kinds => {
+                tiles.widens_to(WIDE_KIND_COLUMNS, |theme| theme.metrics.kind_tile_width)
+            }
+            WideTiles::Wheel => {
+                tiles.widens_to(WIDE_WHEEL_COLUMNS, |theme| theme.metrics.wheel_tile_width)
+            }
+        }
     }
 
     /// Returns the lines with the `modifiers` and the `key` of a shortcut, and
@@ -1331,7 +1358,10 @@ mod tests {
             }
         });
         let rows = vec![
-            KeyRow::Tiles(kinds.into()),
+            KeyRow::Tiles {
+                options: kinds.into(),
+                wide: WideTiles::Kinds,
+            },
             KeyRow::Buttons(vec![option("one", A), option("two", G)]),
         ];
         KeysView {
@@ -1353,6 +1383,22 @@ mod tests {
                 rows,
             }),
         }
+    }
+
+    #[test]
+    fn tiles_mark_the_chosen_option_after_one_without_a_sign() {
+        let mut view = view();
+        let KeyRow::Tiles { options, .. } = &mut view.picked.as_mut().unwrap().rows[0] else {
+            panic!("the kinds come first");
+        };
+        options[0].icon = None;
+        let tab = Tab::new(view, Some(G));
+
+        let nodes = tab.program.describe().nodes;
+        let mut tellings = nodes.iter().map(|node| &node.telling);
+        let media = Language::English.strings().key_media;
+        let tile = tellings.find(|telling| telling.name == media).unwrap();
+        assert_eq!(tile.is_on, Some(true));
     }
 
     #[test]

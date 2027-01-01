@@ -129,13 +129,26 @@ pub(crate) const fn kind_name_and_sign(
 /// Returns what the work of the control wheel of a keyboard is called.
 pub(crate) const fn wheel_action_name(action: WheelAction, strings: &Strings) -> &'static str {
     match action {
-        WheelAction::KeyBrightness => strings.wheel_key_brightness,
+        WheelAction::KeyBrightness => strings.lighting_brightness,
         WheelAction::Volume => strings.wheel_volume,
         WheelAction::Tracks => strings.wheel_tracks,
         WheelAction::Scroll => strings.wheel_scroll,
         WheelAction::ScrollSideways => strings.wheel_scroll_sideways,
         WheelAction::Zoom => strings.wheel_zoom,
         WheelAction::Nothing => strings.wheel_nothing,
+    }
+}
+
+/// Returns the sign of the work of the control wheel of a keyboard.
+pub(crate) const fn wheel_action_sign(action: WheelAction) -> Glyph {
+    match action {
+        WheelAction::KeyBrightness => Glyph::BRIGHTER,
+        WheelAction::Volume => Glyph::VOLUME,
+        WheelAction::Tracks => Glyph::NEXT,
+        WheelAction::Scroll => Glyph::SCROLL,
+        WheelAction::ScrollSideways => Glyph::SIDEWAYS,
+        WheelAction::Zoom => Glyph::ZOOM,
+        WheelAction::Nothing => Glyph::CROSS,
     }
 }
 

@@ -12,7 +12,7 @@ use mygearpanel_i18n::Strings;
 use crate::app::Msg;
 use crate::key_actions::MODIFIERS;
 use crate::key_editor::{ActionKind, KeysMsg};
-use crate::keys_page::{KeyOption, KeyRow};
+use crate::keys_page::{KeyOption, KeyRow, WideTiles};
 use crate::work_names::{
     function_name, kind_name_and_sign, media_name, mouse_name, work_glyph, work_name,
 };
@@ -60,7 +60,10 @@ impl<M: Copy + PartialEq> ActionPicker<'_, M> {
             .chain(kinds.map(ActionKind::from));
         let tiles: Vec<KeyOption> = kinds.map(|kind| self.tile(kind)).collect();
         let is_offered = tiles.iter().any(|tile| tile.is_chosen);
-        let mut rows = vec![KeyRow::Tiles(tiles)];
+        let mut rows = vec![KeyRow::Tiles {
+            options: tiles,
+            wide: WideTiles::Kinds,
+        }];
         match self.open.filter(|_| is_offered) {
             Some(ActionKind::Press) => rows.push(self.press_row()),
             Some(ActionKind::Macro) => rows.extend(macro_rows()),
@@ -194,7 +197,7 @@ mod tests {
         ] {
             let rows = rows(kinds, None, Some(ActionKind::Usual));
 
-            let [KeyRow::Tiles(tiles)] = &rows[..] else {
+            let [KeyRow::Tiles { options: tiles, .. }] = &rows[..] else {
                 panic!("{rows:?}");
             };
             let names: Vec<_> = tiles.iter().map(|tile| tile.name).collect();
@@ -233,7 +236,11 @@ mod tests {
         for (action, expected) in [(Some(LOUDER), &["Louder"][..]), (None, &[])] {
             let rows = rows(&KINDS, action, Some(ActionKind::Media));
 
-            let [KeyRow::Tiles(tiles), KeyRow::Buttons(options)] = &rows[..] else {
+            let [
+                KeyRow::Tiles { options: tiles, .. },
+                KeyRow::Buttons(options),
+            ] = &rows[..]
+            else {
                 panic!("{rows:?}");
             };
             assert_eq!(marked(tiles), ["Media"]);
@@ -245,7 +252,7 @@ mod tests {
     fn unknown_work_marks_no_tile() {
         let rows = rows(&KINDS, None, None);
 
-        let [KeyRow::Tiles(tiles)] = &rows[..] else {
+        let [KeyRow::Tiles { options: tiles, .. }] = &rows[..] else {
             panic!("{rows:?}");
         };
         assert_eq!(marked(tiles), [""; 0]);

@@ -139,6 +139,7 @@ const METRICS: Metrics = Metrics {
     pick_button_width: 134.0,
     row_label_width_narrow: 96.0,
     kind_tile_width: 73.0,
+    wheel_tile_width: 96.0,
     blend_tile_width: 87.0,
     pair_tile_width: 128.0,
     key_sample_width: 52.0,
@@ -288,6 +289,12 @@ impl Glyph {
     pub const BLUETOOTH: Self = Self('\u{E702}');
     /// Two arrows in opposite directions, for keys that work as a pair.
     pub const PAIR: Self = Self('\u{E8AB}');
+    /// Two arrows up and down, for a wheel that scrolls.
+    pub const SCROLL: Self = Self('\u{E8CB}');
+    /// Two arrows left and right, for a wheel that scrolls sideways.
+    pub const SIDEWAYS: Self = Self('\u{E8AB}');
+    /// A magnifying glass with a plus, for zooming.
+    pub const ZOOM: Self = Self('\u{E8A3}');
     /// Sparkles, for a lighting effect.
     pub const EFFECT: Self = Self('\u{F4A5}');
     /// A palette, for a color.
@@ -590,6 +597,8 @@ pub struct Metrics {
     pub row_label_width_narrow: f32,
     /// Least width of the tile of a kind of work, for all of them to stand in one row.
     pub kind_tile_width: f32,
+    /// Least width of the tile of what a wheel can do, for all of them to stand in one row.
+    pub wheel_tile_width: f32,
     /// Least width of the picture of what fills the keys of a keyboard, for four of them to
     /// stand in one row: the longest name in it is whole.
     pub blend_tile_width: f32,

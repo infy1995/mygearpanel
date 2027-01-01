@@ -179,6 +179,7 @@ fn size_values(
             head_slider_width,
             pick_button_width,
             kind_tile_width,
+            wheel_tile_width,
             blend_tile_width,
             half_min_width,
             pair_tile_width,
