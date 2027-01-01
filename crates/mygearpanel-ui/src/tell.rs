@@ -145,14 +145,35 @@ pub struct NodeId {
 }
 
 /// What can be done with a [`Node`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says on its own what can be done"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Can {
     /// It can be clicked.
     pub click: bool,
     /// It can have the keyboard focus.
     pub focus: bool,
+    /// Its value can be set to a number.
+    pub number: bool,
     /// It can be typed into.
     pub text: bool,
+}
+
+/// Something to do with a [`Node`], see [`Program::act`](crate::Program::act).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// Click it.
+    Click,
+    /// Give it the keyboard focus, which also brings it into view.
+    Focus,
+    /// Bring it into view.
+    Reveal,
+    /// Set its value, one of its [`Range`]; the nearest that it can take is used.
+    Number(f64),
+    /// Put this text in place of the one in it.
+    Text(String),
 }
 
 /// One thing that the page says.
@@ -252,6 +273,15 @@ pub(crate) fn with_unit(value: &str, unit: &str) -> String {
     } else {
         format!("{value} {unit}")
     }
+}
+
+/// Returns the whole number nearest to `number` from `least` to `most`; `least` for NaN.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the number is between two whole ones"
+)]
+pub(crate) fn whole(number: f64, least: i32, most: i32) -> i32 {
+    number.round().max(f64::from(least)).min(f64::from(most)) as i32
 }
 
 /// Returns the code of `color`, e.g. "#FF6600".

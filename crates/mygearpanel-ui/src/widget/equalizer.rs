@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure};
 use crate::element::{Adjust, Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
-use crate::tell::{Kind, Range, Telling};
+use crate::tell::{Kind, Range, Telling, whole};
 use crate::theme::{Space, TextRole, Theme};
 use crate::widget::Label;
 use crate::widget::slider::thumb_color;
@@ -27,6 +27,8 @@ const PAGE_STEPS: i32 = 6;
 /// It takes the full width of its parent; the bands share it.
 pub struct Equalizer<Msg> {
     scale: Scale,
+    /// See [`Equalizer::per_decibel`].
+    per_decibel: i32,
     text: Rc<dyn Fn(i32) -> String>,
     enabled: bool,
     bands: Vec<Band<Msg>>,
@@ -48,6 +50,7 @@ impl<Msg> Equalizer<Msg> {
                 limit: limit.max(1),
                 step: step.max(1),
             },
+            per_decibel: 1,
             text: Rc::new(text),
             enabled: true,
             bands: Vec::new(),
@@ -71,6 +74,14 @@ impl<Msg> Equalizer<Msg> {
         self
     }
 
+    /// Returns the equalizer with values of which `count` (at least one, the default) make a
+    /// decibel: 10 for tenths. A screen reader gets its range in decibels.
+    #[must_use]
+    pub const fn per_decibel(mut self, count: i32) -> Self {
+        self.per_decibel = if count < 1 { 1 } else { count };
+        self
+    }
+
     /// Returns the equalizer enabled (the default) or disabled.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
@@ -83,6 +94,7 @@ impl<Msg: 'static> From<Equalizer<Msg>> for Element<Msg> {
     fn from(equalizer: Equalizer<Msg>) -> Self {
         let Equalizer {
             scale,
+            per_decibel,
             text,
             enabled,
             bands,
@@ -108,11 +120,19 @@ impl<Msg: 'static> From<Equalizer<Msg>> for Element<Msg> {
                 text: Rc::clone(&text),
                 value: band.value,
                 scale,
+                per_decibel,
                 enabled,
             };
             let mut slider = Self::leaf(slider).key("band").width(Length::Fill);
             if enabled {
                 let (current, on_change) = (band.value, band.on_change);
+                let set = Rc::clone(&on_change);
+                slider = slider.on_number(move |decibels| {
+                    let value = decibels * f64::from(per_decibel);
+                    let new = scale.nearest(value);
+                    let is_now = whole(value, -scale.limit, scale.limit) == current;
+                    (!is_now && new != current).then(|| set(new))
+                });
                 slider = slider.on_adjust(move |adjust| {
                     let new = scale.adjust(current, adjust);
                     (new != current).then(|| on_change(new))
@@ -176,6 +196,15 @@ impl Scale {
     fn fraction_of(self, value: i32) -> f32 {
         let limit = f64::from(self.limit);
         ((f64::from(self.clamp(value)) + limit) / (2.0 * limit)) as f32
+    }
+
+    /// Returns the step nearest to `value`, or the end that it reaches.
+    fn nearest(self, value: f64) -> i32 {
+        if value.abs() >= f64::from(self.limit) {
+            return whole(value, -self.limit, self.limit);
+        }
+        let steps = whole(value / f64::from(self.step), -self.limit, self.limit);
+        self.clamp(steps.saturating_mul(self.step))
     }
 
     fn clamp(self, value: i32) -> i32 {
@@ -288,6 +317,8 @@ struct Track {
     text: Rc<dyn Fn(i32) -> String>,
     value: i32,
     scale: Scale,
+    /// See [`Equalizer::per_decibel`].
+    per_decibel: i32,
     enabled: bool,
 }
 
@@ -351,14 +382,15 @@ impl Draw for Track {
     }
 
     fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        let decibels = |value: i32| f64::from(value) / f64::from(self.per_decibel);
         Telling {
             name: self.name.clone(),
             value: (self.text)(self.value),
             range: Some(Range {
-                value: f64::from(self.scale.clamp(self.value)),
-                min: f64::from(-self.scale.limit),
-                max: f64::from(self.scale.limit),
-                step: f64::from(self.scale.step),
+                value: decibels(self.scale.clamp(self.value)),
+                min: decibels(-self.scale.limit),
+                max: decibels(self.scale.limit),
+                step: decibels(self.scale.step),
             }),
             enabled: self.enabled,
             ..Telling::new(Kind::Slider)

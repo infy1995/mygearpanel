@@ -29,7 +29,7 @@ use crate::element::{
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{CLICK_TIME, CountedKeys, HeldKey, HeldKeys, ScanCode};
 use crate::raw_key::RawKey;
-use crate::tell::Description;
+use crate::tell::{Act, Description, NodeId};
 use crate::theme::Theme;
 use crate::widget::{ScrollBar, ring_reach};
 
@@ -473,6 +473,22 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.revision
     }
 
+    /// Does `act` with the node `at`, for a program that works the page in place of the mouse and
+    /// the keyboard. Returns whether the window must be painted again.
+    ///
+    /// It does what the user could do there now. So nothing happens with what is gone or
+    /// disabled, lies below an open menu, or has no [key](Element::key) of its own, nor while
+    /// the mouse button holds something. Digits typed elsewhere are used first and an
+    /// explanation that is open elsewhere is closed, as by a click. A click leaves the focus
+    /// where a key would.
+    pub fn act(&mut self, at: NodeId, act: Act, text: &mut dyn TextMeasure) -> bool {
+        let (focused, revision) = (self.focused, self.revision);
+        let is_changed = self.do_act(at, act, text);
+        self.revision += u64::from(self.focused != focused);
+        self.follow_pointed();
+        is_changed || self.revision != revision
+    }
+
     /// Returns how far each scrolling region is scrolled up, in DIPs and in
     /// tree order. A page without regions scrolls as a whole and has one
     /// entry.
@@ -616,6 +632,102 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             InputEvent::Held(change) => self.change_held_keys(change),
             InputEvent::RawKey(key) => self.tell_raw_keys(Some(key), text),
             InputEvent::RawKeysOver => self.tell_raw_keys(None, text),
+        }
+    }
+
+    /// Does the work of [`Program::act`]. Returns whether something changed that
+    /// [`Program::revision`] does not count.
+    fn do_act(&mut self, at: NodeId, act: Act, text: &mut dyn TextMeasure) -> bool {
+        let Some(id) = self.find_to_act(at, &act) else {
+            return false;
+        };
+        let mut is_changed = false;
+        if act != Act::Reveal {
+            if self.interaction.draft.is_some_and(|(typed, _)| typed != id) {
+                self.commit_draft(text);
+                // Also when it was incomplete and nothing was sent.
+                is_changed = true;
+            } else if act != Act::Focus {
+                is_changed = self.drop_draft();
+            }
+            let owner = self.root.popup_owner();
+            if owner.is_some_and(|owner| {
+                !owner.has_menu() && self.find_to_act(at, &act) != Some(owner.id())
+            }) {
+                self.close_popup(text);
+            }
+        }
+        // Both can change the page.
+        let Some(id) = self.find_to_act(at, &act) else {
+            return is_changed;
+        };
+        match act {
+            Act::Click => {
+                self.focused = Some(id);
+                is_changed |= self.show_ring();
+                self.reveal_focus(text);
+                self.click_with_key(id, text);
+            }
+            Act::Focus => {
+                self.focused = Some(id);
+                is_changed |= self.show_ring() | self.end_hint();
+                self.reveal_focus(text);
+            }
+            Act::Reveal => self.reveal(id, text),
+            Act::Number(number) => {
+                self.dispatch_some(self.root.number(id, number), text);
+            }
+            Act::Text(new) => self.write(at, id, &new, text),
+        }
+        is_changed
+    }
+
+    /// Returns the element of the node `at` if the user could do `act` with it now, and it takes
+    /// the value in it.
+    fn find_to_act(&self, at: NodeId, act: &Act) -> Option<WidgetId> {
+        if self.is_pressing() {
+            return None;
+        }
+        let id = self.root.find_identity(at.at)?;
+        let menu = self.root.open_menu();
+        if menu.is_some_and(|menu| !menu.has_inside(id)) {
+            return None;
+        }
+        let can = match act {
+            Act::Click => self.root.message(id).is_some(),
+            Act::Focus => self.root.find(id).is_some_and(Element::takes_focus),
+            Act::Reveal => true,
+            Act::Number(number) => number.is_finite() && self.root.takes_number(id),
+            Act::Text(new) if self.root.is_editable(id) => self.value_of(id, new).is_some(),
+            Act::Text(_) => self.root.text_field_around(id) == Some(id),
+        };
+        can.then_some(id)
+    }
+
+    /// Returns the value of `new` for the field `id` of a number or a color code, which takes it
+    /// only as a whole.
+    fn value_of(&self, id: WidgetId, new: &str) -> Option<u32> {
+        let mut draft = self.root.draft(id, false)?;
+        let mut digits = new.trim_start_matches('#').chars();
+        digits
+            .all(|digit| draft.push(digit))
+            .then_some(draft)?
+            .value()
+    }
+
+    /// Puts `new` in place of what the field `id` of the node `at` holds.
+    fn write(&mut self, at: NodeId, id: WidgetId, new: &str, text: &mut dyn TextMeasure) {
+        if let Some(value) = self.value_of(id, new) {
+            self.dispatch_some(self.root.edit(id, Edit::Commit(value)), text);
+            return;
+        }
+        let typed = new.chars().filter(|character| !character.is_control());
+        for typing in std::iter::once(Typing::Clear).chain(typed.map(Typing::Character)) {
+            // Every one builds the page again.
+            let Some(id) = self.root.find_identity(at.at) else {
+                return;
+            };
+            self.dispatch_some(self.root.typing(id, typing), text);
         }
     }
 
@@ -1860,10 +1972,16 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Scrolls so that the focused element is fully visible.
     fn reveal_focus(&mut self, text: &mut dyn TextMeasure) {
-        let Some((region, rect)) = self
-            .focused
-            .and_then(|id| Some((self.region_of(id)?, self.root.find(id)?.rect())))
-        else {
+        if let Some(id) = self.focused {
+            self.reveal(id, text);
+        }
+    }
+
+    /// Scrolls so that element `id` is fully visible.
+    fn reveal(&mut self, id: WidgetId, text: &mut dyn TextMeasure) {
+        let region = self.region_of(id);
+        let rect = self.root.find(id).map(Element::rect);
+        let Some((region, rect)) = region.zip(rect) else {
             return;
         };
         let margin = self.theme.spacing.l;
@@ -7181,6 +7299,414 @@ mod tests {
 
             assert_eq!((menu.right(), menu.y), (302.0, 80.0));
             assert_eq!(menu.width, 200.0);
+        }
+    }
+    /// What can be done with a page by the ids of its description.
+    mod acting {
+        use super::*;
+        use crate::hsv::Hsv;
+        use crate::tell::{Kind, Node};
+        use crate::theme::Color;
+        use crate::widget::{
+            Button, ColorStrip, Equalizer, HelpButton, HexField, Menu, MenuItem, NumberField,
+            Slider, Steps, TextField,
+        };
+
+        /// What the page sent, with the last text of the field in it.
+        #[derive(Debug, Default, PartialEq)]
+        struct Model {
+            sent: Vec<i64>,
+            typed: String,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Msg {
+            Send(i64),
+            Type(Typing),
+        }
+
+        fn update(model: &mut Model, msg: Msg) {
+            match msg {
+                Msg::Send(number) => model.sent.push(number),
+                Msg::Type(typing) => typing.apply(&mut model.typed, 20),
+            }
+        }
+
+        fn send(number: impl Into<i64>) -> Msg {
+            Msg::Send(number.into())
+        }
+
+        /// Returns a program with the page `view` in a window of 400 x 200.
+        fn acting(
+            view: impl Fn(&Model) -> Element<Msg> + 'static,
+        ) -> (Program<Model, Msg>, RecordingCanvas) {
+            let mut text = RecordingCanvas::new();
+            let mut program = Program::new(Model::default(), update, view, Theme::dark());
+            program.resize(Size::new(400.0, 200.0), &mut text);
+            (program, text)
+        }
+
+        /// Returns the only node of this `kind`.
+        fn node(program: &Program<Model, Msg>, kind: Kind) -> Node {
+            let nodes = program.describe().nodes.into_iter();
+            let mut nodes = nodes.filter(|node| node.telling.kind == kind);
+            let node = nodes.next().expect("a node of this kind");
+            assert_eq!(nodes.next(), None, "another one");
+            node
+        }
+
+        /// Sets the only element of this `kind` to `number`; returns what that sent.
+        fn sent_by(
+            view: impl Fn(&Model) -> Element<Msg> + 'static,
+            kind: Kind,
+            number: f64,
+        ) -> Vec<i64> {
+            let (mut program, mut text) = acting(view);
+            let node = node(&program, kind);
+            assert!(node.can.number);
+            program.act(node.id, Act::Number(number), &mut text);
+            program.model().sent.clone()
+        }
+
+        fn button() -> Element<Msg> {
+            Button::primary("Apply").on_click(send(1)).into()
+        }
+
+        /// A field for a number of three digits.
+        fn field() -> NumberField<Msg> {
+            NumberField::new(70)
+                .digits(3)
+                .on_commit(|number| Some(send(number)))
+        }
+
+        /// A slider over 0, 100, 200 and so on up to 2000, at 1600, whose field shows 1650.
+        fn slider() -> Element<Msg> {
+            let field = NumberField::new(1650);
+            let value_at = |position| u32::try_from(position).unwrap_or_default() * 100;
+            let slider = Slider::new(16, 21, |position| send(i64::try_from(position).unwrap()));
+            slider.with_field(field, value_at)
+        }
+
+        #[test]
+        fn act_click_sends_the_message_of_a_click() {
+            let (mut program, mut text) = acting(|_| button());
+            let button = node(&program, Kind::Button);
+            let revision = program.revision();
+
+            assert!(program.act(button.id, Act::Click, &mut text));
+
+            assert_eq!(program.model().sent, [1]);
+            assert_eq!(program.describe().focus, Some(button.id));
+            assert!(program.revision() > revision);
+        }
+
+        #[test]
+        fn act_on_a_disabled_control_sends_nothing() {
+            let (mut program, mut text) = acting(|_| {
+                let slider = Slider::new(1, 3, |_| send(1)).enabled(false);
+                let field = field().enabled(false);
+                let button = Button::primary("Apply").into();
+                Element::column(vec![button, slider.into(), field.into()])
+            });
+
+            for node in program.describe().nodes {
+                let text_act = Act::Text("5".to_owned());
+                for act in [Act::Click, Act::Focus, Act::Number(2.0), text_act] {
+                    assert!(!program.act(node.id, act, &mut text));
+                }
+            }
+
+            assert_eq!(program.model().sent, []);
+            assert_eq!(program.describe().focus, None);
+        }
+
+        #[test]
+        fn act_under_an_open_menu_sends_nothing() {
+            let (mut program, mut text) = acting(|model| {
+                let is_open = model.sent.last() == Some(&5);
+                let menu = Menu::new(
+                    Button::secondary("More"),
+                    is_open,
+                    send(if is_open { 6 } else { 5 }),
+                );
+                let menu = menu.item(MenuItem::new("Delete", send(7)));
+                Element::column(vec![Element::row(vec![button()]).key("page"), menu.into()])
+            });
+            let page = program.describe().nodes;
+            let (below, more) = (page[0].id, page[1].id);
+
+            // Opened like with a key: the focus is in the menu.
+            program.act(more, Act::Click, &mut text);
+            let item = node(&program, Kind::MenuItem);
+            assert_eq!(program.describe().focus, Some(item.id));
+            for act in [Act::Click, Act::Focus, Act::Reveal] {
+                assert!(!program.act(below, act, &mut text));
+            }
+            assert_eq!(program.model().sent, [5]);
+
+            assert!(program.act(item.id, Act::Click, &mut text));
+            assert_eq!(program.model().sent, [5, 7]);
+            assert_eq!(program.describe().focus, Some(more));
+        }
+
+        #[test]
+        fn act_elsewhere_closes_an_open_explanation_first() {
+            let (mut program, mut text) = acting(|model| {
+                let is_open = model.sent.last() == Some(&5);
+                let help = HelpButton::new("Why", is_open, send(if is_open { 6 } else { 5 }));
+                Element::column(vec![button(), help.into()])
+            });
+            let page = program.describe().nodes;
+            let (apply, help) = (page[0].id, page[1].id);
+
+            program.act(help, Act::Click, &mut text);
+            program.act(help, Act::Focus, &mut text);
+            assert_eq!(program.model().sent, [5], "the focus leaves it open");
+            program.act(apply, Act::Click, &mut text);
+            assert_eq!(program.model().sent, [5, 6, 1]);
+
+            program.act(help, Act::Click, &mut text);
+            program.act(help, Act::Click, &mut text);
+            assert_eq!(program.model().sent, [5, 6, 1, 5, 6]);
+        }
+
+        #[test]
+        fn act_number_sets_the_nearest_position() {
+            let set = |number| sent_by(|_| slider(), Kind::Slider, number);
+
+            assert_eq!(set(820.0), [8]);
+            assert_eq!(set(9999.0), [20]);
+            assert_eq!(set(-5.0), [0]);
+            assert_eq!(set(1e20), [20]);
+            assert_eq!(set(-1e20), [0]);
+            assert_eq!(set(1600.0), [16], "the field shows 1650");
+            assert_eq!(set(1650.0), [], "that is its value");
+            assert_eq!(set(f64::NAN), []);
+        }
+
+        #[test]
+        fn act_number_sets_an_equalizer_in_decibels() {
+            let equalizer = |_: &Model| {
+                let equalizer = Equalizer::new(90, 5, |tenths| tenths.to_string());
+                equalizer.per_decibel(10).band("32", -11, send).into()
+            };
+            let set = |number| sent_by(equalizer, Kind::Slider, number);
+
+            assert_eq!(set(3.4), [35]);
+            assert_eq!(set(-20.0), [-90]);
+            assert_eq!(set(-1.1), [], "that is its value");
+            let uneven = |_: &Model| {
+                let equalizer = Equalizer::new(12, 5, |value| value.to_string());
+                equalizer.band("32", 0, send).into()
+            };
+            let set = |number| sent_by(uneven, Kind::Slider, number);
+            assert_eq!([set(12.0), set(-13.0), set(9.0)], [[12], [-12], [10]]);
+            let (program, _) = acting(equalizer);
+            let range = node(&program, Kind::Slider).telling.range.unwrap();
+            let parts = [range.value, range.min, range.max, range.step];
+            assert_eq!(parts, [-1.1, -9.0, 9.0, 0.5]);
+        }
+
+        #[test]
+        fn act_number_sets_a_field_steps_and_a_color() {
+            let steps = |chosen: bool| {
+                move |_: &Model| {
+                    let steps = Steps::new(1, 5, |at| send(i64::try_from(at).unwrap()));
+                    steps.chosen(chosen).into()
+                }
+            };
+            let strip = |_: &Model| {
+                let strip = ColorStrip::new(Hsv::new(0, 100, 50));
+                strip.on_pick(|color, _| send(color.value())).into()
+            };
+            let number = |number| sent_by(|_| field().into(), Kind::Number, number);
+
+            assert_eq!(number(12.4), [12]);
+            assert_eq!(number(5000.0), [999], "three digits at most");
+            assert_eq!(number(70.0), []);
+            let no_digits = |_: &Model| field().digits(0).into();
+            assert_eq!(sent_by(no_digits, Kind::Number, 8.0), [8], "one at least");
+            assert_eq!(sent_by(steps(true), Kind::Slider, 4.0), [3]);
+            assert_eq!(sent_by(steps(true), Kind::Slider, 2.0), []);
+            assert_eq!(sent_by(steps(false), Kind::Slider, 2.0), [1]);
+            assert_eq!(sent_by(strip, Kind::Slider, 80.2), [80]);
+            assert_eq!(sent_by(strip, Kind::Slider, 50.0), []);
+        }
+
+        #[test]
+        fn act_text_replaces_what_a_field_holds() {
+            let (mut program, mut text) = acting(|model| {
+                let hex = HexField::new(Color::from_hex(0)).on_commit(|color| Some(send(color.g)));
+                let typed = TextField::new(model.typed.clone(), "Search", Msg::Type);
+                Element::column(vec![field().into(), hex.into(), typed.into()])
+            });
+            let page = program.describe().nodes;
+            let mut write = |program: &mut Program<Model, Msg>, node: usize, new: &str| {
+                let id = page[node].id;
+                program.act(id, Act::Text(new.to_owned()), &mut text)
+            };
+
+            assert!(write(&mut program, 0, "120"));
+            assert!(!write(&mut program, 0, "12 ms"));
+            assert!(!write(&mut program, 0, "1234"), "three digits at most");
+            assert!(write(&mut program, 1, "#001100"));
+            assert!(!write(&mut program, 1, "#0011"));
+            assert_eq!(program.model().sent, [120, 17]);
+
+            assert!(write(&mut program, 2, "Wave"));
+            assert!(write(&mut program, 2, "Rain\n"));
+            assert_eq!(program.model().typed, "Rain");
+        }
+
+        #[test]
+        fn act_focus_scrolls_into_view() {
+            let (mut program, mut text) = acting(|_| {
+                let tall = Element::leaf(Block).height(Length::Fixed(900.0));
+                Element::column(vec![tall, button()])
+            });
+            let button = node(&program, Kind::Button);
+            assert!(!button.is_seen);
+
+            assert!(program.act(button.id, Act::Focus, &mut text));
+            let shown = node(&program, Kind::Button);
+            assert!(shown.is_seen);
+            assert_eq!(program.describe().focus, Some(button.id));
+
+            program.handle(InputEvent::Key(Key::Escape), &mut text);
+            program.handle(InputEvent::Wheel { notches: 99.0 }, &mut text);
+            assert!(program.act(button.id, Act::Reveal, &mut text));
+            assert!(node(&program, Kind::Button).is_seen);
+            assert_eq!(program.describe().focus, None);
+            assert_eq!(program.model().sent, []);
+        }
+
+        #[test]
+        fn act_commits_typed_digits_first() {
+            let (mut program, mut text) =
+                acting(|_| Element::column(vec![field().into(), button()]));
+            let (field, button) = (
+                node(&program, Kind::Number).id,
+                node(&program, Kind::Button).id,
+            );
+            let mut type_digit = |program: &mut Program<Model, Msg>| {
+                program.act(field, Act::Focus, &mut text);
+                program.handle(InputEvent::Text('5'), &mut text);
+            };
+
+            type_digit(&mut program);
+            program.act(field, Act::Focus, &mut RecordingCanvas::new());
+            assert_eq!(program.model().sent, [], "still being typed");
+            program.act(button, Act::Click, &mut RecordingCanvas::new());
+            assert_eq!(program.model().sent, [5, 1]);
+
+            // A number for the field itself goes in place of the digits.
+            type_digit(&mut program);
+            program.act(field, Act::Number(8.0), &mut RecordingCanvas::new());
+            program.handle(InputEvent::Key(Key::Activate), &mut RecordingCanvas::new());
+            assert_eq!(program.model().sent, [5, 1, 8]);
+        }
+
+        #[test]
+        fn act_that_drops_an_empty_draft_elsewhere_paints_again() {
+            let (mut program, mut text) = acting(|_| {
+                let other = Element::from(field()).key("other");
+                Element::column(vec![field().into(), other])
+            });
+            let page = program.describe().nodes;
+            program.act(page[0].id, Act::Focus, &mut text);
+            program.handle(InputEvent::Text('5'), &mut text);
+            program.handle(InputEvent::Key(Key::Backspace), &mut text);
+
+            // The other field has that value already.
+            assert!(program.act(page[1].id, Act::Number(70.0), &mut text));
+
+            assert_eq!(program.model().sent, []);
+        }
+
+        #[test]
+        fn act_with_a_refused_value_keeps_the_typed_digits() {
+            let nothing = Act::Text(String::new());
+            for act in [
+                Act::Text("12 ms".to_owned()),
+                nothing,
+                Act::Number(f64::NAN),
+            ] {
+                let (mut program, mut text) = acting(|_| field().into());
+                let field = node(&program, Kind::Number).id;
+                program.act(field, Act::Focus, &mut text);
+                program.handle(InputEvent::Text('5'), &mut text);
+
+                assert!(!program.act(field, act, &mut text));
+                program.handle(InputEvent::Key(Key::Activate), &mut text);
+
+                assert_eq!(program.model().sent, [5]);
+            }
+        }
+
+        #[test]
+        fn act_click_out_of_view_shows_what_has_the_focus() {
+            let (mut program, mut text) = acting(|_| {
+                let tall = Element::leaf(Block).height(Length::Fixed(900.0));
+                Element::column(vec![tall, button()])
+            });
+            let button = node(&program, Kind::Button).id;
+
+            program.act(button, Act::Click, &mut text);
+
+            assert_eq!(program.model().sent, [1]);
+            assert_eq!(program.describe().focus, Some(button));
+            assert!(node(&program, Kind::Button).is_seen);
+        }
+
+        #[test]
+        fn act_focus_refuses_what_tab_skips() {
+            let (mut program, mut text) = acting(|_| button().skipped_by_tab());
+            let button = node(&program, Kind::Button);
+            assert!(!button.can.focus);
+
+            assert!(!program.act(button.id, Act::Focus, &mut text));
+
+            assert_eq!(program.describe().focus, None);
+        }
+
+        #[test]
+        fn act_with_an_old_id_does_nothing() {
+            let (mut program, mut text) = acting(|model| {
+                let once = model.sent.is_empty().then(button);
+                Element::column(once.into_iter().collect())
+            });
+            let button = node(&program, Kind::Button).id;
+            program.act(button, Act::Click, &mut text);
+
+            assert!(!program.act(button, Act::Click, &mut text));
+
+            assert_eq!(program.model().sent, [1]);
+        }
+
+        #[test]
+        fn act_without_a_key_or_with_one_of_two_does_nothing() {
+            let (mut program, mut text) = acting(|_| {
+                let plain = Element::leaf(Block).on_click(send(1));
+                Element::column(vec![plain, button(), button()])
+            });
+
+            for node in program.describe().nodes {
+                assert!(!program.act(node.id, Act::Click, &mut text));
+            }
+
+            assert_eq!(program.model().sent, []);
+        }
+
+        #[test]
+        fn act_while_the_mouse_drags_does_nothing() {
+            let (mut program, mut text) = acting(|_| Element::column(vec![button(), slider()]));
+            let button = node(&program, Kind::Button).id;
+            let slider = node(&program, Kind::Slider).rect.center();
+            program.handle(InputEvent::PointerPressed(slider), &mut text);
+
+            assert!(!program.act(button, Act::Click, &mut text));
+
+            assert_eq!(program.model().sent, []);
         }
     }
 }

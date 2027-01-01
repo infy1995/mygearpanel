@@ -694,14 +694,13 @@ pub struct Element<Msg> {
     /// See [`Element::key`].
     key: Option<u64>,
     /// Few elements have it, so the others pay for a pointer only.
-    told: Option<Box<Told>>,
+    told: Option<Box<Told<Msg>>>,
     id: WidgetId,
     rect: Rect,
 }
 
-/// What an element says beside what its [`Draw::tell`] does.
-#[derive(Default)]
-struct Told {
+/// What an element says beside what its [`Draw::tell`] does, and what sets its value.
+struct Told<Msg> {
     /// See [`Element::told`].
     name: Option<String>,
     /// See [`Element::told_value`].
@@ -712,6 +711,25 @@ struct Told {
     device: Option<String>,
     /// See [`Element::announced`].
     news: Option<(Tone, Option<String>)>,
+    /// See [`Element::on_number`].
+    on_number: Option<OnNumber<Msg>>,
+}
+
+/// Makes the message that sets a value to a number.
+type OnNumber<Msg> = Box<dyn Fn(f64) -> Option<Msg>>;
+
+/// By hand, as a derived one would ask it of the messages too.
+impl<Msg> Default for Told<Msg> {
+    fn default() -> Self {
+        Self {
+            name: None,
+            value: None,
+            group: None,
+            device: None,
+            news: None,
+            on_number: None,
+        }
+    }
 }
 
 /// What an element gets from those around it for its [`Node`].
@@ -1333,7 +1351,16 @@ impl<Msg> Element<Msg> {
         self
     }
 
-    fn told_mut(&mut self) -> &mut Told {
+    /// Returns the element taking a number in place of its value, as a screen reader sets it, with
+    /// `on_number`. That one goes to the nearest value it can take and returns `None` when
+    /// nothing changes.
+    #[must_use]
+    pub fn on_number(mut self, on_number: impl Fn(f64) -> Option<Msg> + 'static) -> Self {
+        self.told_mut().on_number = Some(Box::new(on_number));
+        self
+    }
+
+    fn told_mut(&mut self) -> &mut Told<Msg> {
         self.told.get_or_insert_default()
     }
 
@@ -1820,7 +1847,11 @@ impl<Msg> Element<Msg> {
             is_seen: is_in_view(self.rect, around.view),
             can: Can {
                 click: self.on_click.is_some(),
-                focus: self.is_interactive(),
+                focus: self.takes_focus(),
+                number: self
+                    .told
+                    .as_ref()
+                    .is_some_and(|told| told.on_number.is_some()),
                 text: self.edit.is_some() || self.typed.is_some(),
             },
             news,
@@ -2613,6 +2644,20 @@ impl<Msg> Element<Msg> {
         on_adjust(adjust)
     }
 
+    /// Returns whether the value of element `id` can be set to a number.
+    pub(crate) fn takes_number(&self, id: WidgetId) -> bool {
+        self.number_setter(id).is_some()
+    }
+
+    /// Returns the message that sets element `id` to `number`, if that changes something.
+    pub(crate) fn number(&self, id: WidgetId, number: f64) -> Option<Msg> {
+        self.number_setter(id)?(number)
+    }
+
+    fn number_setter(&self, id: WidgetId) -> Option<&OnNumber<Msg>> {
+        self.find(id)?.told.as_ref()?.on_number.as_ref()
+    }
+
     /// Returns the message for `pick` on element `id`, if its parts can be
     /// picked and the request changes something.
     #[must_use]
@@ -2824,6 +2869,11 @@ impl<Msg> Element<Msg> {
             menu.collect_clickable(&mut ids);
         }
         ids
+    }
+
+    /// Returns whether the element can be given the keyboard focus, also in a menu.
+    pub(crate) fn takes_focus(&self) -> bool {
+        self.is_interactive() && self.stop != Stop::SkippedByTab
     }
 
     /// Returns whether Tab stops at element `id` (see

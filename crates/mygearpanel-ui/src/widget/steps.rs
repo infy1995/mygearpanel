@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{Adjust, Draw, Element, State};
 use crate::geometry::{Rect, Size};
-use crate::tell::{Kind, Range, Telling};
+use crate::tell::{Kind, Range, Telling, whole};
 use crate::theme::Theme;
 use crate::widget::slider::thumb_color;
 
@@ -76,7 +76,14 @@ impl<Msg: 'static> From<Steps<Msg>> for Element<Msg> {
         if !face.enabled {
             return element;
         }
+        let set = Rc::clone(&on_change);
         element
+            .on_number(move |number| {
+                let most = i32::try_from(face.count).unwrap_or(i32::MAX);
+                // The first level is 1.
+                let new = usize::try_from(whole(number, 1, most) - 1).unwrap_or_default();
+                (!face.chosen || new != face.position).then(|| set(new))
+            })
             .on_adjust(move |adjust| {
                 let new = face.adjusted(adjust);
                 let is_picked = matches!(adjust, Adjust::To(_));
