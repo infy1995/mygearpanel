@@ -40,7 +40,7 @@ const GLOW_ALPHA: u8 = 56;
 const TOUCHING: f32 = 0.01;
 
 /// Width no label reaches, so it is measured on one line, in DIPs.
-const ONE_LINE: f32 = 1000.0;
+pub(super) const ONE_LINE: f32 = 1000.0;
 
 /// How much of the size that just fits a label takes, so rounding does not cut it.
 const SNUG: f32 = 0.99;
@@ -803,30 +803,7 @@ impl PartMap {
             return;
         }
         let reach = if lifted { LIFT + LIFT_EDGE } else { 0.0 };
-        let face = face(cell).inset(-reach, -reach);
-        let (colors, gap) = (&theme.colors, theme.spacing.xs);
-        let style = TextStyle {
-            color: colors.text,
-            ..label_style(theme)
-        };
-        let text = canvas.measure_text(name, &style, ONE_LINE);
-        let width = text.width + 2.0 * theme.spacing.s;
-        let height = text.height + 2.0 * gap;
-        let right = map.right() - gap - width;
-        let x = (face.center().x - width / 2.0).min(right).max(map.x + gap);
-        let above = face.y - gap - height;
-        let y = if above < map.y + gap {
-            face.bottom() + gap
-        } else {
-            above
-        };
-        let place = Rect::new(x, y, width, height);
-        let radius = theme.radii.medium;
-        canvas.fill_rect(place, radius, Fill::Solid(colors.control));
-        let line = theme.metrics.border_width;
-        let edge = place.inset(line / 2.0, line / 2.0);
-        canvas.stroke_rect(edge, radius, Stroke::solid(colors.text_muted, line));
-        canvas.text_trimmed(name, place, &style);
+        paint_name(name, (face(cell).inset(-reach, -reach), map), canvas, theme);
     }
 
     /// Paints `part` at `rect`, the place of its face.
@@ -1075,6 +1052,39 @@ fn label_style(theme: &Theme) -> TextStyle {
         .aligned(TextAlign::Center)
 }
 
+/// Paints `name` over the part at `part`, or below it where there is no room, and always
+/// on the drawing at `map`.
+pub(super) fn paint_name(
+    name: &str,
+    (part, map): (Rect, Rect),
+    canvas: &mut dyn Canvas,
+    theme: &Theme,
+) {
+    let (colors, gap) = (&theme.colors, theme.spacing.xs);
+    let style = TextStyle {
+        color: colors.text,
+        ..label_style(theme)
+    };
+    let text = canvas.measure_text(name, &style, ONE_LINE);
+    let width = (text.width + 2.0 * theme.spacing.s).min(map.width - 2.0 * gap);
+    let height = text.height + 2.0 * gap;
+    let right = map.right() - gap - width;
+    let x = (part.center().x - width / 2.0).min(right).max(map.x + gap);
+    let above = part.y - gap - height;
+    let y = if above < map.y + gap {
+        part.bottom() + gap
+    } else {
+        above
+    };
+    let place = Rect::new(x, y, width, height);
+    let radius = theme.radii.medium;
+    canvas.fill_rect(place, radius, Fill::Solid(colors.control));
+    let line = theme.metrics.border_width;
+    let edge = place.inset(line / 2.0, line / 2.0);
+    canvas.stroke_rect(edge, radius, Stroke::solid(colors.text_muted, line));
+    canvas.text_trimmed(name, place, &style);
+}
+
 impl Draw for PartMap {
     fn advance(&mut self, time: Duration) -> Option<Duration> {
         let lights = self.movement.as_ref()?.lights(time);
@@ -1238,7 +1248,7 @@ mod tests {
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::element::Interaction;
-    use crate::program::{InputEvent, Program};
+    use crate::program::{Cursor, InputEvent, Key, Program};
 
     /// Three keys in a row and one below the first.
     fn rects() -> Vec<Rect> {
@@ -1261,6 +1271,7 @@ mod tests {
         Area {
             from: Point::new(from.0 / SIZE.width, from.1 / SIZE.height),
             to: Point::new(to.0 / SIZE.width, to.1 / SIZE.height),
+            size: Size::ZERO,
         }
     }
 
@@ -1875,6 +1886,30 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_map_keeps_the_hand_between_its_keys() {
+        let view = |&cursor: &usize| {
+            let parts = [0.0, 2.0].map(|x| MapPart::new(Rect::new(x, 0.0, 1.0, 1.0), "Q"));
+            let map = PartMap::new(Size::new(3.0, 1.0), parts.to_vec()).cursor(Some(cursor));
+            map.on_pick(|pick| match pick {
+                MapPick::Cursor(part) => Some(part),
+                _ => None,
+            })
+        };
+        let mut text = RecordingCanvas::new();
+        let mut program = Program::new(0, |cursor, part| *cursor = part, view, Theme::dark());
+        program.resize(Size::new(300.0, 100.0), &mut text);
+        let between = Point::new(150.0, 50.0);
+
+        program.handle(InputEvent::PointerMoved(between), &mut text);
+        assert_eq!(program.cursor(), Cursor::Hand);
+
+        program.handle(InputEvent::PointerPressed(between), &mut text);
+        program.handle(InputEvent::PointerReleased(between), &mut text);
+        program.handle(InputEvent::Key(Key::Right), &mut text);
+        assert_eq!(program.model(), &1, "the click gave it the focus");
+    }
+
+    #[test]
     fn part_map_disabled_shows_nothing_under_the_mouse() {
         let mut program = hovering(two(|part| part), false);
         let before = picture(&program);
@@ -2162,7 +2197,12 @@ mod tests {
         let id = element.clickable_ids()[0];
         let click = |x: f32, y: f32| {
             let at = Point::new(x / 500.0, y / 300.0);
-            element.pick(id, Pick::Area(Area { from: at, to: at }))
+            let area = Area {
+                from: at,
+                to: at,
+                size: Size::new(500.0, 300.0),
+            };
+            element.pick(id, Pick::Area(area))
         };
         let (_, canvas) = render::<()>(bodied(), Size::new(500.0, 300.0), None);
         let faces = faces(&canvas);
@@ -2181,6 +2221,7 @@ mod tests {
             area: Some(Area {
                 from: Point::new(0.1, 0.1),
                 to: Point::new(0.5, 0.5),
+                size: Size::new(500.0, 300.0),
             }),
             ..State::default()
         };
@@ -2555,6 +2596,7 @@ mod tests {
             area: Some(Area {
                 from: Point::new(0.4, 0.4),
                 to: Point::new(to, to),
+                size: NAMED,
             }),
             ..State::default()
         };

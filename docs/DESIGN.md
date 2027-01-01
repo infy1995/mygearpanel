@@ -44,6 +44,7 @@ control has in which state is in [States](#states).
 | Surfaces | `background` | the window, also behind the bar with the devices: the two are one, without a line between them |
 | | `surface`, `surface_hover` | the panel with the options of a device and the open tab, the card of the page without a device, and a clickable card under the mouse. No card lies on a panel or on another card. Only a popup lies above the page: `control` with a thin `text_muted` outline |
 | | `drawing_ground` | the body of a drawing of a device, darker than the window, with a `line` outline; what a drawing leaves free between and beside its parts |
+| | `drawing_shell`, `drawing_raised` | a drawing made of shapes (`ShapeMap`): the shell of the device below, where nothing is clicked; the light end of what carries the rest (`Frame`) and of a small button that cannot be set (`Quiet`) |
 | Controls | `control`, `control_hover`, `control_pressed` | what the user operates on the panel, a card or the window. `control` also: a `Banner` that is a note or a warning, the bubble of a chart, the cap of a key in a line. `control_pressed` also: the trough of joined choices, of a `ProgressBar` and of the rows of a `TimeLine` |
 | | `control_outline` | the outline of a control without a fill; cards never have one |
 | | `track` | the unfilled part of sliders, gauges and equalizer bands |
@@ -93,6 +94,11 @@ A state changes the look like this; "-" means that there is no such state.
 | Picked key without a light | `accent`, `text_on_accent` | `accent_hover` | `accent_pressed` | - | - | `control`, `text_muted` outline inside |
 | Key with a light | `drawing_ground` mixed with `control` by 0.62, tinted by the light, no channel darker than without | lighter face, `text_muted` outline inside | `background` | `focus` outline inside | face `control`, `text_muted` | `text_muted` outline inside |
 | Light strip or ring of a drawing | its light | `text_muted` ring outside | - | `focus` ring outside | light faded | `text_muted` ring outside |
+| Large part of a `ShapeMap` (`ShapeLook::Part`, `Frame`) | `Part` `line` passing into `control`; `Frame` `drawing_raised` into `surface` | `line`, `text_muted` outline | - | - | `surface` | - |
+| Wheel or small button of a `ShapeMap` (`ShapeLook::Raised`) | `mark_quiet` passing into `line` | `mark_quiet`, `text_muted` outline | - | - | `surface`, `line` outline if it is a part | - |
+| Part of a `ShapeMap` that warns | `control`, `warning` outline | `control_hover`, `warning` outline | - | - | as without the warning | - |
+| Row or number of a `ShapeMap` | no fill, `text` | `control_hover` | - | - | `text_muted` | - |
+| The rest of a `ShapeMap`, the same under the mouse | `Body` `surface` passing into `drawing_ground`; `Shell` `control` into `drawing_shell`; `Cushion` `control` into `drawing_ground`; `Rim` `text_muted` into `line`; `Quiet` `drawing_raised` into `control`, `drawing_ground` outline of twice the width; `Groove` `drawing_ground` | - | - | - | `Body`, `Groove` `drawing_ground`; `Shell`, `Quiet` `surface`; `Cushion` `drawing_ground`, `line` outline; `Rim` `line` | - |
 | `ColorSwatch` | the color with a `line` edge (`text_muted` where the ground would hide it) | `text_muted` outline inside | as hover | smaller, `focus` ring outside, check mark | color faded | smaller, color faded, `text_muted` ring outside |
 | Handle of a `GradientBar` | its color, white ring with a dark edge | and `text_muted` ring outside | - | and `focus` ring outside | faded, `text_muted` in place of the white | faded, and `text_muted` ring outside |
 
@@ -581,6 +587,8 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `surface` | `25292E` |
 | `surface_hover` | `2D3238` |
 | `drawing_ground` | `101215` |
+| `drawing_shell` | `1E2328` |
+| `drawing_raised` | `5C656F` |
 | `control` | `343A41` |
 | `control_hover` | `3E454D` |
 | `control_pressed` | `2B3036` |
@@ -620,6 +628,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `font_sizes.heading` | `16` |
 | `font_sizes.page_title` | `20` |
 | `font_sizes.display` | `28` |
+| `font_sizes.drawing_number` | `30` |
 | `metrics.border_width` | `1` |
 | `metrics.focus_width` | `2` |
 | `metrics.trough_room` | `2` |
@@ -666,6 +675,7 @@ the look, in DIPs. A change in `theme.rs` changes its row here.
 | `metrics.nav_picture_width` | `26` |
 | `metrics.nav_keyboard_width` | `34` |
 | `metrics.picture_line` | `1.6` |
+| `metrics.drawing_line` | `1.5` |
 | `metrics.progress_height` | `6` |
 | `metrics.slider_track` | `4` |
 | `metrics.slider_thumb` | `18` |

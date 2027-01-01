@@ -55,6 +55,8 @@ fn color_values(colors: &Colors) -> BTreeMap<String, String> {
         surface,
         surface_hover,
         drawing_ground,
+        drawing_shell,
+        drawing_raised,
         control,
         control_hover,
         control_pressed,
@@ -108,7 +110,7 @@ fn size_values(
         "font_sizes",
         FontSizes,
         font_sizes,
-        [caption, body, heading, page_title, display]
+        [caption, body, heading, page_title, display, drawing_number]
     );
     // The widths that only lay a page out are no part of the look.
     sizes!(
@@ -153,6 +155,7 @@ fn size_values(
             nav_picture_width,
             nav_keyboard_width,
             picture_line,
+            drawing_line,
             progress_height,
             slider_track,
             slider_thumb,

@@ -150,6 +150,7 @@ const METRICS: Metrics = Metrics {
     nav_picture_width: 26.0,
     nav_keyboard_width: 34.0,
     picture_line: 1.6,
+    drawing_line: 1.5,
     progress_height: 6.0,
     color_field_height: 160.0,
     color_strip_width: 24.0,
@@ -369,6 +370,11 @@ pub struct Colors {
     pub surface_hover: Color,
     /// The body of a drawing of a device: the dark ground its keys lie on.
     pub drawing_ground: Color,
+    /// The shell of a drawn device, where nothing is clicked.
+    pub drawing_shell: Color,
+    /// The light end of what carries the rest of a drawn device, such as the band of a headset,
+    /// and of a small button that cannot be set.
+    pub drawing_raised: Color,
     /// Controls on a surface: secondary buttons, choices, the selected tab.
     pub control: Color,
     /// A control under the mouse.
@@ -489,6 +495,8 @@ pub struct FontSizes {
     pub page_title: f32,
     /// Big numbers.
     pub display: f32,
+    /// The one number on a drawing.
+    pub drawing_number: f32,
 }
 
 /// Stroke widths and fixed sizes of controls.
@@ -605,6 +613,8 @@ pub struct Metrics {
     pub nav_keyboard_width: f32,
     /// Thickness of the lines of these pictures.
     pub picture_line: f32,
+    /// Outlines of the shapes of a drawing, whatever its scale.
+    pub drawing_line: f32,
     /// Thickness of progress bars.
     pub progress_height: f32,
     /// Height of a field to choose a color on, and of the strip beside it.
@@ -703,6 +713,8 @@ impl Theme {
                 surface: Color::from_hex(0x25_29_2e),
                 surface_hover: Color::from_hex(0x2d_32_38),
                 drawing_ground: Color::from_hex(0x10_12_15),
+                drawing_shell: Color::from_hex(0x1e_23_28),
+                drawing_raised: Color::from_hex(0x5c_65_6f),
                 control: Color::from_hex(0x34_3a_41),
                 control_hover: Color::from_hex(0x3e_45_4d),
                 control_pressed: Color::from_hex(0x2b_30_36),
@@ -750,6 +762,7 @@ impl Theme {
                 heading: 16.0,
                 page_title: 20.0,
                 display: 28.0,
+                drawing_number: 30.0,
             },
             metrics: METRICS,
             fonts: Fonts {
@@ -879,6 +892,7 @@ mod tests {
         let steps = [
             colors.drawing_ground,
             colors.background,
+            colors.drawing_shell,
             colors.surface,
             colors.surface_hover,
             colors.control,
@@ -905,6 +919,8 @@ mod tests {
             colors.surface,
             colors.surface_hover,
             colors.drawing_ground,
+            colors.drawing_shell,
+            colors.drawing_raised,
             colors.control,
             colors.control_hover,
             colors.control_pressed,
@@ -939,6 +955,8 @@ mod tests {
 
         for color in [
             colors.drawing_ground,
+            colors.drawing_shell,
+            colors.drawing_raised,
             colors.control_outline,
             colors.line,
             colors.selected_disabled,
@@ -961,6 +979,7 @@ mod tests {
             colors.control_hover,
             colors.control_pressed,
             colors.drawing_ground,
+            colors.drawing_shell,
         ];
         let filled = [
             colors.selected_disabled,
@@ -993,6 +1012,8 @@ mod tests {
             ("text_on_accent", colors.text_on_accent, &accents[..]),
             ("success", colors.success, &still[..]),
             ("warning", colors.warning, &still[..]),
+            // The sign on a part of a drawing under the mouse.
+            ("warning", colors.warning, &[colors.control_hover][..]),
             // The text of a badge of a warning.
             (
                 "text_on_accent",
