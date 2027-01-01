@@ -33,6 +33,18 @@
 //! It is not `in_use` after the headset used a preset: what it uses then is that preset,
 //! also changed, and never takes the place of the curve. No line means that it is in use. An
 //! unfinished curve has no such line: what comes after it tells anew.
+//!
+//! These lines are profile 1. For later profiles the parts `p<N>`, `profile` and `profiles` after
+//! the device key are reserved, and this version keeps such lines as they are:
+//!
+//! ```text
+//! 046d:40a9.p2.dpi = 3200
+//! 046d:40a9.profile = 2
+//! 046d:40a9.profiles = 1,2
+//! ```
+//!
+//! What they mean: `docs/ARCHITECTURE.md`, "Profiles in `settings.ini`".
+//!
 //! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
 //! is ignored.
 //!

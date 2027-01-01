@@ -10,11 +10,10 @@
 //! unlock or wake from sleep (`Command::SetSession`), the worker
 //! redraws OLED displays and sends saved settings again to connected devices
 //! with lighting, in case volatile lighting RAM was reset while asleep. The
-//! first time a device is seen it has no saved settings: its current values
-//! are read and saved, and nothing is sent. The worker switches a Logitech
-//! mouse to host mode before it reads them, so a mouse first seen in onboard mode
-//! may give the host-mode values rather than those of its active onboard
-//! profile (`docs/protocols/logitech.md`, "Decisions").
+//! first time a device is seen it has no saved settings: what it
+//! uses on its own ([`Device::own_settings`]) is saved before the worker takes control of it,
+//! and then sent. Other values are read after that and saved, and not sent. For a Logitech
+//! mouse see `docs/protocols/logitech.md`, "Decisions".
 //!
 //! A headset that keeps its settings itself is read instead, and one that
 //! never reports on its own is asked, see the `asked` module, also for a

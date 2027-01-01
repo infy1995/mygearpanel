@@ -335,6 +335,38 @@ own instead.
 Beside a file can lie `<name>.bad`, the copy of a damaged one, and for a moment
 `<name>.<pid>.<number>.tmp`, a save on its way (`data_file.rs`).
 
+### Profiles in `settings.ini`
+
+The app has one profile of these settings now, and its lines are profile 1. The lines of more
+profiles are decided but not coded: no version writes them yet, and every version keeps them
+word for word. Do not use these names for anything else.
+
+```text
+046d:40a9.dpi = 800                       profile 1, and every profile without a line of its own
+046d:40a9.polling_rate.wireless = 1000
+046d:40a9.scroll_guard = off
+046d:40a9.p2.dpi = 3200                   only profile 2
+046d:40a9.p2.polling_rate.wireless = 4000
+046d:40a9.profile = 2                     the profile in force; no line = 1
+046d:40a9.profiles = 1,2                  the profiles that exist; no line = only 1
+```
+
+(The notes on the right are not part of the file.)
+
+- **Shared or own**: a setting without a `p<N>` line is shared, and the line without a number,
+  the base line, holds for all profiles. An own setting has a `p<N>` line in every profile after
+  the first, so a change in profile 1 does not reach them.
+- **The scope belongs to a group** of the page: its button changes all settings of the group.
+- A shared value that is changed in any profile goes into the base line.
+- "All profiles" makes the value in view the base line and removes the `p<N>` lines.
+- A new profile copies the own values of the open one. One that shares everything has no line
+  of its own, therefore the list `profiles`.
+- A `p<N>` line that is missing or damaged costs only itself: the base line holds.
+- **Settings of the device** (`Device::keeps_setting`, such as the surface mode of a mouse) have no
+  line at all, in no profile.
+- A keyboard that the app controls has its profiles in `app.ini` (`control.<vid:pid>.*`, also with
+  `p<N>` and `profile`: `preferences.rs`). They stay there.
+
 ## UI flow (Elm architecture)
 
 The app keeps all state in one `Model`. The screen is a pure function of it,
@@ -414,7 +446,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   succeeds does not refill it (a device that fails again would loop). This is
   not periodic scanning: with nothing failed the worker sleeps. When it finds a
   device and on a reconnect it first calls `Device::take_control` (Logitech: to
-  host mode, the mouse wakes in onboard mode), then sends the values. Requests for the same
+  host mode, the mouse wakes in onboard mode), then sends the values. Before that, while no
+  setting of the device is saved, it asks for what the device uses on its own
+  (`Device::own_settings`) and saves it to disk, so this happens once. A save that fails is
+  tried again later and does not stop the control. If the device
+  stops answering meanwhile, nothing is saved and it is not taken over; the usual retries or
+  the next `Connected` try again. Requests for the same
   setting are merged, so only the latest value is sent. Between turns the
   worker sleeps until a device's HID read event (`Device::wait_handles`), a
   command (the UI's `wake::CommandSender` sets an event after every send and
