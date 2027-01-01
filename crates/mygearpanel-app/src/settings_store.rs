@@ -241,6 +241,16 @@ impl SettingsStore {
             .copied()
     }
 
+    /// Tells whether a setting of `device` is saved, also one whose value this version does
+    /// not understand.
+    #[must_use]
+    pub fn has_settings(&self, device: DeviceKey) -> bool {
+        let of_device = format!("{device}.");
+        let keys = self.entries.keys().chain(self.unknown_values.keys());
+        keys.filter(|key| **key != pairs_key(device))
+            .any(|key| key.starts_with(&of_device))
+    }
+
     /// Remembers `setting` for `device`, replacing an earlier value of the
     /// same kind and connection. A headset keeps its settings itself, so
     /// they are not remembered; its curves are ([`set_custom_curve`](Self::set_custom_curve)).
@@ -615,7 +625,7 @@ fn parse_value(kind: SettingKind, value: &str) -> Option<Setting> {
 mod tests {
     use std::fs;
 
-    use mygearpanel_core::{LiftOff, Lighting};
+    use mygearpanel_core::{LiftOff, Lighting, ScrollGuard};
 
     use super::*;
     use crate::data_file::with_suffix;
@@ -1238,6 +1248,51 @@ mod tests {
             reloaded.get(KEY, SettingKind::LiftOff, None),
             Some(Setting::LiftOff(LiftOff::High))
         );
+    }
+
+    #[test]
+    fn has_settings_tells_devices_apart() {
+        for (line, expected) in [
+            ("046d:40a9.dpi = 1600", true),
+            ("046d:40a9.polling_rate.wired = 1000", true),
+            ("046d:40a9.lift_off = tiny", true),
+            ("046d:40aa.dpi = 1600", false),
+            ("046d:40a9.custom_curve.game = 2000", false),
+            ("046d:40a9.pairs_on = yes", false),
+            ("046d:40a9.pairs_on = maybe", false),
+            ("046d:40a9.sleep_timeout = 5", false),
+            ("046d:40a9.p2.dpi = 3200", false),
+            ("", false),
+        ] {
+            let (store, _) = parse(line);
+
+            assert_eq!(store.has_settings(KEY), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn lines_of_later_profiles_are_kept_word_for_word() {
+        let dir = TempDir::new("later-profiles");
+        let text = "046d:40a9.dpi = 800\n046d:40a9.polling_rate.wireless = 1000\n\
+                    046d:40a9.scroll_guard = off\n046d:40a9.p2.dpi = 3200\n\
+                    046d:40a9.p2.polling_rate.wireless = 4000\n046d:40a9.profile = 2\n\
+                    046d:40a9.profiles = 1,2\n";
+
+        let (loaded, copy) = load_and_save(&dir, text.as_bytes());
+
+        assert_eq!((loaded.problem, copy), (None, None));
+        assert_eq!(fs::read_to_string(dir.file()).unwrap(), text);
+        for (setting, connection) in [
+            (Setting::Dpi(dpi(800)), None),
+            (
+                Setting::PollingRate(PollingRate::Hz1000),
+                Some(Connection::Wireless),
+            ),
+            (Setting::ScrollGuard(ScrollGuard::OFF), None),
+        ] {
+            let saved = loaded.content.get(KEY, setting.kind(), connection);
+            assert_eq!(saved, Some(setting));
+        }
     }
 
     #[test]

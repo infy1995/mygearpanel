@@ -3076,16 +3076,60 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.events_waiting = true;
     }
 
+    /// Saves what the device in slot `index` uses on its own, unless a setting of it is saved:
+    /// under the control of the computer it may not tell that any more. So they are written to
+    /// disk before that starts; a write that fails is tried again, as every save, and does not
+    /// stop the control.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error if the device stopped answering. Then nothing is saved, and
+    /// it keeps working on its own.
+    fn keep_own_settings(&mut self, index: usize) -> mygearpanel_core::Result<()> {
+        let slot = &mut self.slots[index];
+        let key = slot.key;
+        if slot.keeps_all || self.store.has_settings(key) {
+            return Ok(());
+        }
+        let Some(device) = slot.device.as_mut() else {
+            return Ok(());
+        };
+        let own = device.own_settings();
+        self.log.note(|| match &own {
+            Ok(own) => format!("own settings: {}", own.settings.len()),
+            Err(error) => format!("own settings: failed: {error}"),
+        });
+        let own = match own {
+            Ok(own) => own,
+            Err(error) if is_link_error(&error) => return Err(error),
+            Err(_) => return Ok(()),
+        };
+        for (setting, connection) in own.settings {
+            let kind = setting.kind();
+            if slot.supported.contains(&kind) && !slot.keeps(kind) {
+                self.store.set(key, setting, connection);
+            }
+        }
+        if self.store.has_settings(key) {
+            self.save_now();
+        }
+        Ok(())
+    }
+
     /// Makes a device that was found or reconnected take its settings from the
-    /// computer (a mouse may be in onboard mode, also after it woke up). Returns
-    /// whether the saved settings can be sent now.
+    /// computer (a mouse may be in onboard mode, also after it woke up), after
+    /// [`Self::keep_own_settings`]. Returns whether the saved settings can be sent now.
     fn take_control(&mut self, index: usize) -> bool {
+        let kept = self.keep_own_settings(index);
         let Some(device) = self.slots[index].device.as_mut() else {
             return false;
         };
-        let result = device.take_control();
-        self.log
-            .note(|| format!("take control: {}", outcome(&result)));
+        let result = kept.and_then(|()| {
+            let result = device.take_control();
+            self.log
+                .note(|| format!("take control: {}", outcome(&result)));
+            result
+        });
         let key = self.slots[index].key;
         let Err(error) = result else {
             // For a keyboard that MyGearPanel controls it did nothing: there only a
@@ -4344,9 +4388,9 @@ mod tests {
     use mygearpanel_core::{
         ComputerControl, DeviceKind, Direction, Dpi, DpiRange, DpiSegment, EffectOptions,
         FirmwarePart, GamePreset, HeadsetSetting, HeadsetSettingKind, InputEvent, KeyPair, Level,
-        LiftOff, LightFrame, LightingCapabilities, PartId, PollingRate, RgbColor, ScrollGuard,
-        Shortcut, SpareBattery, StoredColor, StoredEffect, StoredEffects, StoredKeysSpec,
-        StoredLight, StoredWork, SurfaceMode, TableOutcome,
+        LiftOff, LightFrame, LightingCapabilities, OwnSettings, PartId, PollingRate, RgbColor,
+        ScrollGuard, Shortcut, SpareBattery, StoredColor, StoredEffect, StoredEffects,
+        StoredKeysSpec, StoredLight, StoredWork, SurfaceMode, TableOutcome,
     };
 
     use super::*;
@@ -4362,6 +4406,7 @@ mod tests {
     mod firmware;
     mod key_colors;
     mod key_pairs;
+    mod own_settings;
     mod stored_keys;
 
     const SIDE_BUTTONS: DeviceParts = DeviceParts {
@@ -4379,6 +4424,8 @@ mod tests {
     struct Script {
         /// The values the mouse has now.
         values: Vec<Setting>,
+        /// Whether it keeps all its settings itself.
+        keeps_all: bool,
         /// The settings it keeps itself, while the app saves the others.
         kept: Vec<SettingKind>,
         /// The settings of which it does not tell the value.
@@ -4401,6 +4448,12 @@ mod tests {
         take_control_calls: Vec<usize>,
         /// Errors of the next `take_control` calls; success after them.
         take_control_errors: VecDeque<Error>,
+        /// Runs during every `take_control`.
+        during_take_control: Option<Box<dyn FnMut() + Send>>,
+        /// Results of the next `own_settings` calls; none after them.
+        own: VecDeque<mygearpanel_core::Result<OwnSettings>>,
+        /// How often `own_settings` was called.
+        own_calls: usize,
         /// Notes handed out by the next `take_notes` call.
         notes: Vec<String>,
         /// What `wait_handles` returns; none unless a test sets them.
@@ -4514,6 +4567,10 @@ mod tests {
             &self.supported
         }
 
+        fn keeps_settings(&self) -> bool {
+            self.script.lock().unwrap().keeps_all
+        }
+
         fn keeps_setting(&self, kind: SettingKind) -> bool {
             self.script.lock().unwrap().kept.contains(&kind)
         }
@@ -4622,10 +4679,19 @@ mod tests {
             script.firmware.pop_front().unwrap_or(Ok(Vec::new()))
         }
 
+        fn own_settings(&mut self) -> mygearpanel_core::Result<OwnSettings> {
+            let mut script = self.script.lock().unwrap();
+            script.own_calls += 1;
+            script.own.pop_front().unwrap_or(Ok(OwnSettings::default()))
+        }
+
         fn take_control(&mut self) -> mygearpanel_core::Result<()> {
             let mut script = self.script.lock().unwrap();
             let applied = script.applied.len();
             script.take_control_calls.push(applied);
+            if let Some(during_take_control) = script.during_take_control.as_mut() {
+                during_take_control();
+            }
             script.take_control_errors.pop_front().map_or(Ok(()), Err)
         }
 
