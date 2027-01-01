@@ -51,8 +51,8 @@ Model pages, by what a tab has:
 
 ## Steps
 
-Before all of them: the work has an issue ([AGENTS.md](../AGENTS.md)). Where new
-states and controls are tested:
+Look at the finished pages first ([Pictures](#pictures)). Before any step: the work
+has an issue ([AGENTS.md](../AGENTS.md)). Where new states and controls are tested:
 [CONTRIBUTING.md](../CONTRIBUTING.md#tests), in
 `crates/mygearpanel-app/tests/pages/states.rs` and
 `crates/mygearpanel-app/tests/pages/flows.rs`.
@@ -62,8 +62,7 @@ states and controls are tested:
 It needs no page code: its tabs and groups follow from what its driver declares
 ([ADDING_A_DEVICE.md](ADDING_A_DEVICE.md#11-build-its-pages-from-what-exists)).
 
-1. Add a sample of the device in `sample.rs`: a `SampleState`, also in
-   `SampleState::ALL` and `SampleState::name`.
+1. Add a sample of the device ([New sample state](#new-sample-state)).
 2. Test its states, and add its lines to `NOTICES` in
    `crates/mygearpanel-app/tests/pages/notices.rs`.
 3. Add its pages to `scripts/screenshots.ps1`.
@@ -72,7 +71,8 @@ It needs no page code: its tabs and groups follow from what its driver declares
 
 A tab stands for the part of the device whose behaviour is changed there. A
 setting of a part that has a tab goes on that tab: then follow
-[New setting](#new-setting-on-a-tab) alone.
+[New setting](#new-setting-on-a-tab) alone. How many tabs a device may have:
+[DESIGN.md](DESIGN.md#layout-and-spacing).
 
 1. `device_tabs.rs`: add the variant to `DeviceTab` at its place, add it to
    `DeviceTab::ALL` (the order on the page; the Battery tab is the last one
@@ -91,13 +91,20 @@ setting of a part that has a tab goes on that tab: then follow
    Without one the page puts the still lights of a keyboard there.
    A group for what the device does not support is left out.
    Build its groups as in [New setting](#new-setting-on-a-tab).
-4. Update what counts or numbers the tabs:
+   For a tab of a headset: add it to the headset arm of `tab_content` and give it an
+   arm in `headset_page::tab`. A tab of another kind stands there among those that
+   return nothing.
+4. Update what counts or numbers the tabs. A stale index can pass and test another
+   tab.
+   - the length of `DeviceTab::ALL`,
    - `TABS` in `crates/mygearpanel-app/tests/pages/layout.rs`,
    - `tab_names` and `NOTICES` in
      `crates/mygearpanel-app/tests/pages/notices.rs`,
-   - the expected tabs in the tests of `device_tabs.rs`,
-   - every `Msg::SelectTab` and `--tab` that means a later tab: tests,
-     `scripts/screenshots.ps1`, `scripts/readme-screenshots.ps1`.
+   - the expected tabs in the tests of `device_tabs.rs` and `app.rs`,
+   - every number that means a later tab: `Msg::SelectTab`, `--tab` and each
+     constant whose name ends in "_TAB" (in the app and its tests),
+     `scripts/screenshots.ps1`, `scripts/readme-screenshots.ps1`, and the numbers in
+     `headset_states` (`crates/mygearpanel-app/tests/pages/states.rs`).
 5. Add a page for it to `scripts/screenshots.ps1`.
 
 What the page of a device that is away says needs nothing: `silence` and `notice` cover
@@ -105,11 +112,19 @@ every tab. Check that the text is true for the new one.
 
 ### New setting on a tab
 
+A setting that no device takes (the app keeps it) is a field of `Model`, or of
+`Preferences` if it is saved, with its own `Msg`, on the tab of its subject, which
+is there for what the device declares (as `battery_tab`). Steps 1, 2, 7, 8, 9 and
+10 do not apply; its control sends its own `Msg`.
+
 1. The driver offers it: a `Setting` with its `SettingKind`
    (`crates/mygearpanel-core/src/setting.rs`), listed in
    `Device::supported_settings` and changed by `Device::apply`
    ([ADDING_A_DEVICE.md](ADDING_A_DEVICE.md)). A setting of a headset is a
-   `HeadsetSetting`, and its page is `headset_page.rs`.
+   `HeadsetSetting`, and its page is `headset_page.rs`. A failure that names no
+   `SettingKind` needs a `FailedAction`: add it to `failure_text` (`mouse_page.rs`),
+   to `is_link_failure_of_worker` (else no banner after a timeout) and to the match
+   in `apply_failed` (else every pending value is dropped), both in `app.rs`.
 2. Give it its tab in `tab_of` (`device_tabs.rs`).
 3. Build its group. Models in `mouse_page.rs`: `scroll_guard_group` (a switch and
    a slider), `surface_group` and `lift_off_group` (one of a few values,
@@ -128,7 +143,8 @@ every tab. Check that the text is true for the new one.
    for the next time (`Model::scroll_guard_times`). Groups that show
    `DeviceView::settings` as it is (`surface_group`, `lift_off_group`) have none; a
    headset setting has it already.
-5. Add its explanation: a `HelpTopic` and `with_help`.
+5. Add its explanation: a `HelpTopic` (`app.rs`) and `with_help`
+   (`setting_rows.rs`).
 6. Add its texts to `Strings`, also its name in the message of a failure
    (`failure_text` in `mouse_page.rs`; for a headset `failure_name` in
    `headset_page.rs` and `name_of` in `restore_group.rs`).
@@ -148,10 +164,33 @@ every tab. Check that the text is true for the new one.
    `sample.rs`, or the sample of its device.
 11. Test it. Its states: on, off, device away, explanation open.
 
-### Page without a device
+### New sample state
 
-Model: `settings_page` in `app.rs`. Do not copy its grey sentence under a switch:
-it breaks the rule about explanations ([DESIGN.md](DESIGN.md#layout-and-spacing)).
+1. In `sample.rs`: a variant of `SampleState`, also in `SampleState::ALL` (and its
+   length) and `SampleState::name`; its devices in `devices_in`; what the user did
+   before the page looks so in `steps_in`.
+2. Add the name to the list that `options_unknown_sample_state_is_rejected`
+   expects (`options.rs`).
+
+A state whose steps send `Msg::ApplyFailed` must show its banner
+(`crates/mygearpanel-app/tests/pages/flows/notices.rs`).
+
+### New widget
+
+1. One file in `crates/mygearpanel-ui/src/widget`, with at least one paint test with
+   `RecordingCanvas` and one hit test (see the existing widgets), declared and
+   exported in `crates/mygearpanel-ui/src/widget.rs`.
+2. Add it to the `--gallery` page (`gallery.rs`), the catalogue of all widgets, and
+   look at it ([Pictures](#pictures)).
+3. Add its row to [Elements](#elements) (`crates/mygearpanel-ui/tests/page_guide.rs`
+   checks it).
+4. A new token gets a row in [DESIGN.md](DESIGN.md#values) and its name in
+   `crates/mygearpanel-ui/tests/design_values.rs`.
+5. Say what it is to a screen reader with `Draw::tell` (see [Elements](#elements)).
+
+### Page that is not of a device (like Settings)
+
+Model: `settings_page` in `app.rs`.
 
 1. Add a variant to `Page` and its arm in `view`.
 2. Head: `PageHead` with the name of the page. No tabs, no notice.
@@ -169,8 +208,8 @@ nearly fits, for all devices; only then make a new widget
 ([CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements)). How an element behaves
 inside is in its doc comment.
 
-A screen reader is told what each element is (`Draw::tell`). Every control needs a
-name that can be heard, and no two of one kind have the same name; the test
+A screen reader is told what each element is (`Draw::tell`); what it must be told:
+[DESIGN.md](DESIGN.md#accessibility). The test
 `crates/mygearpanel-app/tests/pages/told.rs` checks all states. A name comes from
 the text of the control, else from the texts inside it, the name of its row
 (`Element::named`) or its hint, so most need nothing. Where that says nothing or
@@ -195,10 +234,8 @@ widget with parts of its own puts them in `Telling::parts` and takes
 `MapPart::called` gives a sign a name in words, and `Element::untold` leaves out
 a text that something else says better.
 
-A failure that the page shows is news that is told at once
-(`Element::announced` with `Tone::Urgent`); where the same one can happen again,
-`Banner::announced_times` tells it again. No serial number, unit ID or address is
-ever told.
+The news of a failure: `Element::announced` with `Tone::Urgent`; where the same one
+can happen again, `Banner::announced_times` tells it again.
 
 | Need | Use | Model file |
 | ---- | --- | ---------- |
@@ -257,15 +294,15 @@ ever told.
 | profiles | nothing to build for a keyboard that MyGearPanel controls: `ControlProfiles` keeps them, the menu gets their names alone | `profiles.rs`, `profile_menu.rs` |
 | pages of one device | `Tabs`, hidden below two, on top of the panel of `Element::workbench` | `device_page.rs` |
 | what the page is about, its state and the controls of the whole device | `PageHead`, given to `Element::workbench` by `device_page::view` and to `Element::under_head` by the other pages | `device_page.rs`, `app.rs` |
-| one step back after the last change of a simple setting | nothing to build: the square "Undo" stands at the end of the head, left of the profiles if there are any, on every tab of a device with such a setting. Its place is kept while there is nothing to take back, so nothing moves. Its hint names the setting and the old value, on the page with all devices also the device. It goes with another tab, device, page or profile, when the old value is set by hand, and while the device is away. It follows the value that the page shows, also one that the device has not reported yet. The colors of keys have their own "Undo", on the tab "Lighting" alone | `setting_undo.rs`, `device_page.rs` |
+| one step back after the last change of a simple setting | nothing to build: `undo_button` stands at the end of the head ([DESIGN.md](DESIGN.md#layout-and-spacing)); which settings have it: step 8 of [New setting](#new-setting-on-a-tab) | `setting_undo.rs`, `device_page.rs` |
 | moving between all devices, one device and Settings | `NavItem` in the `Sidebar` | `app.rs` |
 | several devices at once, each with its drawing and one control | `Element::desk`, with a `DeskItem` for what each drawing needs. The drawing is one `DrawingButton` that opens the device, made without messages of its own; below it `DeviceLine` (the name and the `BarState` that the bar shows) and the control, disabled while it cannot be changed | `home_page.rs`, `gallery.rs` |
 | a small sign of what kind a device is | `DevicePicture`; the glyphs of devices are for the taskbar and for text | `app.rs` |
 | a rounded panel around the parts of another widget | `Card`; no page has one of its own | `gallery.rs` |
 | a problem that concerns the whole app or a device | `Banner`, with a way to dismiss it. It stands where [Frame of a page](#frame-of-a-page) says. A failure of a device shows on the page of that device alone, so it moves nothing on the others (the bar says "Error" on every page while that device is connected); the one of a device that left shows, with its name, on the pages of all devices, on the one with all of them and on the page without devices | `device_page.rs` |
-| why the settings cannot be changed now | `Banner::warning`, or the calm `Banner::note` for what is usual (a keyboard on Bluetooth, or one that does not tell its color); one short line. What happens many times a day (a wireless keyboard sleeps, a headset is off) stands in the head in place of a notice: `PageHead::state` with its `shorter` forms, and the whole reason behind `PageHead::help` | `device_page.rs`, `stored_light_page.rs` |
+| why the settings cannot be changed now | `Banner::warning`, or the calm `Banner::note` for what is usual (a keyboard on Bluetooth, or one that does not tell its color). What happens many times a day stands in the head in place of a notice ([DESIGN.md](DESIGN.md#layout-and-spacing)): `PageHead::state` with its `shorter` forms, and the whole reason behind `PageHead::help` | `device_page.rs`, `stored_light_page.rs` |
 | something in view that the device does not do now | `Banner::note` that says what it does, with `Banner::button` to turn it on | `stored_light_page.rs` |
-| a state that needs attention but is no failure | `Badge`: beside the title with `Group::badge`, or beside the name of the device with `PageHead::badge`: `Badge::warning`, filled, without a sign, for a low battery; `Badge::quiet`, a sign in the warning color, for what else there is (the microphone is muted). When it matters on every page, also a sign in the bar: `BarState::sign` before the state for what the state is about (the battery is low, with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell (the battery is low beside "Error"), `BarState::warning_sign` after it for something else (the microphone is muted) | `device_page.rs`, `headset_page.rs`, `app.rs` |
+| a state that needs attention but is no failure | `Badge`: beside the title with `Group::badge`, or beside the name of the device with `PageHead::badge`: `Badge::warning` for a low battery, `Badge::quiet` for what else there is. When it matters on every page, also a sign in the bar: `BarState::sign` before the state for what the state is about (with `BarTone::Warning`), `BarState::warning_sign_before` there for a warning that the text does not tell, `BarState::warning_sign` after it for something else | `device_page.rs`, `headset_page.rs`, `app.rs` |
 
 ## States every page has
 
@@ -319,7 +356,8 @@ cargo build --release --locked -p mygearpanel-app
 .\scripts\readme-screenshots.ps1
 ```
 
-`--tab` counts from 0. All states of `--sample-devices` are in `sample.rs`. The
-tests of `crates/mygearpanel-app/tests/pages/layout.rs` check every state of
+`--tab` counts from 0. All states of `--sample-devices` are in `sample.rs`. Look at a
+changed page with `--window` and `--size` 880x520, 1280x800 and 2560x1360, in both
+`--lang`. The tests of `crates/mygearpanel-app/tests/pages/layout.rs` check every state of
 `crates/mygearpanel-app/tests/pages/states.rs` in every window of the design: `WINDOWS` in
 `crates/mygearpanel-app/tests/pages/sizes.rs`, from the smallest to 3840x2100.

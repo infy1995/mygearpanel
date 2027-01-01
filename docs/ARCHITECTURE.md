@@ -67,11 +67,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     testing (`element`), the Elm-style loop
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
-    reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DeviceLine`, `DevicePicture`, `DrawingButton`, `GradientBar`, `Group`, `Groups`, `HexField`, `Icon`, `KeyCaps`,
-    `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PageHead`, `PairScene`, `PartMap`, `PlugPicture`, `ProgressBar`,
-    `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
-    `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
+    reusable widgets (`widget`; the list: [Elements](BUILDING_A_PAGE.md#elements)). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
     with every move over it, and not otherwise. What only has parts to click
     (`Draw::clicked_part`) gets the one under the mouse as `State::part`, and is
@@ -181,7 +177,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
 - **frontends**: they find devices, ask the user what to change, call
   `Device::apply`, and show results or errors. No protocol logic.
   - `mygearpanel-app`: the desktop app users install. Its model, messages,
-    `update` and `view` live in the crate's library part and are unit
+    `update` and `view` (`app.rs`) live in the crate's library part and are unit
     tested; `main.rs` hands them to `mygearpanel_win::run_app`. A narrow bar
     has a picture, a short name and the state of each connected device (the selected one is
     filled; a hint has the whole texts) with Settings pinned at the bottom. A page
@@ -213,37 +209,11 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `keys_page.rs` (what the keys do),
     `snap_tap_page.rs` (pairs of keys of which not both work), `headset_page.rs` and
     `battery_page.rs` build the groups from the parts in `setting_rows.rs`.
-    `--gallery` shows every widget with sample values, `--settings` starts on the
+    `--gallery` (`gallery.rs`) shows every widget with sample values, `--settings` starts on the
     settings page (language, background, updates, about), `--desk` on the page with all devices,
     `--screenshot <path>` renders the page to a PNG file instead of opening a
     window (with `--sample-devices [state]`, the main page with
-    sample devices instead of the connected ones; states:
-    `connected`, `no-devices` (the page without a device), `low-battery`, `charging`, `not-connected`, `several`, `failure`,
-    `start-blocked`,
-    `headset`, `headset-attention`, `headset-spare-battery`, `headset-no-spare-battery`, `headset-off`, `headset-simple`, `headset-simple-off`, `headset-changed-preset`,
-    `keyboard`, `keyboard-controlled`,
-    `keyboard-usual`, `keyboard-blend`, `keyboard-own-keys`, `keyboard-own-blend`, `keyboard-mixed-colors`, `keyboard-take-color`, `keyboard-effect`, `keyboard-glow`, `keyboard-effect-help`, `keyboard-music`,
-    `keyboard-indicators`,
-    `keyboard-macro`, `keyboard-macro-replay`, `keyboard-macro-press`,
-    `keyboard-macro-times`,
-    `keyboard-wheel`, `keyboard-lock`, `keyboard-away`, `keyboard-restarting`, `keyboard-in-use`,
-    `keyboard-one-color`, `keyboard-now-playing`, `keyboard-lights`,
-    `keyboard-wireless`, `keyboard-wireless-charging`, `keyboard-asleep`, `keyboard-messages`,
-    `keyboard-light`, `keyboard-light-color`, `keyboard-light-unknown`,
-    `keyboard-light-off`, `keyboard-light-keys`, `keyboard-light-keys-note`,
-    `keyboard-effect-filter`, `keyboard-effects-all`, `keyboard-light-search`, `keyboard-light-not-found`,
-    `keyboard-light-keys-picked`, `keyboard-light-keys-blend`, `keyboard-light-asleep`, `keyboard-light-bluetooth`,
-    `keyboard-snap-tap`, `keyboard-snap-tap-held`, `keyboard-snap-tap-both`,
-    `keyboard-snap-tap-example`,
-    `keyboard-snap-tap-none`, `keyboard-snap-tap-new-pair`, `keyboard-snap-tap-not-read`,
-    `keyboard-snap-tap-on`, `keyboard-snap-tap-off`, `keyboard-keys`, `keyboard-keys-choosing`,
-    `keyboard-keys-pair`, `keyboard-keys-unknown`, `keyboard-keys-fn`, `keyboard-keys-fn-key`,
-    `keyboard-keys-fn-lock`, `keyboard-keys-reset`, `keyboard-keys-held`,
-    `keyboard-stored-macro`, and the same name with `-saved`, `-press`, `-help`, `-recording`,
-    `-draft`, `-left`, `-full`, `-too-long`, `-no-room`, `-saving`, `-failed`, `-away`, `-missing`,
-    `-missing-unknown`, `-unreadable`, `-foreign`, `-foreign-ask`, `-unfinished`,
-    `-unfinished-ask`, `-finishing`, `-unfinished-removal` or `-unclear`;
-    `bar-1`, `bar-2`, `bar-4`, `bar-6`, `bar-10`, `bar-all-states`;
+    sample devices instead of the connected ones (`sample.rs`; states: `SampleState::name`);
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale; a large size makes the content
     larger, as in a window).
@@ -485,7 +455,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   the device keeps while the app saves the others (`Device::keeps_setting`) is read on
   every connect and after a change, and never sent on its own. One that stores its settings itself
   (`Device::keeps_settings`, the Turtle Beach and SteelSeries headsets and the
-  Corsair keyboard)
+  Corsair and Dark Project keyboards)
   is read on connect, when the window is shown or its page opened, after a
   change and when the session is unlocked; nothing of it is saved, except the light
   that a keyboard stores (`Setting::StoredLight`). A keyboard may not tell all of that: not a
@@ -798,6 +768,12 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`Msg::OledChanged`), only when it is another one. That causes no telemetry, no
   timer and nothing sent to the keyboard; on every other tab a new picture does not
   reach the window.
+- **Own colors of keys (`own_keys.rs`):** the own keys are every key that differs
+  from the last fill of the whole keyboard, and those that a new fill only happens to
+  match; the app remembers that for each keyboard and profile (`LastFills`). After a
+  start of the app, after a change that the keyboard refused, or when something else
+  changed its colors, it is told from the colors alone. The color on the picture "One
+  color" does not go to "Last used", because nobody chose it.
 - **Sound levels (`sound_levels.rs`, `mygearpanel-win/src/output_sound.rs`):** how
   loud 20 groups of tones are in what the computer plays, for lights that follow
   the music. The worker listens (`Environment::start_listening`) only while it controls

@@ -19,7 +19,10 @@ Start with the row that matches what you want to do.
 | learn how SteelSeries Apex keyboards and Arctis Nova 7 headsets work | [protocols/steelseries.md](protocols/steelseries.md) |
 | learn how the settings of a Turtle Beach headset are read and changed | [protocols/turtle-beach.md](protocols/turtle-beach.md) |
 | use the `mygearpanel-cli` command | [CLI.md](CLI.md) |
-| look and layout rules of the UI (colors, text, sizes) | [DESIGN.md](DESIGN.md) |
+| see how something must look (colors, text, sizes) | [DESIGN.md](DESIGN.md) |
+| add a widget | [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md#new-widget) |
+| test a page | [CONTRIBUTING.md](../CONTRIBUTING.md#tests) |
+| take pictures of the pages | [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md#pictures) |
 | build or change a page, a tab or a setting; find the widget for a need | [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md) |
 | check the running app by hand before a release | [RELEASING.md](RELEASING.md#checks-by-hand) |
 | change the UI | [BUILDING_A_PAGE.md](BUILDING_A_PAGE.md) and [DESIGN.md](DESIGN.md), then [CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements) and [ARCHITECTURE.md](ARCHITECTURE.md) |

@@ -112,7 +112,7 @@ fn size_values(
         font_sizes,
         [caption, body, heading, page_title, display, drawing_number]
     );
-    // The widths that only lay a page out are no part of the look.
+    // A size that DESIGN.md names has a row; the rest belongs to one widget each.
     sizes!(
         "metrics",
         Metrics,
@@ -182,8 +182,6 @@ fn size_values(
             blend_tile_width,
             half_min_width,
             pair_tile_width,
-        ],
-        without [
             content_max_width,
             popup_max_width,
             row_label_width,
@@ -191,6 +189,8 @@ fn size_values(
             color_field_height,
             color_strip_width,
             color_numbers_width,
+        ],
+        without [
             equalizer_height,
             bar_name_width,
             bar_value_width,
