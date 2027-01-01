@@ -95,7 +95,7 @@ use crate::oled::{
     OledNowPlaying, OledPicture, OledSnapshot, render_oled_frame_scrolled,
 };
 use crate::settings_store::{DeviceKey, SettingsStore};
-use crate::simulated::{SimulatedEnvironment, SimulatedMice};
+use crate::simulated::{SimulatedDevices, SimulatedEnvironment};
 use crate::sound_levels::Levels;
 #[cfg(windows)]
 use crate::sound_levels::NewestLevels;
@@ -1148,7 +1148,7 @@ pub fn log_path() -> Option<PathBuf> {
 /// The diagnostic log: one line per device event, rescan result and
 /// applied value, with the seconds since the worker started.
 ///
-/// Always on in the app; off in tests and with simulated mice unless
+/// Always on in the app; off in tests and with simulated devices unless
 /// [`Worker::log_to`] opened a file. Past its limit the file is renamed to
 /// its old file (`<name>.old.log`) and started anew. If the rename fails
 /// (another program holds the file), the file is started anew all the same
@@ -4035,7 +4035,7 @@ pub fn spawn(
     )
 }
 
-/// Starts the device worker like [`spawn`], but over the simulated `mice`
+/// Starts the device worker like [`spawn`], but over the simulated `devices`
 /// and with its files in `folder`; it keeps no diagnostic log.
 ///
 /// # Errors
@@ -4044,7 +4044,7 @@ pub fn spawn(
 pub fn spawn_simulated(
     proxy: Proxy<Msg>,
     inbox: CommandInbox,
-    mice: SimulatedMice,
+    devices: SimulatedDevices,
     folder: &Path,
 ) -> io::Result<JoinHandle<()>> {
     spawn_worker(
@@ -4058,7 +4058,7 @@ pub fn spawn_simulated(
             log: None,
         },
         (BTreeMap::new(), BTreeMap::new()),
-        |wake| SimulatedEnvironment::new(mice, wake),
+        |wake| SimulatedEnvironment::new(devices, wake),
     )
 }
 

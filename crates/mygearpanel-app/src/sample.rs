@@ -1,6 +1,6 @@
 //! Sample devices for screenshots and tests: a mouse in several named
 //! states, and a small set of different devices. The values are samples,
-//! not real device data. The app run with simulated mice keeps its files in
+//! not real device data. The app run with simulated devices keeps its files in
 //! [`folder`].
 
 mod backups;
@@ -1251,7 +1251,7 @@ fn colors_and_shortcut(key: DeviceKey) -> Vec<Msg> {
     steps
 }
 
-/// Returns the folder for the files of the app run with simulated mice
+/// Returns the folder for the files of the app run with simulated devices
 /// (`--sample-devices` without `--screenshot`), so it never touches the
 /// saved settings of the user.
 #[must_use]

@@ -30,7 +30,7 @@
 //! - [`selection`]: the parts picked on the drawing of a keyboard,
 //! - [`setting_undo`]: the step back after the last change of a simple setting,
 //! - [`settings_store`]: the settings remembered for each device,
-//! - [`simulated`]: simulated mice for the device worker, driven by typed
+//! - [`simulated`]: simulated devices for the device worker, driven by typed
 //!   commands,
 //! - [`sound_levels`]: how loud the low to high tones are that the computer
 //!   plays,

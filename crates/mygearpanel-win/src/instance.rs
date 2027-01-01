@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::HSTRING;
 
 use crate::Error;
 use crate::window::{WINDOW_CLASS, WM_APP_SHOWN_BY_ANOTHER_COPY, bring_to_front};
@@ -66,16 +66,16 @@ pub enum RunningWindow {
     Refused,
 }
 
-/// Brings the window of a MyGearPanel that already runs to the front, shown
+/// Brings the window titled `title` of a MyGearPanel that already runs to the front, shown
 /// if it was hidden (closed to the background) and restored if it was
 /// minimized.
 ///
 /// Windows may refuse to switch the foreground window; it then flashes the
 /// window's taskbar button instead.
 #[must_use]
-pub fn show_running_window() -> RunningWindow {
-    // SAFETY: the class name is a static wide string; no title is given.
-    let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }) else {
+pub fn show_running_window(title: &str) -> RunningWindow {
+    // SAFETY: the class name and the title are valid wide strings that outlive the call.
+    let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, &HSTRING::from(title)) }) else {
         return RunningWindow::Missing;
     };
     // Here, not in the running copy: Windows lets the process the user
