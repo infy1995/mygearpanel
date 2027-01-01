@@ -1082,8 +1082,6 @@ pub struct Strings {
     pub keyboard_profiles_stay: &'static str,
     /// Tab with the G keys and the wheel of a keyboard: "Keys".
     pub keys: &'static str,
-    /// Wheel function: the brightness of the keyboard. "Key brightness".
-    pub wheel_key_brightness: &'static str,
     /// Wheel function: the volume of Windows. "Volume".
     pub wheel_volume: &'static str,
     /// Wheel function: the next or previous track. "Tracks".

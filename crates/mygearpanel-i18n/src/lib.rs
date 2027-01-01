@@ -305,7 +305,6 @@ mod tests {
                 strings.keyboard_profiles_stay,
                 strings.delete,
                 strings.keys,
-                strings.wheel_key_brightness,
                 strings.wheel_volume,
                 strings.wheel_tracks,
                 strings.wheel_scroll,

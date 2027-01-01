@@ -928,6 +928,8 @@ fn wheel_set_to_another_work_is_told_with_it() {
 
     let expected = format!("Wheel, {}", strings.wheel_zoom);
     assert_eq!(part(&program), Some(expected));
+    // The tile is told with its name and as chosen.
+    assert!(chosen(&program, "Choice").contains(&strings.wheel_zoom.to_owned()));
 }
 
 #[test]

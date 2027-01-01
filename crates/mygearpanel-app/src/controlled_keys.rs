@@ -16,10 +16,10 @@ use crate::devices::DeviceView;
 use crate::key_actions::{FUNCTIONS, KINDS, KeyAction, key_parts};
 use crate::key_editor::{ActionKind, KeyEditor};
 use crate::keyboard_page::part_label;
-use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
+use crate::keys_page::{KeyOption, KeyRow, KeysView, NothingPicked, PickedKey, WideTiles};
 use crate::macro_rows::{macro_line, picked_press};
 use crate::macros::{MacroReplay, PlayMode};
-use crate::work_names::{self, told_work_name, wheel_action_name, work_glyph};
+use crate::work_names::{self, told_work_name, wheel_action_name, wheel_action_sign, work_glyph};
 
 /// Everything the view of the keys is made from.
 #[derive(Debug, Clone, Copy)]
@@ -130,7 +130,7 @@ impl ControlledKeys<'_> {
         if is_wheel && !self.editor.is_pressing() {
             return PickedKey {
                 names,
-                // The chosen button says what it does.
+                // The chosen tile says what it does.
                 work: String::new(),
                 sign: None,
                 is_pressing: Some(false),
@@ -154,11 +154,14 @@ impl ControlledKeys<'_> {
     fn wheel_row(&self) -> KeyRow {
         let options = WheelAction::ALL.map(|action| KeyOption {
             name: wheel_action_name(action, self.strings),
-            icon: None,
+            icon: Some(wheel_action_sign(action)),
             is_chosen: self.control.wheel == action,
             msg: self.change(ControlChange::Wheel(action)),
         });
-        KeyRow::Buttons(options.into())
+        KeyRow::Tiles {
+            options: options.into(),
+            wide: WideTiles::Wheel,
+        }
     }
 
     /// Returns the kinds of work for `part`, with `kind` chosen, and the
@@ -272,6 +275,8 @@ mod tests {
     use mygearpanel_i18n::Language;
     use mygearpanel_ui::widget::MapPick;
 
+    use std::collections::HashSet;
+
     use super::*;
     use crate::key_actions::parse_action;
     use crate::key_editor::KeysMsg;
@@ -362,7 +367,7 @@ mod tests {
 
         assert_eq!((&*picked.names[0], &*picked.work), ("A", "Nothing"));
         assert_eq!(picked.is_pressing, None);
-        let [KeyRow::Tiles(kinds)] = &picked.rows[..] else {
+        let [KeyRow::Tiles { options: kinds, .. }] = &picked.rows[..] else {
             panic!("{:?}", picked.rows);
         };
         assert_eq!(chosen_in(kinds), ["Nothing"]);
@@ -409,7 +414,11 @@ mod tests {
         let picked = picked_of(&changed(A, "mute"), A, Some(ActionKind::Keyboard));
 
         assert_eq!(picked.work, "Mute sound");
-        let [KeyRow::Tiles(kinds), KeyRow::Buttons(options)] = &picked.rows[..] else {
+        let [
+            KeyRow::Tiles { options: kinds, .. },
+            KeyRow::Buttons(options),
+        ] = &picked.rows[..]
+        else {
             panic!("{:?}", picked.rows);
         };
         assert_eq!(chosen_in(kinds), ["Keyboard"]);
@@ -480,12 +489,32 @@ mod tests {
         let pressing = picked_of(&control, WHEEL, Some(ActionKind::Usual));
 
         assert_eq!(turning.is_pressing, Some(false));
-        let [KeyRow::Buttons(options)] = &turning.rows[..] else {
+        let [
+            KeyRow::Tiles {
+                options,
+                wide: WideTiles::Wheel,
+            },
+        ] = &turning.rows[..]
+        else {
             panic!("{:?}", turning.rows);
         };
         assert_eq!(options.iter().filter(|option| option.is_chosen).count(), 1);
         assert_eq!(pressing.is_pressing, Some(true));
-        assert!(matches!(pressing.rows[..], [KeyRow::Tiles(_)]));
+        assert!(matches!(pressing.rows[..], [KeyRow::Tiles { .. }]));
+    }
+
+    #[test]
+    fn wheel_tiles_have_a_sign_each_and_mark_the_one_in_use() {
+        let control = ControlConfig::default().with(ControlChange::Wheel(WheelAction::Zoom));
+        let picked = picked_of(&control, WHEEL, None);
+
+        let [KeyRow::Tiles { options, .. }] = &picked.rows[..] else {
+            panic!("{:?}", picked.rows);
+        };
+        let signs: HashSet<_> = options.iter().filter_map(|option| option.icon).collect();
+        assert_eq!(signs.len(), WheelAction::ALL.len());
+        assert_eq!(chosen_in(options), ["Zoom"]);
+        assert_eq!(options[0].name, "Brightness");
     }
 
     #[test]
