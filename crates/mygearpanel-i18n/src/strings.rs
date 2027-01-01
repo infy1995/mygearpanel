@@ -558,6 +558,13 @@ pub struct Strings {
     /// Switch that sets the sensitivity of each axis on its own: "Separate
     /// X and Y".
     pub dpi_separate_xy: &'static str,
+    /// Name of the row that says how far the cursor goes: "Hand moves 2.5 cm".
+    pub hand_moves: &'static str,
+    /// What that row says, e.g. "about 63% of screen".
+    pub of_screen: fn(u32) -> String,
+    /// Sentence about that row in the explanation of the sensitivity: "The bar is an
+    /// estimate: pointer settings in Windows and games change the result."
+    pub reach_help: &'static str,
     /// Title of the group with the lift-off distance (LOD is the usual
     /// abbreviation, kept in every language): "Lift-off distance (LOD)".
     pub lift_off: &'static str,

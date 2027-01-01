@@ -280,7 +280,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 .extend(worker.into_iter().chain(saver));
         },
         move |model, msg, proxy, shell| {
-            read_animations(model, &msg);
+            read_surroundings(model, &msg, shell, simulated);
             let effect = app::update(model, msg);
             handle_effect(effect, model, proxy, shell, &while_running, simulated);
             report_view(model, &while_running, &mut told);
@@ -293,16 +293,29 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     Ok(result?)
 }
 
-/// Asks Windows whether it shows animations if `msg` says that the window comes into view
-/// or gets the focus. Nothing tells when the user changes that, but the user leaves the
-/// window to do it.
+/// Asks Windows whether it shows animations and how wide the monitor of the window is, if
+/// `msg` says that the window comes into view or gets the focus. Nothing listens for a
+/// change of either, but the user leaves the window to make one. With simulated devices the
+/// width is a fixed one, so pages look the same on every computer.
 #[cfg(windows)]
-fn read_animations(model: &mut mygearpanel_app::app::Model, msg: &mygearpanel_app::app::Msg) {
+fn read_surroundings(
+    model: &mut mygearpanel_app::app::Model,
+    msg: &mygearpanel_app::app::Msg,
+    shell: &mygearpanel_win::Shell,
+    simulated: bool,
+) {
     use mygearpanel_app::app::{self, Msg};
+    use mygearpanel_app::sample;
 
     if matches!(msg, Msg::WindowVisible(true) | Msg::WindowFocused(true)) {
         let are_shown = mygearpanel_win::shows_animations();
         app::update(model, Msg::AnimationsShown(are_shown));
+        let width = if simulated {
+            Some(sample::SCREEN_WIDTH)
+        } else {
+            shell.screen_width()
+        };
+        app::update(model, Msg::ScreenWidth(width));
     }
 }
 
@@ -425,6 +438,10 @@ fn render_screenshot(
         app::update(
             &mut model,
             app::Msg::DevicesChanged(sample::devices_in(state)),
+        );
+        app::update(
+            &mut model,
+            app::Msg::ScreenWidth(Some(sample::SCREEN_WIDTH)),
         );
         // Another tab closes an explanation that a step opens.
         app::update(&mut model, app::Msg::SelectTab(options.tab));

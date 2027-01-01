@@ -14,9 +14,12 @@ use mygearpanel_core::{
     SwitchMode,
 };
 use mygearpanel_i18n::Strings;
+use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::element::Align;
 use mygearpanel_ui::theme::{Glyph, Space};
-use mygearpanel_ui::widget::{Button, Choices, Group, Note, NumberField, Slider, Switch};
+use mygearpanel_ui::widget::{
+    Button, Choices, Group, Label, Note, NumberField, ProgressBar, Slider, Switch,
+};
 use mygearpanel_ui::{Element, Length};
 
 use crate::app::{
@@ -28,7 +31,7 @@ use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, Sav
 use crate::drawings::{self, PartNote, mouse};
 use crate::headset_page;
 use crate::keyboard_page::Drawing;
-use crate::setting_rows::{NumberSteps, row_name, steps_row, with_help};
+use crate::setting_rows::{NumberSteps, named_row, row_name, steps_row, with_help};
 
 /// The levels of a mouse that the user never changed, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
@@ -41,17 +44,19 @@ const DPI_DIGITS: usize = 5;
 /// `levels` are the sensitivities to show: what the user asked for until
 /// the device worker reports it (see `Model::pending_dpi`), else the
 /// reported ones. `separate_xy` says whether the user switched on separate X
-/// and Y; the switch is also on while X and Y differ. `help` is the
+/// and Y; the switch is also on while X and Y differ. `reach` is what the bar about the
+/// movement of the hand shows, see [`reach`]. `help` is the
 /// explanation that is open.
 pub(crate) fn settings(
     view: &DeviceView,
     levels: Option<DpiLevels>,
     separate_xy: bool,
+    reach: Option<(Dpi, u32)>,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> TabContent {
     let groups = [
-        levels.and_then(|levels| dpi_group(view, levels, separate_xy, help, strings)),
+        levels.and_then(|levels| dpi_group(view, levels, separate_xy, reach, help, strings)),
         surface_group(view, help, strings),
         lift_off_group(view, help, strings),
     ];
@@ -205,6 +210,37 @@ fn drawn_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi)> {
         Some((_, DpiAxis::Y, dpi)) => (x, dpi),
         None => (x, y),
     })
+}
+
+/// Returns what the bar about the movement of the hand is about: the X under the thumb or in
+/// force, and the width of the screen in pixels; `None` while that is not known.
+pub(crate) fn reach(model: &Model, view: &DeviceView) -> Option<(Dpi, u32)> {
+    let screen = model.screen_width.filter(|&width| width > 0)?;
+    drawn_dpi_xy(model, view).map(|(x, _)| (x, screen))
+}
+
+/// Returns what part of a screen `screen` pixels wide the cursor crosses when the hand moves
+/// 2.5 cm (one inch: as many counts as the DPI, and one count is one pixel): a bar, full from
+/// 100 %, and the percent, which counts on. The text has the room of the one of `highest`, so
+/// the bar keeps its width while a slider is dragged.
+fn reach_row(x: Dpi, highest: Dpi, screen: u32, strings: &Strings) -> Element<Msg> {
+    let percent = |dpi: Dpi| (dpi.get() * 100 + screen / 2) / screen;
+    let share = f64::from(x.get()) / f64::from(screen);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a share of a bar needs no more"
+    )]
+    let bar = ProgressBar::new(share as f32);
+    let shown = (strings.of_screen)(percent(x));
+    let told = (strings.in_words)(&shown);
+    // It ends where the field of the slider above ends.
+    let text = Label::new(shown).align(TextAlign::End);
+    let text = text.room_for((strings.of_screen)(percent(highest)));
+    let text = Element::from(text).told(told);
+    let shown = Element::row(vec![Element::from(bar).width(Length::Fill), text])
+        .spacing(Space::M)
+        .align(Align::Center);
+    named_row(strings.hand_moves, shown.width(Length::Fill), true)
 }
 
 /// Returns how a device is connected, or why it cannot be used now.
@@ -418,6 +454,7 @@ fn dpi_group(
     view: &DeviceView,
     levels: DpiLevels,
     separate_xy: bool,
+    reach: Option<(Dpi, u32)>,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
@@ -453,7 +490,9 @@ fn dpi_group(
         .key(name)
     };
     let mut group = Group::new().title(format!("{} ({})", strings.sensitivity, strings.unit_dpi));
-    if let Some(levels) = levels_row(view, levels, strings) {
+    let levels = levels_row(view, levels, strings);
+    let levels_help = levels.as_ref().map_or("", |_| strings.levels_help);
+    if let Some(levels) = levels {
         group = group.child(levels);
     }
     // Axis names are the same in every language.
@@ -464,6 +503,10 @@ fn dpi_group(
     } else {
         group.child(slider(DpiAxis::Both, strings.exact_value, x))
     };
+    if let Some((x, screen)) = reach {
+        let highest = range.get(range.count() - 1).unwrap_or(x);
+        group = group.child(reach_row(x, highest, screen, strings));
+    }
     if has_xy {
         let switch = Switch::new(strings.dpi_separate_xy, separate);
         group = group.child(if enabled {
@@ -474,10 +517,16 @@ fn dpi_group(
     }
     let text = [
         strings.dpi_hint,
-        strings.levels_help,
+        levels_help,
+        if reach.is_some() {
+            strings.reach_help
+        } else {
+            ""
+        },
         strings.values_kept_by_app,
     ];
-    let text = text.join(" ");
+    let text = text.into_iter().filter(|part| !part.is_empty());
+    let text = text.collect::<Vec<_>>().join(" ");
     Some(
         with_help(
             group,
