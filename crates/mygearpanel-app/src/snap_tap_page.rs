@@ -251,7 +251,12 @@ impl PairsPage<'_> {
     /// Returns the group.
     fn group(&self) -> Element<Msg> {
         // Not the title of the group: the sign of the switch stands at its end.
-        let help = help_button(HelpTopic::SnapTap, self.strings.snap_tap_help, self.help);
+        let help = help_button(
+            HelpTopic::SnapTap,
+            (self.strings.help_for)(self.strings.snap_tap_title),
+            self.strings.snap_tap_help,
+            self.help,
+        );
         let title = Label::new(self.strings.snap_tap_title).role(TextRole::SectionTitle);
         let title = Element::row(vec![title.into(), help.into()]).spacing(Space::Xs);
         let title = titled_row(vec![

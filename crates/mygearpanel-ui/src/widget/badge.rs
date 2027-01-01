@@ -17,6 +17,7 @@ const ROOM: f32 = 1.0;
 pub struct Badge {
     sign: Option<Glyph>,
     text: String,
+    told: Option<String>,
 }
 
 impl Badge {
@@ -25,6 +26,7 @@ impl Badge {
     pub fn warning(text: impl Into<String>) -> Self {
         Self {
             sign: None,
+            told: None,
             text: text.into(),
         }
     }
@@ -34,13 +36,21 @@ impl Badge {
     pub fn quiet(glyph: Glyph, text: impl Into<String>) -> Self {
         Self {
             sign: Some(glyph),
+            told: None,
             text: text.into(),
         }
     }
 
-    /// Returns the text on the badge.
-    pub(super) fn text(&self) -> &str {
-        &self.text
+    /// Returns the badge told to a screen reader as `text`, where its own says too little.
+    #[must_use]
+    pub fn told(mut self, text: impl Into<String>) -> Self {
+        self.told = Some(text.into());
+        self
+    }
+
+    /// Returns what a screen reader is told for the badge.
+    pub(super) fn told_text(&self) -> &str {
+        self.told.as_deref().unwrap_or(&self.text)
     }
 
     fn style(&self, theme: &Theme) -> TextStyle {
@@ -92,7 +102,7 @@ impl Draw for Badge {
     }
 
     fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
-        Telling::text(&self.text)
+        Telling::text(self.told_text())
     }
 }
 
@@ -148,6 +158,15 @@ mod tests {
         assert_eq!(style.color, theme.colors.text_on_accent);
         assert_eq!(style.size, theme.font_sizes.caption);
         assert_eq!(style.weight, FontWeight::Semibold);
+    }
+
+    #[test]
+    fn badge_is_told_by_the_text_for_it() {
+        let badge = Badge::warning("15%").told("Low battery, 15%");
+
+        let telling = badge.tell(Rect::default(), &Theme::dark());
+
+        assert_eq!(telling, Telling::text("Low battery, 15%"));
     }
 
     #[test]

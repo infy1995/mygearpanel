@@ -716,7 +716,7 @@ mod tests {
                     // The shortest form but one: only the level of the battery gives way.
                     let state = format!("{} · {helps}", strings.not_answering);
                     let head = PageHead::new(name).number(2).state(state);
-                    let mut head = head.help("", false, ());
+                    let mut head = head.help("", "", false, ());
                     head = head.end(if count > 0 {
                         profiles_control(count, strings)
                     } else {

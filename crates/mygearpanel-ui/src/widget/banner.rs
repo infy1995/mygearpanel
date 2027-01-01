@@ -35,6 +35,10 @@ pub struct Banner<Msg> {
     text: String,
     action: Option<Button<Msg>>,
     is_in_panel: bool,
+    /// What a screen reader is told for the link.
+    told_action: Option<String>,
+    /// See [`Self::announced_times`].
+    times: u32,
 }
 
 impl<Msg> Banner<Msg> {
@@ -53,9 +57,21 @@ impl<Msg> Banner<Msg> {
         Self::new(BannerTone::Danger, text.into())
     }
 
-    /// Returns the banner with a link `label` at its end that sends `msg`.
+    /// Returns the banner whose news is about the `times`-th failure of the same place
+    /// ([`Element::announced_times`]).
+    #[must_use]
+    pub const fn announced_times(mut self, times: u32) -> Self {
+        self.times = times;
+        self
+    }
+
+    /// Returns the banner with a link `label` at its end that sends `msg`. A screen reader is
+    /// told the link with the first line of the text, which says what it is about.
     #[must_use]
     pub fn action(mut self, label: impl Into<String>, msg: Msg) -> Self {
+        let label = label.into();
+        let first = self.text.lines().next().unwrap_or_default();
+        self.told_action = Some(format!("{label}: {first}"));
         self.action = Some(Button::link(label).on_click(msg));
         self
     }
@@ -64,6 +80,7 @@ impl<Msg> Banner<Msg> {
     /// for what the user most likely wants to do about it.
     #[must_use]
     pub fn button(mut self, label: impl Into<String>, msg: Msg) -> Self {
+        self.told_action = None;
         self.action = Some(Button::primary(label).on_click(msg));
         self
     }
@@ -85,6 +102,8 @@ impl<Msg> Banner<Msg> {
             text,
             action: None,
             is_in_panel: false,
+            told_action: None,
+            times: 0,
         }
     }
 }
@@ -103,6 +122,10 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
         let sign: Self = Icon::new(glyph).tone(icon_tone).on_first_line().into();
         let words = Self::from(Label::new(banner.text)).width(Length::Fill);
         let action = banner.action.map(Self::from);
+        let action = match banner.told_action {
+            Some(name) => action.map(|action| action.told(name)),
+            None => action,
+        };
         if banner.is_in_panel {
             let mut children = vec![sign, words];
             children.extend(action);
@@ -111,7 +134,8 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
             let below = Self::spacer().height(Length::Fixed(ROOM_BELOW));
             return Self::column(vec![strip, below])
                 .max_width_from_theme(|theme| theme.metrics.content_max_width)
-                .announced(tone, None);
+                .announced(tone, None)
+                .announced_times(banner.times);
         }
         // The sign stays with the first line of the text, the action in the middle of both.
         let said = Self::row(vec![sign, words])
@@ -127,6 +151,7 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
             .width(Length::Fill)
             .background(Surface::new(surface_tone))
             .announced(tone, None)
+            .announced_times(banner.times)
     }
 }
 

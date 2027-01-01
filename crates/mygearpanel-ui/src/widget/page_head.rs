@@ -64,10 +64,16 @@ impl<Msg> PageHead<Msg> {
     }
 
     /// Returns the head with a [`HelpButton`] right after what it says, which shows `text` in
-    /// a popup while `is_open` and sends `on_toggle`.
+    /// a popup while `is_open` and sends `on_toggle`. A screen reader is told `name`.
     #[must_use]
-    pub fn help(mut self, text: impl Into<String>, is_open: bool, on_toggle: Msg) -> Self {
-        self.help = Some(HelpButton::new(text, is_open, on_toggle));
+    pub fn help(
+        mut self,
+        name: impl Into<String>,
+        text: impl Into<String>,
+        is_open: bool,
+        on_toggle: Msg,
+    ) -> Self {
+        self.help = Some(HelpButton::new(text, is_open, on_toggle).named(name));
         self.face.has_help = true;
         self
     }
@@ -217,7 +223,7 @@ impl Draw for PageHeadFace {
     fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
         // The longest form of the state, also where a shorter one is shown.
         let state = self.states.first().map(String::as_str);
-        let badges = self.badges.iter().map(Badge::text);
+        let badges = self.badges.iter().map(Badge::told_text);
         let value: Vec<_> = state.into_iter().chain(badges).collect();
         Telling {
             name: self.title.whole(),
@@ -346,7 +352,7 @@ mod tests {
         let away = || {
             let head = PageHead::new(NAME).state(FORMS[0]);
             let head = head.shorter(FORMS[1]).shorter(FORMS[2]);
-            head.help("It is asleep", false, 1)
+            head.help("Help", "It is asleep", false, 1)
         };
         // Returns the state, and how far the button is from it and from the end.
         let shown = |width: f32| {
@@ -367,7 +373,7 @@ mod tests {
         };
         let end = measure(&Button::secondary("Add").on_click(2_u8).into()).width + 12.0;
         let needs = FORMS.map(|form| {
-            let head = PageHead::new(NAME).state(form).help("", false, 1);
+            let head = PageHead::new(NAME).state(form).help("", "", false, 1);
             whole(head) + end
         });
 

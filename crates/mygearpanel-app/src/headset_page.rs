@@ -515,7 +515,13 @@ impl<'a> Page<'a> {
                 HeadsetSetting::NoiseCancellationBalance,
             ));
             let hint = strings.noise_cancellation_hint;
-            group = with_help(group, HelpTopic::NoiseCancellation, hint, self.help);
+            group = with_help(
+                group,
+                HelpTopic::NoiseCancellation,
+                (self.strings.help_for)(self.strings.noise_cancellation),
+                hint,
+                self.help,
+            );
         }
         Some(group.into())
     }
@@ -556,7 +562,16 @@ impl<'a> Page<'a> {
             ));
         }
         let hint = strings.hearing_boost_hint;
-        Some(with_help(group, HelpTopic::HearingBoost, hint, self.help).into())
+        Some(
+            with_help(
+                group,
+                HelpTopic::HearingBoost,
+                (self.strings.help_for)(self.strings.hearing_boost),
+                hint,
+                self.help,
+            )
+            .into(),
+        )
     }
 
     fn microphone(&self) -> Option<Element<Msg>> {
@@ -607,7 +622,13 @@ impl<'a> Page<'a> {
                 ));
             }
             let hint = strings.mic_monitoring_hint;
-            group = with_help(group, HelpTopic::Microphone, hint, self.help);
+            group = with_help(
+                group,
+                HelpTopic::Microphone,
+                (self.strings.help_for)(self.strings.microphone),
+                hint,
+                self.help,
+            );
         }
         Some(group.into())
     }
@@ -632,7 +653,16 @@ impl<'a> Page<'a> {
             ));
         }
         let hint = strings.noise_gate_hint;
-        Some(with_help(group, HelpTopic::NoiseGate, hint, self.help).into())
+        Some(
+            with_help(
+                group,
+                HelpTopic::NoiseGate,
+                (self.strings.help_for)(self.strings.noise_gate),
+                hint,
+                self.help,
+            )
+            .into(),
+        )
     }
 
     fn equalizer(&self, equalizer: Equalizer) -> Option<Element<Msg>> {
@@ -646,6 +676,13 @@ impl<'a> Page<'a> {
         let gain = strings.gain;
         let mut bands = widget::Equalizer::new(i32::from(max_gain), GAIN_STEP, gain)
             .per_decibel(10)
+            .told(
+                |name| match name.strip_suffix('k') {
+                    Some(thousands) => format!("{thousands} kHz"),
+                    None => format!("{name} Hz"),
+                },
+                move |tenths| format!("{} dB", gain(tenths)),
+            )
             .enabled(self.enabled);
         let mut found = false;
         for setting in &self.settings {
@@ -805,7 +842,16 @@ impl<'a> Page<'a> {
             HeadsetSetting::Wheel,
         );
         let group = Group::new().title(strings.wheel).child(choices);
-        Some(with_help(group, HelpTopic::Wheel, strings.wheel_help, self.help).into())
+        Some(
+            with_help(
+                group,
+                HelpTopic::Wheel,
+                (self.strings.help_for)(self.strings.wheel),
+                strings.wheel_help,
+                self.help,
+            )
+            .into(),
+        )
     }
 
     fn button(&self) -> Option<Element<Msg>> {
@@ -823,7 +869,16 @@ impl<'a> Page<'a> {
             HeadsetSetting::Button,
         );
         let group = Group::new().title(strings.button).child(choices);
-        Some(with_help(group, HelpTopic::Button, strings.button_help, self.help).into())
+        Some(
+            with_help(
+                group,
+                HelpTopic::Button,
+                (self.strings.help_for)(self.strings.button),
+                strings.button_help,
+                self.help,
+            )
+            .into(),
+        )
     }
 
     fn power(&self) -> Option<Element<Msg>> {

@@ -409,6 +409,7 @@ pub(crate) fn brightness_slider(
     key: DeviceKey,
     can_change: bool,
     shown: ShownLight,
+    strings: &Strings,
 ) -> Element<Msg> {
     brightness_element(short_percent_slider(
         shown.percent(),
@@ -419,6 +420,7 @@ pub(crate) fn brightness_slider(
         can_change && !shown.asks_for_color() && !shown.is_unknown(),
         HeldKey::MovesOnce,
         move |percent| Msg::ChooseLight(key, shown.with_brightness(percent)),
+        strings,
     ))
 }
 
@@ -551,7 +553,12 @@ impl<'a> Page<'a> {
         let strings = self.strings;
         let for_keys = self.keys_picker(keys, shown);
         let has_several = for_keys.shown.has_several_colors;
-        let help = help_button(HelpTopic::KeyColors, strings.key_colors_hint, self.help);
+        let help = help_button(
+            HelpTopic::KeyColors,
+            (strings.help_for)(strings.effect_colors),
+            strings.key_colors_hint,
+            self.help,
+        );
         let head = self.views_head(
             shown,
             LightsView::Colors,
@@ -616,7 +623,8 @@ impl<'a> Page<'a> {
         view: LightsView,
         help: Option<Element<Msg>>,
     ) -> Element<Msg> {
-        let brightness = shown.map(|shown| brightness_slider(self.key, self.can_change, shown));
+        let brightness =
+            shown.map(|shown| brightness_slider(self.key, self.can_change, shown, self.strings));
         views_head(STORED_VIEWS, view, brightness, help, self.strings)
     }
 
@@ -683,6 +691,7 @@ impl<'a> Page<'a> {
         let strings = self.strings;
         let help = help_button(
             HelpTopic::StoredEffects,
+            (strings.help_for)(strings.effect),
             strings.stored_effects_hint,
             self.help,
         );
@@ -694,7 +703,8 @@ impl<'a> Page<'a> {
             )
         } else {
             let title = Label::new(strings.effect).role(TextRole::SectionTitle);
-            let brightness = shown.map(|shown| brightness_slider(self.key, self.can_change, shown));
+            let brightness = shown
+                .map(|shown| brightness_slider(self.key, self.can_change, shown, self.strings));
             let brightness = brightness.unwrap_or_else(Element::spacer);
             titled_row(vec![title.into(), brightness, help.into()])
         };
@@ -751,7 +761,12 @@ impl<'a> Page<'a> {
                 EffectGroup::Own
             };
             let topic = HelpTopic::StoredEffect(options.effect);
-            let help = help_button(topic, effect_help(options.effect, strings), self.help);
+            let help = help_button(
+                topic,
+                (strings.help_for)(name),
+                effect_help(options.effect, strings),
+                self.help,
+            );
             ShownEffect {
                 name,
                 group,
@@ -792,11 +807,12 @@ impl<'a> Page<'a> {
                 };
                 Msg::ChooseLight(key, light)
             });
-            rows.push(named_row(
-                strings.effect_speed,
-                steps.enabled(works).into(),
-                works,
-            ));
+            let level = (strings.level_of)(at.unwrap_or_default() + 1, speeds.len());
+            let mut steps = Element::from(steps.enabled(works));
+            if at.is_some() {
+                steps = steps.told_value(level);
+            }
+            rows.push(named_row(strings.effect_speed, steps, works));
         }
         if !options.directions.is_empty() {
             let directions = options.directions.iter();

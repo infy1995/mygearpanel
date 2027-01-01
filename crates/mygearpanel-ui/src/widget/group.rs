@@ -53,11 +53,17 @@ impl<Msg> Group<Msg> {
     }
 
     /// Returns the group with a [`HelpButton`] after its title, which shows `text` in a popup
-    /// while `is_open`; a group without a title or a switch has no button. `on_toggle` is
+    /// while `is_open` and is told as `name`; a group without a title or a switch has no button. `on_toggle` is
     /// sent when the popup should open or close.
     #[must_use]
-    pub fn help(mut self, text: impl Into<String>, is_open: bool, on_toggle: Msg) -> Self {
-        self.help = Some(HelpButton::new(text, is_open, on_toggle));
+    pub fn help(
+        mut self,
+        name: impl Into<String>,
+        text: impl Into<String>,
+        is_open: bool,
+        on_toggle: Msg,
+    ) -> Self {
+        self.help = Some(HelpButton::new(text, is_open, on_toggle).named(name));
         self
     }
 
@@ -306,7 +312,7 @@ mod tests {
         let titled = || titled("Rate");
         let found = [
             titled(),
-            titled().help("Why", false, 4),
+            titled().help("Help: Rate", "Why", false, 4),
             titled().note("All keys"),
             titled().badge(Badge::warning("Muted")),
         ]
@@ -323,7 +329,9 @@ mod tests {
 
     #[test]
     fn group_has_its_help_after_its_title() {
-        let group = Group::new().title("Rate").help("Why", false, 4);
+        let group = Group::new()
+            .title("Rate")
+            .help("Help: Rate", "Why", false, 4);
 
         let (element, canvas) = render(group, Size::new(300.0, 100.0), None);
 
@@ -341,7 +349,7 @@ mod tests {
         let group = || {
             Group::new()
                 .switch(Switch::new("Gate", true).on_toggle(1))
-                .help("Why", false, 4)
+                .help("Help: Rate", "Why", false, 4)
                 .child(Label::new("Level"))
         };
 

@@ -3,6 +3,7 @@
 //! spacing").
 
 use mygearpanel_core::Level;
+use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Choices, Group, Icon, IconTone, Label, NumberField, ProgressBar, Slider, Tiles,
@@ -253,7 +254,7 @@ pub(crate) fn stepped_percent_row(
     held: HeldKey,
     on_set: impl Fn(u8) -> Msg + Copy + 'static,
 ) -> Element<Msg> {
-    let slider = percent_slider(value, steps, enabled, held, None, on_set);
+    let slider = percent_slider(value, steps, enabled, held, None, None, on_set);
     slider_row(&format!("{name} (%)"), slider, enabled)
 }
 
@@ -265,9 +266,20 @@ pub(crate) fn short_percent_slider(
     enabled: bool,
     held: HeldKey,
     on_set: impl Fn(u8) -> Msg + Copy + 'static,
+    strings: &Strings,
 ) -> Element<Msg> {
     let longest = |theme: &Theme| theme.metrics.head_slider_width;
-    percent_slider(value, steps, enabled, held, Some(longest), on_set)
+    // The sun before it has no words.
+    let name = format!("{} (%)", strings.lighting_brightness);
+    percent_slider(
+        value,
+        steps,
+        enabled,
+        held,
+        Some(longest),
+        Some(name),
+        on_set,
+    )
 }
 
 /// Returns the brightness of the lights for the first row of their options: `slider` after a
@@ -285,6 +297,7 @@ fn percent_slider(
     enabled: bool,
     held: HeldKey,
     longest: Option<fn(&Theme) -> f32>,
+    name: Option<String>,
     on_set: impl Fn(u8) -> Msg + Copy + 'static,
 ) -> Element<Msg> {
     let max_step = steps.last.max(1);
@@ -321,6 +334,10 @@ fn percent_slider(
         Some(longest) => slider.at_most(longest),
         None => slider,
     };
+    let slider = match name {
+        Some(name) => slider.named(name),
+        None => slider,
+    };
     slider.with_field(held.field(field), move |position| {
         let step = u8::try_from(position).unwrap_or(max_step).min(max_step);
         u32::from(percent_of_step(step, max_step))
@@ -348,14 +365,16 @@ fn percent(number: u32) -> u8 {
 }
 
 /// Returns `group` with a button that shows and hides its explanation `text`;
-/// `open` is the topic that is shown now.
+/// `open` is the topic that is shown now, and `name` is what a screen reader is told in
+/// place of the button.
 pub(crate) fn with_help(
     group: Group<Msg>,
     topic: HelpTopic,
+    name: String,
     text: impl Into<String>,
     open: Option<HelpTopic>,
 ) -> Group<Msg> {
-    group.help(text, open == Some(topic), Msg::ToggleHelp(topic))
+    group.help(name, text, open == Some(topic), Msg::ToggleHelp(topic))
 }
 
 /// Returns a warning about the value chosen above it.

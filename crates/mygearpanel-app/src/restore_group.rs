@@ -6,6 +6,7 @@
 
 use mygearpanel_core::{DeviceKind, Equalizer, HeadsetSettingKind, KeyLayer, SettingKind};
 use mygearpanel_i18n::Strings;
+use mygearpanel_ui::tell::Tone;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{Button, Group, Icon, IconTone, Label};
 use mygearpanel_ui::{Align, Element, Length, Space, TextRole};
@@ -124,7 +125,16 @@ pub(crate) fn restore_group(
         text.push(' ');
         text.push_str(strings.backup_help_macros);
     }
-    Some(with_help(group, HelpTopic::Backup, text, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::Backup,
+            (strings.help_for)(strings.backup),
+            text,
+            help,
+        )
+        .into(),
+    )
 }
 
 /// Returns what the group shows of a backup with `parts` that was saved `at` that time, with
@@ -340,7 +350,7 @@ fn outcome(
                 RestoreProblem::NotKept => strings.backup_not_kept,
                 RestoreProblem::CurveChanged => strings.backup_curve_changed,
             };
-            warning(&format!("{what} {reason}"))
+            warning(&format!("{what} {reason}")).announced(Tone::Urgent, None)
         }
     }
 }

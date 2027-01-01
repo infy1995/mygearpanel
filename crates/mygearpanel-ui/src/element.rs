@@ -711,6 +711,8 @@ struct Told<Msg> {
     device: Option<String>,
     /// See [`Element::announced`].
     news: Option<(Tone, Option<String>)>,
+    /// See [`Element::announced_times`].
+    news_count: u32,
     /// See [`Element::on_number`].
     on_number: Option<OnNumber<Msg>>,
 }
@@ -727,6 +729,7 @@ impl<Msg> Default for Told<Msg> {
             group: None,
             device: None,
             news: None,
+            news_count: 0,
             on_number: None,
         }
     }
@@ -1343,11 +1346,20 @@ impl<Msg> Element<Msg> {
         self
     }
 
-    /// Returns the element as news that a screen reader tells by itself: `text`, or else the
-    /// texts inside it, but for those of its controls.
+    /// Returns the element as news that a screen reader tells by itself: `text`, or else its own
+    /// texts and those inside it, but for those of its controls. A control
+    /// itself announces nothing without `text`.
     #[must_use]
     pub fn announced(mut self, tone: Tone, text: Option<String>) -> Self {
         self.told_mut().news = Some((tone, text));
+        self
+    }
+
+    /// Returns the element whose news is about the `times`-th of the same happening, so the
+    /// same words are news again.
+    #[must_use]
+    pub fn announced_times(mut self, times: u32) -> Self {
+        self.told_mut().news_count = times;
         self
     }
 
@@ -1829,11 +1841,15 @@ impl<Msg> Element<Msg> {
         };
         let has_help = help != telling.name && help != telling.value;
         let news = told.and_then(|told| told.news.as_ref());
+        let count = told.map_or(0, |told| told.news_count);
         let news = news.map(|(tone, text)| News {
+            count,
             tone: *tone,
-            text: text
-                .clone()
-                .unwrap_or_else(|| self.texts_inside(theme).join("\n")),
+            text: text.clone().unwrap_or_else(|| {
+                let mut texts = Vec::new();
+                self.collect_texts(theme, &mut texts);
+                texts.join("\n")
+            }),
         });
         if teller.focused == Some(self.id) {
             teller.description.focus = Some(id);

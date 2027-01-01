@@ -35,6 +35,7 @@ pub(crate) const EN: Strings = Strings {
     battery_not_connected,
     battery_last,
     low_battery_badge,
+    low_battery_told,
     not_answering: "Not answering",
     press_any_key: "press any key",
     move_mouse: "move the mouse",
@@ -833,6 +834,7 @@ pub(crate) const EN: Strings = Strings {
     part_play: "Play",
     part_next: "Next",
     deselect: "Deselect",
+    deselect_count,
     undo: "Undo",
     back_to: |setting, value| format!("Back to: {setting}, {value}"),
     switch_on: "on",
@@ -846,6 +848,25 @@ pub(crate) const EN: Strings = Strings {
     color_off: "Off",
     lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \
                     scales the static color.",
+    help_for,
+    profile_options: "Profile options",
+    drawing_of,
+    level_of,
+    color: "Color",
+    color_brightness: "Color brightness",
+    color_names: [
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "light blue",
+        "blue",
+        "purple",
+        "white",
+    ],
+    clear_text: "Clear text",
+    connected: "Connected",
+    recording_ended: "Recording ended",
 };
 
 fn profile_named(name: &str) -> String {
@@ -910,6 +931,14 @@ fn frequency(hertz: u16) -> String {
 
 fn low_battery_badge(percent: u8) -> String {
     format!("Low battery, {percent}%")
+}
+
+fn low_battery_told(percent: u8) -> String {
+    format!("Battery: low, {percent}%")
+}
+
+fn deselect_count(count: usize) -> String {
+    format!("Deselect, {count} selected")
 }
 
 fn battery_last(percent: u8) -> String {
@@ -1100,6 +1129,18 @@ fn press_to_switch_on(shortcut: &str) -> String {
 
 fn press_to_switch_off(shortcut: &str) -> String {
     format!("Press {shortcut} to switch it off.")
+}
+
+fn help_for(title: &str) -> String {
+    format!("Help: {title}")
+}
+
+fn drawing_of(name: &str) -> String {
+    format!("Drawing: {name}")
+}
+
+fn level_of(level: usize, count: usize) -> String {
+    format!("Level {level} of {count}")
 }
 
 fn press_shortcut(shortcut: &str) -> String {

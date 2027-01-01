@@ -234,6 +234,7 @@ impl EffectsBox<'_> {
             strings.effects_search,
             |typing| Msg::Effects(EffectsMsg::Type(typing)),
         );
+        let search = search.clear_named(strings.clear_text);
         let search = Element::from(search.sign(Glyph::SEARCH))
             .width(Length::Fill)
             .max_width_from_theme(|_| SEARCH_WIDTH);

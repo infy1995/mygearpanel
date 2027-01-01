@@ -358,7 +358,7 @@ fn describe_rect(rect: Rect) -> String {
 }
 
 /// Returns `model` as the app shows it in a window of size `window`.
-fn shown(model: &Model, window: Size) -> Program<Model, Msg> {
+pub(crate) fn shown(model: &Model, window: Size) -> Program<Model, Msg> {
     let update = |model: &mut Model, msg| {
         app::update(model, msg);
     };

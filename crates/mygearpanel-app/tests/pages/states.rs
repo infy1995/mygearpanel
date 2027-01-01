@@ -26,8 +26,9 @@ use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, ControlCapabilities,
     DeviceInfo, DeviceKind, DeviceParts, Dpi, Equalizer, GamePreset, HalfPair, HeadsetSetting,
-    KeyLayer, KeyPair, KeyPairs, Lighting, LightingCapabilities, OledSpec, PairRule, PartId,
-    PlayCount, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
+    KeyLayer, KeyPair, KeyPairs, LiftOff, Lighting, LightingCapabilities, OledSpec, PairRule,
+    PartId, PlayCount, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect,
+    StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -104,6 +105,7 @@ pub fn states(language: Language) -> Vec<State> {
             main(devices_in(SampleState::NotConnected), Vec::new()),
         ),
         ("device-failure", main(vec![mouse()], vec![failure.clone()])),
+        ("mouse-undo", main(vec![mouse()], changed_lift_off())),
         ("failures-of-devices-that-left", two_left(language)),
         (
             "save-failure",
@@ -213,6 +215,14 @@ fn desk_states(language: Language) -> Vec<(&'static str, Model)> {
         ("desk-four", in_bar(BarSample::Four)),
         ("desk-six", desk(SampleState::Bar(BarSample::Six), g_hub)),
         ("desk-ten", in_bar(BarSample::Ten)),
+        (
+            "desk-undo",
+            model(
+                Page::Home,
+                language,
+                std::iter::once(Msg::DevicesChanged(vec![mouse()])).chain(changed_lift_off()),
+            ),
+        ),
         ("desk-all-states", in_bar(BarSample::AllStates)),
     ]
 }
@@ -1701,6 +1711,19 @@ fn last_color_states(language: Language) -> [(&'static str, Model); 3] {
             "keyboard-last-colors-stored",
             filled(stored, steps_in(SampleState::KeyboardLightColor)),
         ),
+    ]
+}
+
+/// Returns a changed setting of the mouse that it took, so it can be undone.
+fn changed_lift_off() -> Vec<Msg> {
+    let setting = Setting::LiftOff(LiftOff::High);
+    let mut mouse = mouse();
+    mouse.settings.retain(|it| it.kind() != setting.kind());
+    mouse.settings.push(setting);
+    vec![
+        Msg::ApplySetting(mouse.key, setting),
+        Msg::DevicesChanged(vec![mouse.clone()]),
+        Msg::SettingTaken(mouse.key, setting),
     ]
 }
 

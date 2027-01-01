@@ -18,6 +18,7 @@ use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
+use mygearpanel_ui::tell::Tone;
 use mygearpanel_ui::widget::{
     BarState, BarTone, BatteryBadge, Button, Choices, DeviceLine, DevicePicture, Group, Groups,
     Label, MapPick, NavItem, PageHead, Picking, PictureKind, PlugPicture, ProgressBar, Sidebar,
@@ -404,6 +405,8 @@ pub struct ShownFailure {
     /// The name of the device, with its number in the bar. It stays when the device leaves
     /// the list.
     pub name: Option<String>,
+    /// How many failures came before this one in its place, so the same one again is news.
+    pub times: u32,
 }
 
 /// A problem of the app itself, not of a device, for the page to word. It shows on every
@@ -2578,9 +2581,14 @@ fn keep_failure(model: &mut Model, failure: DeviceFailure) {
     let mut shown = model.failures.iter_mut();
     if let Some(shown) = shown.find(|shown| shown.failure.device == failure.device) {
         shown.failure = failure;
+        shown.times = shown.times.wrapping_add(1);
     } else {
         let name = None;
-        model.failures.push(ShownFailure { failure, name });
+        model.failures.push(ShownFailure {
+            failure,
+            name,
+            times: 0,
+        });
     }
     name_failed_devices(model);
 }
@@ -3340,8 +3348,16 @@ fn bar_state(model: &Model, index: usize) -> BarState {
 /// Returns what the bar has no room for about the device at `index`: its whole name, its
 /// connection and battery, then a line for everything that needs attention.
 fn bar_hint(model: &Model, index: usize) -> String {
-    let strings = model.strings();
     let mut lines = vec![full_name(model, index)];
+    lines.extend(bar_state_lines(model, index));
+    lines.join("\n")
+}
+
+/// Returns the lines of [`bar_hint`] below the name: what the bar shows of the state of the
+/// device at `index` as a sign or not at all.
+pub(crate) fn bar_state_lines(model: &Model, index: usize) -> Vec<String> {
+    let strings = model.strings();
+    let mut lines = Vec::new();
     if let Some(view) = model.device_views.get(index) {
         lines.push(device_line(model, view, mouse_page::state_line));
         lines.extend(
@@ -3357,7 +3373,7 @@ fn bar_hint(model: &Model, index: usize) -> String {
     } else if let Some(device) = model.devices.get(index) {
         lines.push(device.ids.clone());
     }
-    lines.join("\n")
+    lines
 }
 
 /// Returns the picture of a device of `kind` in the bar.
@@ -3718,12 +3734,18 @@ fn updates_group(model: &Model) -> Element<Msg> {
             (strings.update_not_installed)(version),
         ),
     };
-    let actions = Element::row(vec![
-        button.icon(Glyph::REFRESH).into(),
-        // As wide as the space left, so a long error wraps.
-        Element::from(Label::new(status).role(TextRole::Muted)).width(Length::Fill),
-    ])
-    .spacing(Space::M);
+    // As wide as the space left, so a long error wraps.
+    let status = Element::from(Label::new(status).role(TextRole::Muted)).width(Length::Fill);
+    let is_error = matches!(
+        model.update,
+        UpdateState::Done(Err(_)) | UpdateState::Failed { .. } | UpdateState::NotInstalled { .. }
+    );
+    let status = if is_error {
+        status.announced(Tone::Urgent, None)
+    } else {
+        status
+    };
+    let actions = Element::row(vec![button.icon(Glyph::REFRESH).into(), status]).spacing(Space::M);
     let mut group = Group::new().title(strings.updates).child(actions);
     if let UpdateState::Downloading { percent, .. } = model.update {
         group = group.child(ProgressBar::new(f32::from(percent) / 100.0));
@@ -5335,6 +5357,7 @@ mod tests {
         update(&mut model, Msg::DevicesChanged(vec![headset.clone()]));
         let shown = ShownFailure {
             failure: failed,
+            times: 0,
             name: None,
         };
         let usual = failure_message(&model, &shown);

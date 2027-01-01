@@ -21,6 +21,8 @@ const MIN_WIDTH: f32 = 120.0;
 pub struct TextField<Msg> {
     face: Face,
     on_type: Box<dyn Fn(Typing) -> Msg>,
+    /// See [`TextField::clear_named`].
+    clear_name: String,
 }
 
 impl<Msg> TextField<Msg> {
@@ -38,7 +40,15 @@ impl<Msg> TextField<Msg> {
                 sign: None,
             },
             on_type: Box::new(on_type),
+            clear_name: String::new(),
         }
+    }
+
+    /// Returns the field whose cross is told to a screen reader as `name`.
+    #[must_use]
+    pub fn clear_named(mut self, name: impl Into<String>) -> Self {
+        self.clear_name = name.into();
+        self
     }
 
     /// Returns the field with `sign` before the text, which says what it is for.
@@ -51,7 +61,11 @@ impl<Msg> TextField<Msg> {
 
 impl<Msg: 'static> From<TextField<Msg>> for Element<Msg> {
     fn from(field: TextField<Msg>) -> Self {
-        let TextField { face, on_type } = field;
+        let TextField {
+            face,
+            on_type,
+            clear_name,
+        } = field;
         let is_empty = face.text.is_empty();
         let mut parts = vec![
             Self::leaf(Room {
@@ -61,6 +75,7 @@ impl<Msg: 'static> From<TextField<Msg>> for Element<Msg> {
         ];
         if !is_empty {
             let clear = HelpButton::new("", false, on_type(Typing::Clear)).sign(Glyph::CROSS);
+            let clear = clear.named(clear_name);
             // Escape does the same.
             parts.push(Self::from(clear).key("clear").skipped_by_tab());
         }

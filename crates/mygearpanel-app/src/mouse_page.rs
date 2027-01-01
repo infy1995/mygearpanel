@@ -13,8 +13,8 @@ use mygearpanel_core::{
     Connection, Dpi, DpiRange, LiftOff, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode,
 };
 use mygearpanel_i18n::Strings;
-use mygearpanel_ui::Element;
 use mygearpanel_ui::widget::{Choices, Group, Note, NumberField, Slider, Switch};
+use mygearpanel_ui::{Element, Length};
 
 use crate::app::{
     AppProblem, DeviceTab, DpiAxis, HelpTopic, Model, Msg, shown_dpi_xy, shown_scroll_guard,
@@ -24,7 +24,7 @@ use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, Sav
 use crate::drawings::{self, PartNote, mouse};
 use crate::headset_page;
 use crate::keyboard_page::Drawing;
-use crate::setting_rows::{NumberSteps, slider_row, steps_row, with_help};
+use crate::setting_rows::{NumberSteps, row_name, steps_row, with_help};
 
 /// DPI values offered above the slider, where the device accepts them.
 const DPI_PRESETS: [u32; 4] = [400, 800, 1600, 3200];
@@ -265,6 +265,7 @@ pub(crate) fn dpi_presets(
     view: &DeviceView,
     (x, y): (Dpi, Dpi),
     separate_xy: bool,
+    strings: &Strings,
 ) -> Option<Element<Msg>> {
     let range = view.capabilities.dpi.as_ref()?;
     if !view.supported.contains(&SettingKind::Dpi) {
@@ -287,7 +288,8 @@ pub(crate) fn dpi_presets(
         selected,
     )
     .enabled(view.connection.is_some());
-    Some(presets.into())
+    let title = format!("{} ({})", strings.sensitivity, strings.unit_dpi);
+    Some(Element::from(presets).told_group(title))
 }
 
 /// Tells whether X and Y of `view` are shown apart.
@@ -304,15 +306,21 @@ fn dpi_group(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let presets = dpi_presets(view, (x, y), separate_xy)?;
+    let presets = dpi_presets(view, (x, y), separate_xy, strings)?;
     let enabled = view.connection.is_some();
     let range = Rc::new(view.capabilities.dpi.clone()?);
     let key = view.key;
     let has_xy = view.supported.contains(&SettingKind::DpiXy);
     let separate = is_separate(view, (x, y), separate_xy);
     let slider = |axis: DpiAxis, name: &str, value: Dpi| {
-        slider_row(
-            name,
+        // A screen reader also gets the unit, and what an axis alone is a value of.
+        let told = match axis {
+            DpiAxis::Both => name.to_owned(),
+            _ => format!("{} {name}", strings.exact_value),
+        };
+        let label = row_name(name, enabled).told(format!("{told} ({})", strings.unit_dpi));
+        Element::named(
+            label,
             dpi_slider(
                 &range,
                 value,
@@ -321,9 +329,10 @@ fn dpi_group(
                 move |dpi| Msg::DragDpi(dpi.map(|dpi| (key, axis, dpi))),
             )
             // A drag ends with the mouse that it is for.
-            .key((key, axis)),
-            enabled,
+            .key((key, axis))
+            .width(Length::Fill),
         )
+        .key(name)
     };
     let mut group = Group::new()
         .title(format!("{} ({})", strings.sensitivity, strings.unit_dpi))
@@ -345,7 +354,16 @@ fn dpi_group(
         });
     }
     let text = format!("{} {}", strings.dpi_hint, strings.values_kept_by_app);
-    Some(with_help(group, HelpTopic::Sensitivity, text, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::Sensitivity,
+            (strings.help_for)(strings.sensitivity),
+            text,
+            help,
+        )
+        .into(),
+    )
 }
 
 /// Returns a slider over the DPI values the device takes, one position per
@@ -457,7 +475,16 @@ fn surface_group(
     let choices = setting_choices(view, options)?.once_per_press();
     let group = Group::new().title(strings.surface).child(choices);
     let text = format!("{} {}", strings.surface_help, strings.stored_in_mouse);
-    Some(with_help(group, HelpTopic::Surface, text, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::Surface,
+            (strings.help_for)(strings.surface),
+            text,
+            help,
+        )
+        .into(),
+    )
 }
 
 fn lift_off_group(
@@ -470,7 +497,16 @@ fn lift_off_group(
     let choices = setting_choices(view, options)?;
     let group = Group::new().title(strings.lift_off).child(choices);
     let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
-    Some(with_help(group, HelpTopic::LiftOff, text, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::LiftOff,
+            (strings.help_for)(strings.lift_off),
+            text,
+            help,
+        )
+        .into(),
+    )
 }
 
 /// The filter for a single scroll step, as displayed on the page of a mouse.
@@ -515,7 +551,16 @@ fn switches_group(
     let choices = setting_choices(view, options)?.once_per_press();
     let group = Group::new().title(strings.main_buttons).child(choices);
     let text = format!("{} {}", strings.switches_help, strings.stored_in_mouse);
-    Some(with_help(group, HelpTopic::Switches, text, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::Switches,
+            (strings.help_for)(strings.main_buttons),
+            text,
+            help,
+        )
+        .into(),
+    )
 }
 
 /// Returns the group with the filter for a single scroll step: a switch and the time,
@@ -557,7 +602,16 @@ fn scroll_guard_group(
         "{} {}",
         strings.scroll_guard_help, strings.values_kept_by_app
     );
-    Some(with_help(group, HelpTopic::ScrollGuard, text, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::ScrollGuard,
+            (strings.help_for)(strings.scroll_guard),
+            text,
+            help,
+        )
+        .into(),
+    )
 }
 
 #[cfg(test)]

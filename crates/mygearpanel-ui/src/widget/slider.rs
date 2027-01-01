@@ -42,6 +42,8 @@ pub struct Slider<Msg> {
     on_drag: Option<Preview<Msg>>,
     /// What its field shows; without one the position is the value.
     shown: Option<Shown>,
+    /// See [`Slider::named`].
+    name: Option<String>,
 }
 
 /// What the field beside a slider shows.
@@ -71,6 +73,7 @@ impl<Msg> Slider<Msg> {
             on_change: Rc::new(on_change),
             on_drag: None,
             shown: None,
+            name: None,
         }
     }
 
@@ -107,6 +110,14 @@ impl<Msg> Slider<Msg> {
         self
     }
 
+    /// Returns the slider and the field after it told to a screen reader as `name`, for a
+    /// page that only has a sign for it.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
     /// Returns the slider enabled (the default) or disabled.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
@@ -139,7 +150,11 @@ impl<Msg: 'static> Slider<Msg> {
         } else {
             Element::row
         };
-        row(vec![self.into(), field.into()])
+        let mut field = Element::from(field);
+        if let Some(name) = &self.name {
+            field = field.told(name.clone());
+        }
+        row(vec![self.into(), field])
             .spacing(Space::M)
             .share_drag()
             .width(Length::Fill)
@@ -227,6 +242,10 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
         };
         let values = face.clone();
         let element = Self::leaf(face).key("slider").width(Length::Fill);
+        let element = match slider.name {
+            Some(name) => element.told(name),
+            None => element,
+        };
         let element = match slider.longest {
             Some(width) => element.max_width_from_theme(width),
             None => element,

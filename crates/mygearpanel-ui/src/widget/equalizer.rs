@@ -32,7 +32,12 @@ pub struct Equalizer<Msg> {
     text: Rc<dyn Fn(i32) -> String>,
     enabled: bool,
     bands: Vec<Band<Msg>>,
+    /// See [`Equalizer::told`].
+    told: Option<Told>,
 }
+
+/// How a screen reader is told a band and its value.
+type Told = (Box<dyn Fn(&str) -> String>, Rc<dyn Fn(i32) -> String>);
 
 /// One band of an [`Equalizer`].
 struct Band<Msg> {
@@ -54,6 +59,7 @@ impl<Msg> Equalizer<Msg> {
             text: Rc::new(text),
             enabled: true,
             bands: Vec::new(),
+            told: None,
         }
     }
 
@@ -82,6 +88,19 @@ impl<Msg> Equalizer<Msg> {
         self
     }
 
+    /// Returns the equalizer with the words that a screen reader gets where the page has
+    /// short ones: `band` for the name of a band, such as "32 Hz", and `value` for its
+    /// value, such as "+3 dB".
+    #[must_use]
+    pub fn told(
+        mut self,
+        band: impl Fn(&str) -> String + 'static,
+        value: impl Fn(i32) -> String + 'static,
+    ) -> Self {
+        self.told = Some((Box::new(band), Rc::new(value)));
+        self
+    }
+
     /// Returns the equalizer enabled (the default) or disabled.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
@@ -98,6 +117,7 @@ impl<Msg: 'static> From<Equalizer<Msg>> for Element<Msg> {
             text,
             enabled,
             bands,
+            told,
         } = equalizer;
         // Built like a band, so its numbers are level with the tracks.
         let ends = column(
@@ -115,9 +135,13 @@ impl<Msg: 'static> From<Equalizer<Msg>> for Element<Msg> {
                 text: Rc::clone(&text),
                 enabled,
             };
+            let (name, told_text) = match &told {
+                Some((name, value)) => (name(&band.name), Rc::clone(value)),
+                None => (band.name.clone(), Rc::clone(&text)),
+            };
             let slider = Track {
-                name: band.name.clone(),
-                text: Rc::clone(&text),
+                name,
+                text: told_text,
                 value: band.value,
                 scale,
                 per_decibel,

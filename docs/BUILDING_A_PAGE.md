@@ -169,6 +169,23 @@ nearly fits, for all devices; only then make a new widget
 ([CONTRIBUTING.md](../CONTRIBUTING.md#ui-reuse-elements)). How an element behaves
 inside is in its doc comment.
 
+A screen reader is told what each element is (`Draw::tell`). Every control needs a
+name that can be heard, and no two of one kind have the same name; the test
+`crates/mygearpanel-app/tests/pages/told.rs` checks all states. A name comes from
+the text of the control, else from the texts inside it, the name of its row
+(`Element::named`) or its hint, so most need nothing. Where that says nothing or
+too little, add: `Element::told` (a sign, a drawing, a short or cut text, a unit
+such as "(DPI)"), `Element::told_value` ("Level 4 of 5"), `Element::told_group`
+before the name of each choice (`Group` does it with its title),
+`Element::told_of` for each control of one device among several (a choice is told
+as group, device, own name; every other control as own name, device),
+`HelpButton::named` (`Group::help` and `PageHead::help` take the name first),
+`Slider::named` for a slider after a sign, and `Equalizer::told` for the names and
+values of its bands. A failure that the page shows is news that is told at once
+(`Element::announced` with `Tone::Urgent`); where the same one can happen again,
+`Banner::announced_times` tells it again. No serial number, unit ID or address is
+ever told.
+
 | Need | Use | Model file |
 | ---- | --- | ---------- |
 | a group of related controls of a device | `Group` with a title, which lies on the panel without a surface; its explanation with `Group::help` (`with_help`), a switch as its title with `Group::switch`, a text at the right end with `Group::note`. `device_page.rs` puts them into `Groups`, which knows how far apart they stand; a banner above them is `Banner::in_panel` | `mouse_page.rs`, `setting_rows.rs`, `device_page.rs`, `gallery.rs` |
@@ -271,6 +288,7 @@ The rules of the look are in [DESIGN.md](DESIGN.md), those of the code in
       device can be in was tested and looked at.
 - [ ] Every new control works by mouse and by keyboard, and its flow is tested.
 - [ ] Every text is in English and Polish, and nothing is cut in either.
+- [ ] Every new control has a name that can be heard ([Elements](#elements)).
 - [ ] Pictures were looked at, also in the smallest window.
 - [ ] A new rule of the look is in [DESIGN.md](DESIGN.md), a new element or step
       is here.
