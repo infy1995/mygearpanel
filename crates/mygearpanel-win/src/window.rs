@@ -1977,7 +1977,7 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::Once;
 
-    use mygearpanel_ui::widget::{MapPart, PartMap};
+    use mygearpanel_ui::widget::{Button, MapPart, PartMap};
     use mygearpanel_ui::{Length, RawKey, RawKeyChange, Rect, ScanCode};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
@@ -2337,6 +2337,45 @@ mod tests {
             // The keyboard focus stays, so typing and recording go on.
             assert!(state.borrow().focused);
             assert_eq!(*told.borrow(), [0; 0]);
+        });
+    }
+
+    #[test]
+    fn hint_of_a_disabled_button_waits_and_opens_as_the_mouse_comes_from_nothing() {
+        with_shown_window(|hwnd, state, _| {
+            let view = |(): &()| {
+                let button = Button::<u8>::secondary("Undo").hint("Nothing to take back");
+                Element::column(vec![Element::row(vec![button.into()])])
+            };
+            {
+                let mut state = state.borrow_mut();
+                let state = &mut *state;
+                state.program = Program::new((), |(), _| (), view, Theme::dark());
+                let size = Size::new(200.0, 100.0);
+                state.program.resize(size, state.painter.text());
+            }
+            // Moves the mouse there; returns whether the window paints for it, and whether the
+            // timer of the hint runs then.
+            let move_to = |place: (i16, i16)| {
+                send_mouse(&mut state.borrow_mut(), hwnd, WM_MOUSEMOVE, place);
+                // SAFETY: the window belongs to this thread.
+                let is_painted = unsafe { GetUpdateRect(hwnd, None, false) }.as_bool();
+                // SAFETY: as above.
+                let _ = unsafe { UpdateWindow(hwnd) };
+                (is_painted, state.borrow().hint.is_some())
+            };
+            move_to((190, 90));
+
+            assert_eq!(move_to((180, 90)), (false, false));
+            assert_eq!(move_to((5, 5)), (true, true));
+            assert_eq!(move_to((6, 5)), (false, true));
+            assert_eq!(move_to((190, 90)), (true, false), "no timer runs on");
+            assert_eq!(move_to((5, 5)), (true, true));
+
+            send_to(hwnd, WM_TIMER, HINT_TIMER);
+
+            assert!(state.borrow().program.root().open_popup().is_some());
+            assert_eq!(state.borrow().hint, None);
         });
     }
 

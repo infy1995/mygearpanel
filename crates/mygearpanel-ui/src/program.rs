@@ -2250,7 +2250,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         let followed = on_page.filter(|&point| is_free && self.root.follows_pointer_at(point));
         // Within one part nothing changes, so moving there paints nothing.
         let part = on_page.and_then(|point| self.part_at(hovered?, point));
-        let changed = hovered != self.interaction.hovered
+        let mut changed = hovered != self.interaction.hovered
             || part != self.interaction.part
             || bar != self.hovered_bar
             || followed != self.interaction.pointer;
@@ -2258,7 +2258,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.interaction.part = part;
         self.interaction.pointer = followed;
         self.hovered_bar = bar;
-        self.follow_hover();
+        changed |= self.follow_hover(on_page);
         changed
     }
 
@@ -2277,20 +2277,24 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     }
 
     /// Lets the hint go with the mouse: to the element it is on now, unless the
-    /// mouse button went down elsewhere.
-    fn follow_hover(&mut self) {
+    /// mouse button went down elsewhere. Returns whether it went: the window is painted then,
+    /// also for a disabled button that looks the same, as it sets the timer of the hint after that.
+    fn follow_hover(&mut self, on_page: Option<Point>) -> bool {
         let pressed = self.interaction.pressed;
-        let hovered = self.interaction.hovered;
-        let owner = hovered
-            .filter(|&id| pressed.is_none_or(|pressed| pressed == id) && self.root.has_hint(id))
+        // Not the hovered element: a disabled one has its hint too.
+        let owner = on_page
+            .and_then(|point| self.root.hint_at(point))
+            .filter(|&id| pressed.is_none_or(|pressed| pressed == id))
             .and_then(|id| self.root.identity(id));
-        if owner != self.hint.map(|hint| hint.owner) {
+        let has_moved = owner != self.hint.map(|hint| hint.owner);
+        if has_moved {
             self.root.set_hint(None);
             self.hint = owner.map(|owner| Hint {
                 owner,
                 state: HintState::Awaited,
             });
         }
+        has_moved
     }
 }
 
@@ -2388,7 +2392,7 @@ mod tests {
     use crate::tell::Telling;
     use crate::theme::Space;
     use crate::widget::{
-        MapLights, MapPart, PairExample, PairScene, PairTexts, PartMap, TimeBar, TimeLine,
+        Button, MapLights, MapPart, PairExample, PairScene, PairTexts, PartMap, TimeBar, TimeLine,
     };
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2594,6 +2598,62 @@ mod tests {
             assert_eq!(program.awaited_hint(), None);
         }
         assert_eq!(program.model(), &100);
+    }
+
+    /// Returns a program with a button that is disabled and has a hint, the mouse on it.
+    fn on_a_disabled_button() -> (Program<u32, Msg>, RecordingCanvas) {
+        let view = |_: &u32| {
+            let button = Element::from(Button::secondary("Undo").hint("Nothing to take back"));
+            Element::column(vec![button])
+        };
+        let mut text = RecordingCanvas::new();
+        let update = |total: &mut u32, Msg::Add(amount)| *total += amount;
+        let mut program = Program::new(0, update, view, Theme::dark());
+        program.resize(Size::new(100.0, 100.0), &mut text);
+        program.handle(InputEvent::PointerMoved(Point::new(5.0, 5.0)), &mut text);
+        (program, text)
+    }
+
+    #[test]
+    fn hint_opens_over_a_disabled_button() {
+        let (mut program, mut text) = on_a_disabled_button();
+
+        program.open_hint(&mut text);
+
+        assert!(program.root().open_popup().is_some());
+        assert!(
+            program.handle(InputEvent::PointerLeft, &mut text),
+            "painted again"
+        );
+        assert!(program.root().open_popup().is_none());
+    }
+
+    #[test]
+    fn mouse_from_nothing_to_a_disabled_button_paints_once_for_its_hint() {
+        let (mut program, mut text) = on_a_disabled_button();
+        let mut is_painted = |y: f32| {
+            let moved = InputEvent::PointerMoved(Point::new(5.0, y));
+            program.handle(moved, &mut text)
+        };
+
+        // The window sets and stops the timer of the hint as it paints.
+        assert!(is_painted(99.0), "nothing waits any more");
+        assert!(!is_painted(98.0));
+        assert!(is_painted(5.0), "the hint waits");
+        assert!(!is_painted(6.0), "it waits already");
+    }
+
+    #[test]
+    fn disabled_button_with_a_hint_takes_no_click_and_shows_no_hand() {
+        let (mut program, mut text) = on_a_disabled_button();
+        let at = Point::new(5.0, 5.0);
+
+        program.handle(InputEvent::PointerPressed(at), &mut text);
+        program.handle(InputEvent::PointerReleased(at), &mut text);
+
+        assert_eq!(program.model(), &0);
+        assert_eq!(program.cursor(), Cursor::Arrow);
+        assert_eq!(program.root().hit_test(at), None);
     }
 
     #[test]

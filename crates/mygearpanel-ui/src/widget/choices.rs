@@ -769,7 +769,11 @@ mod tests {
         assert_eq!(buttons[0].rect(), Rect::new(0.0, 0.0, 40.0, 32.0));
         assert_eq!(buttons[1].rect(), Rect::new(48.0, 0.0, 40.0, 32.0));
         assert_eq!(message_at(&element, Point::new(60.0, 16.0)), Some(1));
-        assert!(buttons.iter().all(|button| element.has_hint(button.id())));
+        assert!(
+            buttons
+                .iter()
+                .all(|button| element.hint_at(button.rect().center()) == Some(button.id()))
+        );
     }
 
     #[test]
