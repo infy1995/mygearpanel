@@ -11,8 +11,8 @@
 use std::fmt;
 
 use mygearpanel_core::{
-    Brightness, Error, KeyChange, KeyColors, KeyLayer, Setting, SettingKind, StoredColor,
-    StoredEffect, StoredLight,
+    Brightness, Equalizer, Error, KeyChange, KeyColors, KeyLayer, Setting, SettingKind,
+    StoredColor, StoredEffect, StoredLight,
 };
 
 use super::backup::ChangeError;
@@ -41,6 +41,9 @@ pub(super) enum Change {
     StoredKey(KeyChange),
     /// Something to do with the macros that the keyboard stores.
     Macros(MacroTask),
+    /// A changed preset of this equalizer to save as the curve of the user's own. It is
+    /// saved with the changes that were asked before it, and with no later one.
+    SaveCurve(Equalizer),
 }
 
 impl Slot {
@@ -66,7 +69,7 @@ impl Slot {
                 let wanted = change.wanted.filter(|work| usual != Some(work));
                 keys.works.get(&change.part) == Some(&work_after(wanted))
             }),
-            Change::Macros(_) => false,
+            Change::Macros(_) | Change::SaveCurve(_) => false,
         }
     }
 }
@@ -82,6 +85,7 @@ impl fmt::Display for Change {
             Self::KeyPair(change) => write!(f, "key pair {change:?}"),
             Self::StoredKey(change) => write!(f, "key {change:?}"),
             Self::Macros(task) => write!(f, "macros {task:?}"),
+            Self::SaveCurve(equalizer) => write!(f, "save curve {equalizer:?}"),
         }
     }
 }
@@ -110,13 +114,23 @@ impl KeyColorChange {
 }
 
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
-    /// Queues `setting`; it takes the place of the waiting ones it [`replaces`].
+    /// Queues `setting`; it takes the place of the waiting ones it [`replaces`], but
+    /// not of those that a curve is saved with.
     ///
     /// A light is newer than the wish to turn the key colors on, so that goes. The
     /// waiting colors themselves stay.
     pub(super) fn queue_setting(&mut self, key: DeviceKey, setting: Setting) {
+        let is_save = |(other, waiting): &(DeviceKey, Change)| {
+            *other == key && matches!(waiting, Change::SaveCurve(_))
+        };
+        let mut saves = self.pending.iter().filter(|it| is_save(it)).count();
         self.pending.retain_mut(|(other, waiting)| match waiting {
             _ if *other != key => true,
+            Change::SaveCurve(_) => {
+                saves -= 1;
+                true
+            }
+            _ if saves > 0 => true,
             Change::Setting(old) => !replaces(setting.kind(), old.kind()),
             Change::KeyPair(_) | Change::StoredKey(_) | Change::Macros(_) => true,
             Change::KeyColors(old) => {
@@ -145,9 +159,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 change.brightness = Some(light.brightness);
                 false
             }
-            Change::Setting(_) | Change::KeyPair(_) | Change::StoredKey(_) | Change::Macros(_) => {
-                true
-            }
+            Change::Setting(_)
+            | Change::KeyPair(_)
+            | Change::StoredKey(_)
+            | Change::Macros(_)
+            | Change::SaveCurve(_) => true,
             Change::KeyColors(old) => {
                 change.colors.merge(old.colors.clone());
                 change.turns_on |= old.turns_on;

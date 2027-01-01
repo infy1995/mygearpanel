@@ -53,8 +53,9 @@ itself, so MyGearPanel reads them. Before it changes one for the first time, it 
 equalizers of the headset in `%APPDATA%\MyGearPanel\backups\headset-1038-22a1.bak`. A
 preset overwrites the equalizer in the headset, so MyGearPanel saves your own curve in
 `settings.ini` when you choose one. "Custom" brings the saved curve back. A preset whose
-bands you move does not replace it. An own curve that equals a preset counts as that preset.
-The protocol behind them: [protocols/steelseries.md](protocols/steelseries.md).
+bands you move does not replace it until you click "Save as Custom" below the bands. An own
+curve that equals a preset counts as that preset. The protocol behind them:
+[protocols/steelseries.md](protocols/steelseries.md).
 
 The tab "Lighting" shows the US keyboard in the chosen color and brightness, the tab
 "Display" what MyGearPanel drew last on the small screen. Each value on the small screen
@@ -117,8 +118,8 @@ The app has a page with all of them. The protocol behind them:
 The headset stores its settings itself, so MyGearPanel reads them. Only
 your own curve of an equalizer goes into `settings.ini` when you choose a preset,
 which overwrites it in the headset. "Custom" brings the saved curve back. A preset whose
-bands you move does not replace it. While
-Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one
+bands you move does not replace it until you click "Save as Custom" below the bands.
+While Turtle Beach Swarm II runs, MyGearPanel leaves the headset alone: only one
 of the two programs can get its answers.
 
 ### Corsair

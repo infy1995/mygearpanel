@@ -1377,6 +1377,14 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
             model(Page::Main, language, saved_curve),
         ),
         (
+            "headset-changed-preset-sound",
+            tab(SampleState::HeadsetChangedPreset, 0),
+        ),
+        (
+            "headset-changed-preset-microphone",
+            tab(SampleState::HeadsetChangedPreset, 1),
+        ),
+        (
             "headset-simple-microphone",
             tab(SampleState::HeadsetSimple, 1),
         ),
@@ -1491,6 +1499,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
+        changed_presets: Vec::new(),
         restarts: false,
         layout: None,
         parts: DeviceParts::default(),

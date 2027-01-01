@@ -61,6 +61,7 @@ mod debounce;
 mod desk;
 mod drawing;
 mod effects_box;
+mod equalizer;
 mod firmware;
 mod frame;
 mod head;

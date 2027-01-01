@@ -21,8 +21,8 @@ mod tests {
     };
     use mygearpanel_app::settings_store::{DeviceKey, SettingsStore};
     use mygearpanel_core::{
-        Connection, Device, Equalizer, Error, GamePreset, HeadsetSetting, HeadsetSettingKind,
-        HubLight, Level, Result, Setting, SettingKind, Transport, WaitHandle,
+        Band, Connection, Device, Equalizer, Error, Gain, GamePreset, HeadsetSetting,
+        HeadsetSettingKind, HubLight, Level, Result, Setting, SettingKind, Transport, WaitHandle,
     };
     use mygearpanel_turtlebeach::{MODELS, TurtleBeachHeadset};
 
@@ -529,6 +529,40 @@ mod tests {
         assert!(matches!(state, RestoreState::Restored(_)), "{state:?}");
         let file = run.settings_file();
         assert!(!file.contains(unused), "{file}");
+    }
+
+    #[test]
+    fn curve_saved_while_the_backup_is_busy_waits_and_never_replaces_the_restored_one() {
+        for (task, saved) in [
+            (RestoreTask::Compare, "-20,10,"),
+            (RestoreTask::Restore, "60,45,"),
+        ] {
+            let headset = FakeHeadset::new();
+            let mut run = Run::with_backup("busy", &headset);
+            run.apply(HeadsetSetting::GamePreset(GamePreset::Bass));
+            let band = HeadsetSetting::EqualizerBand {
+                equalizer: Equalizer::Game,
+                band: Band::all().next().unwrap(),
+                gain: Gain::new(-20).unwrap(),
+                frequency_hz: None,
+            };
+            run.apply(band);
+            assert_eq!(run.view().changed_presets, [Equalizer::Game]);
+            if task == RestoreTask::Restore {
+                run.compare();
+            }
+
+            run.send(Command::Restore { device: KEY, task });
+            assert!(matches!(
+                run.state(),
+                RestoreState::Comparing | RestoreState::Restoring { .. }
+            ));
+            run.send(Command::SaveCurve(KEY, Equalizer::Game));
+
+            let file = run.settings_file();
+            let curve = format!("custom_curve.game = {saved}");
+            assert!(file.contains(&curve), "{task:?} {file}");
+        }
     }
 
     #[test]

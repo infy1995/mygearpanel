@@ -12,11 +12,11 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::theme::{Glyph, TextRole};
-use mygearpanel_ui::widget::{self, Badge, Choices, Group, Label, Note, Shape, Switch};
+use mygearpanel_ui::widget::{self, Badge, Button, Choices, Group, Label, Note, Shape, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Model, Msg, asked_of_headset};
 use crate::device_page::TabContent;
-use crate::devices::DeviceView;
+use crate::devices::{DeviceView, RestoreState};
 use crate::drawings::{self, HeadsetShapes, PartNote, headset};
 use crate::keyboard_page::Drawing;
 use crate::setting_rows::{
@@ -92,6 +92,14 @@ pub(crate) fn shown_settings(view: &DeviceView, asked: &[HeadsetSetting]) -> Vec
         .collect()
 }
 
+/// Tells whether `equalizer` of the headset `view` shows a changed preset that is not saved,
+/// with the settings `asked` of it. It does not once a preset or the saved curve is asked for.
+fn is_changed_preset(view: &DeviceView, asked: &[HeadsetSetting], equalizer: Equalizer) -> bool {
+    let mut asked = asked.iter().map(|&setting| Setting::Headset(setting));
+    view.changed_presets.contains(&equalizer)
+        && !asked.any(|setting| setting.kind() == equalizer.preset_kind())
+}
+
 /// Returns the settings the headset `view` reported.
 pub(crate) fn reported(view: &DeviceView) -> impl Iterator<Item = HeadsetSetting> {
     view.settings.iter().filter_map(|setting| match setting {
@@ -110,8 +118,7 @@ pub(crate) fn is_mic_muted(view: &DeviceView) -> bool {
 /// stands between its cups.
 pub(crate) fn drawing(model: &Model, view: &DeviceView) -> Drawing {
     let strings = model.strings();
-    let settings = shown_settings(view, &asked_of_headset(model, view.key));
-    let rows = rows(view, &settings, strings);
+    let rows = rows(view, &asked_of_headset(model, view.key), strings);
     let cups = rows.first().map(|row| row.part);
     let sign = is_mic_muted(view).then_some(PartNote {
         part: headset::MICROPHONE,
@@ -139,9 +146,10 @@ pub(crate) fn shapes(view: &DeviceView, cups: Option<usize>) -> Vec<Shape> {
     })
 }
 
-/// Returns the rows between the cups of the headset `view`, at most four, for those of
-/// `settings` that it has told.
-fn rows(view: &DeviceView, settings: &[HeadsetSetting], strings: &Strings) -> Vec<PartNote> {
+/// Returns the rows between the cups of the headset `view`, at most four, for what it
+/// has told, with the settings `asked` of it.
+fn rows(view: &DeviceView, asked: &[HeadsetSetting], strings: &Strings) -> Vec<PartNote> {
+    let settings = shown_settings(view, asked);
     let supports = |kind| view.supported.contains(&SettingKind::Headset(kind));
     let has_noise_cancellation = supports(HeadsetSettingKind::NoiseCancellation);
     // The limiter gives way to them.
@@ -162,9 +170,13 @@ fn rows(view: &DeviceView, settings: &[HeadsetSetting], strings: &Strings) -> Ve
                 (headset::CUPS, DeviceTab::Sound, name, value)
             }
             HeadsetSetting::GamePreset(preset) if !has_noise_cancellation => {
-                let value = game_preset_name(preset, strings).to_owned();
+                let value = if is_changed_preset(view, asked, Equalizer::Game) {
+                    strings.preset_not_saved
+                } else {
+                    game_preset_name(preset, strings)
+                };
                 let name = strings.equalizer_short;
-                (headset::CUPS, DeviceTab::Sound, name, value)
+                (headset::CUPS, DeviceTab::Sound, name, value.to_owned())
             }
             HeadsetSetting::VolumeLimiter(on) if !has_noise_cancellation && !has_controls => {
                 let value = if on {
@@ -300,16 +312,16 @@ const fn call_attenuation_name(mode: BluetoothCallAttenuation, strings: &Strings
     }
 }
 
-/// Returns the content of `tab` of the headset `view`, showing `settings`.
+/// Returns the content of `tab` of the headset `view` with the settings `asked` of it.
 /// `help` says which explanation is open.
 pub(crate) fn tab(
     tab: DeviceTab,
     view: &DeviceView,
-    settings: Vec<HeadsetSetting>,
+    asked: &[HeadsetSetting],
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> TabContent {
-    let page = Page::new(view, settings, help, strings);
+    let page = Page::new(view, asked, help, strings);
     let groups = match tab {
         DeviceTab::Sound => vec![
             page.noise_cancellation(),
@@ -335,15 +347,16 @@ pub(crate) fn tab(
     TabContent::new(groups.into_iter().flatten())
 }
 
-/// Returns the groups of the headset `view` for the tab "Device", showing `settings`.
+/// Returns the groups of the headset `view` for the tab "Device", with the
+/// settings `asked` of it.
 /// A device of another kind has none.
 pub(crate) fn device_groups(
     view: &DeviceView,
-    settings: Vec<HeadsetSetting>,
+    asked: &[HeadsetSetting],
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Vec<Element<Msg>> {
-    let page = Page::new(view, settings, help, strings);
+    let page = Page::new(view, asked, help, strings);
     let groups = [
         page.power(),
         page.mute_led(),
@@ -361,26 +374,41 @@ pub(crate) struct Page<'a> {
     capabilities: &'a Capabilities,
     /// The equalizers for which a curve of the user's own is saved.
     custom_curves: &'a [Equalizer],
+    /// Whether a changed preset can be saved now: not while the headset is away or its
+    /// backup is compared or goes back.
+    can_save_curve: bool,
+    /// Those of them that show a changed preset.
+    changed_presets: Vec<Equalizer>,
     settings: Vec<HeadsetSetting>,
     help: Option<HelpTopic>,
     strings: &'a Strings,
 }
 
 impl<'a> Page<'a> {
-    /// Creates the options of the headset `view`, showing `settings`.
+    /// Creates the options of the headset `view` with the settings `asked` of it.
     pub fn new(
         view: &'a DeviceView,
-        settings: Vec<HeadsetSetting>,
+        asked: &[HeadsetSetting],
         help: Option<HelpTopic>,
         strings: &'a Strings,
     ) -> Self {
+        let is_restoring = view.restore.as_ref().is_some_and(|restore| {
+            matches!(
+                restore.state,
+                RestoreState::Comparing | RestoreState::Restoring { .. }
+            )
+        });
+        let mut changed_presets = Equalizer::ALL.to_vec();
+        changed_presets.retain(|&equalizer| is_changed_preset(view, asked, equalizer));
         Self {
             key: view.key,
             enabled: view.connection.is_some(),
             is_mic_muted: is_mic_muted(view),
             capabilities: &view.capabilities,
             custom_curves: &view.custom_curves,
-            settings,
+            can_save_curve: view.connection.is_some() && !is_restoring,
+            changed_presets,
+            settings: shown_settings(view, asked),
             help,
             strings,
         }
@@ -405,16 +433,17 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Returns buttons for `values`, with `current` chosen.
+    /// Returns buttons for `values`, with `current` chosen, or none.
     fn choices<T: Copy + PartialEq, L: Into<String>>(
         &self,
         values: &[T],
-        current: T,
+        current: impl Into<Option<T>>,
         enabled: bool,
         label: impl Fn(T) -> L,
         setting: impl Fn(T) -> HeadsetSetting,
     ) -> Choices<Msg> {
-        let selected = values.iter().position(|&value| value == current);
+        let current = current.into();
+        let selected = values.iter().position(|&value| Some(value) == current);
         Choices::new(
             values
                 .iter()
@@ -666,7 +695,33 @@ impl<'a> Page<'a> {
         if found {
             group = group.child(bands);
         }
+        if self.custom_curves.contains(&equalizer) {
+            group = group.child(self.save_as_custom(equalizer));
+        }
         Some(group.into())
+    }
+
+    /// Returns the button that saves the changed preset of `equalizer` as the user's own
+    /// curve. Without one only its place is there, so nothing moves when it comes or goes.
+    fn save_as_custom(&self, equalizer: Equalizer) -> Element<Msg> {
+        let button = Button::secondary(self.strings.save_as_custom);
+        let button = button.hint(self.strings.save_as_custom_hint);
+        let button = Element::from(if self.can_save_curve {
+            button.on_click(Msg::SaveCurve(self.key, equalizer))
+        } else {
+            button
+        });
+        // In a row it keeps its width.
+        Element::row(vec![if self.changed_presets.contains(&equalizer) {
+            button.once_per_press()
+        } else {
+            button.only_place()
+        }])
+    }
+
+    /// Returns `current`, the preset of `equalizer`, unless the user changed it.
+    fn unchanged<T>(&self, equalizer: Equalizer, current: T) -> Option<T> {
+        (!self.changed_presets.contains(&equalizer)).then_some(current)
     }
 
     /// Returns `presets` of `equalizer`, and `custom` after them if a curve is saved
@@ -703,7 +758,8 @@ impl<'a> Page<'a> {
         }
         let label = |preset| game_preset_name(preset, strings);
         let presets = self.with_custom(Equalizer::Game, offered, current, GamePreset::Custom);
-        Some(self.choices(&presets, current, true, label, HeadsetSetting::GamePreset))
+        let chosen = self.unchanged(Equalizer::Game, current);
+        Some(self.choices(&presets, chosen, true, label, HeadsetSetting::GamePreset))
     }
 
     fn mic_presets(&self) -> Option<Choices<Msg>> {
@@ -729,7 +785,8 @@ impl<'a> Page<'a> {
             MicPreset::Balanced => strings.preset_balanced,
         };
         let presets = self.with_custom(Equalizer::Mic, offered, current, MicPreset::Custom);
-        Some(self.choices(&presets, current, true, label, HeadsetSetting::MicPreset))
+        let chosen = self.unchanged(Equalizer::Mic, current);
+        Some(self.choices(&presets, chosen, true, label, HeadsetSetting::MicPreset))
     }
 
     fn wheel(&self) -> Option<Element<Msg>> {
@@ -993,7 +1050,7 @@ mod tests {
 
     #[test]
     fn a_headset_has_the_switches_of_what_it_told() {
-        let view = devices_in(SampleState::Headset).remove(0);
+        let mut view = devices_in(SampleState::Headset).remove(0);
         let cancellation = HeadsetSetting::NoiseCancellation(true);
         let limiter = HeadsetSetting::VolumeLimiter(true);
 
@@ -1002,7 +1059,8 @@ mod tests {
             (vec![limiter], (false, true)),
             (Vec::new(), (false, false)),
         ] {
-            let page = Page::new(&view, settings, None, Language::English.strings());
+            view.settings = settings.into_iter().map(Setting::Headset).collect();
+            let page = Page::new(&view, &[], None, Language::English.strings());
 
             let switches = (
                 page.noise_cancellation_switch().is_some(),

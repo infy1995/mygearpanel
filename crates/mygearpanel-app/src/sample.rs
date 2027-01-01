@@ -146,6 +146,8 @@ pub enum SampleState {
     HeadsetSimple,
     /// The same headset, switched off.
     HeadsetSimpleOff,
+    /// The same headset, connected, with changed presets and saved curves of the user's own.
+    HeadsetChangedPreset,
     /// A keyboard that keeps its settings itself.
     Keyboard,
     /// The same keyboard, controlled by MyGearPanel, with W, A, S and D
@@ -283,7 +285,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 119] = [
+    pub const ALL: [Self; 120] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -299,6 +301,7 @@ impl SampleState {
         Self::HeadsetOff,
         Self::HeadsetSimple,
         Self::HeadsetSimpleOff,
+        Self::HeadsetChangedPreset,
         Self::Keyboard,
         Self::KeyboardControlled,
         Self::KeyboardUsual,
@@ -424,6 +427,7 @@ impl SampleState {
             Self::HeadsetOff => "headset-off",
             Self::HeadsetSimple => "headset-simple",
             Self::HeadsetSimpleOff => "headset-simple-off",
+            Self::HeadsetChangedPreset => "headset-changed-preset",
             Self::Keyboard => "keyboard",
             Self::KeyboardControlled => "keyboard-controlled",
             Self::KeyboardUsual => "keyboard-usual",
@@ -531,6 +535,7 @@ pub fn sample_mouse() -> DeviceView {
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
+        changed_presets: Vec::new(),
         restarts: false,
         layout: None,
         parts: DeviceParts {
@@ -616,6 +621,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::HeadsetOff => return vec![headset_in(state)],
         SampleState::HeadsetSimple => return vec![headset_simple(Some(Connection::Wireless))],
         SampleState::HeadsetSimpleOff => return vec![headset_simple(None)],
+        SampleState::HeadsetChangedPreset => return vec![headset_with_changed_presets()],
         SampleState::Keyboard
         | SampleState::KeyboardControlled
         | SampleState::KeyboardUsual
@@ -1643,6 +1649,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
+        changed_presets: Vec::new(),
         restarts: false,
         layout: None,
         parts: DeviceParts::default(),
@@ -1678,6 +1685,21 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         tells_firmware: false,
         firmware: Vec::new(),
     }
+}
+
+/// Returns the same headset with a changed preset in both equalizers.
+fn headset_with_changed_presets() -> DeviceView {
+    let mut headset = headset_simple(Some(Connection::Wireless));
+    headset.custom_curves = Equalizer::ALL.to_vec();
+    headset.changed_presets = Equalizer::ALL.to_vec();
+    for setting in &mut headset.settings {
+        match setting {
+            Setting::Headset(HeadsetSetting::GamePreset(preset)) => *preset = GamePreset::Custom,
+            Setting::Headset(HeadsetSetting::MicPreset(preset)) => *preset = MicPreset::Custom,
+            _ => {}
+        }
+    }
+    headset
 }
 
 /// The equalizers of the sample headset.
@@ -1734,6 +1756,7 @@ fn other_device(
         takes_settings: true,
         custom_curves: Vec::new(),
         unfinished_curves: Vec::new(),
+        changed_presets: Vec::new(),
         restarts: false,
         layout: None,
         parts: DeviceParts::default(),
