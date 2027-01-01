@@ -3,16 +3,16 @@
 //! Pure rules: which key of Windows a key of the drawing is, how an action
 //! is written in `app.ini` and what it sends.
 
-use std::fmt;
-use std::str::FromStr;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    KeyUsage, KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, Shortcut,
+    Action, KeyUsage, KeyWorkKind, KeyboardFunction, KeyboardLayout, KeyboardPart, MediaKey,
+    Modifiers, PartId, PartKind, PartLabel, Shortcut,
 };
 use mygearpanel_i18n::Strings;
 
 use crate::key_names::told_name;
+use crate::keyboard_macros::{MEDIA_KEYS, name_in, named_in};
 
 /// How long a key is held before it repeats.
 pub const REPEAT_AFTER: Duration = Duration::from_millis(500);
@@ -43,350 +43,222 @@ const LEFT_CTRL_USAGE: u8 = 0xE0;
 const TAB: u16 = 0x09;
 const F4: u16 = 0x73;
 
+/// Virtual-key codes of the left and the right Windows key.
+pub(crate) const WINDOWS_KEYS: [u16; 2] = [0x5B, 0x5C];
+
 /// Virtual-key codes of the keys on the number pad.
 const NUMBER_PAD: std::ops::RangeInclusive<u16> = 0x60..=0x6F;
 
+/// The kinds of work that MyGearPanel can do for a key.
+pub const KINDS: [KeyWorkKind; 5] = [
+    KeyWorkKind::Press,
+    KeyWorkKind::Macro,
+    KeyWorkKind::Media,
+    KeyWorkKind::Keyboard,
+    KeyWorkKind::Nothing,
+];
+
+/// The functions that MyGearPanel can do for a key, the lock only where the keyboard has it
+/// (`ControlCapabilities::shortcut_lock`).
+pub const FUNCTIONS: [KeyboardFunction; 4] = [
+    KeyboardFunction::Dimmer,
+    KeyboardFunction::Brighter,
+    KeyboardFunction::ShortcutLock,
+    KeyboardFunction::NextProfile,
+];
+
+/// What they are called in `app.ini`.
+const FUNCTION_WORDS: [(KeyboardFunction, &str); 4] = [
+    (KeyboardFunction::Dimmer, "dimmer_keys"),
+    (KeyboardFunction::Brighter, "brighter_keys"),
+    (KeyboardFunction::ShortcutLock, "shortcut_lock"),
+    (KeyboardFunction::NextProfile, "next_profile"),
+];
+
+/// Every modifier in the order they are pressed and shown.
+pub(crate) const MODIFIERS: [ModifierKey; 4] = [
+    ModifierKey {
+        modifier: Modifiers::CTRL,
+        name: "Ctrl",
+        word: "ctrl",
+        codes: [0xA2, 0xA3],
+    },
+    ModifierKey {
+        modifier: Modifiers::SHIFT,
+        name: "Shift",
+        word: "shift",
+        codes: [0xA0, 0xA1],
+    },
+    ModifierKey {
+        modifier: Modifiers::ALT,
+        name: "Alt",
+        word: "alt",
+        codes: [0xA4, 0xA5],
+    },
+    ModifierKey {
+        modifier: Modifiers::WIN,
+        name: "Win",
+        word: "win",
+        codes: WINDOWS_KEYS,
+    },
+];
+
 /// A key that is held together with another one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Modifier {
-    /// Ctrl.
-    Ctrl,
-    /// Shift.
-    Shift,
-    /// Alt.
-    Alt,
-    /// The Windows key.
-    Win,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ModifierKey {
+    /// What stands for it in an action.
+    pub modifier: Modifiers,
+    /// What is printed on the key, the same in every language.
+    pub name: &'static str,
+    /// What it is called in `app.ini`.
+    word: &'static str,
+    /// The virtual-key codes of the one on the left and of the one on the right.
+    codes: [u16; 2],
 }
 
-impl Modifier {
-    /// Every modifier in the order they are pressed and shown.
-    pub const ALL: [Self; 4] = [Self::Ctrl, Self::Shift, Self::Alt, Self::Win];
-
-    /// Returns what is printed on the key, the same in every language.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Ctrl => "Ctrl",
-            Self::Shift => "Shift",
-            Self::Alt => "Alt",
-            Self::Win => "Win",
-        }
-    }
-
-    const fn as_key(self) -> &'static str {
-        match self {
-            Self::Ctrl => "ctrl",
-            Self::Shift => "shift",
-            Self::Alt => "alt",
-            Self::Win => "win",
-        }
-    }
-
-    /// Returns the virtual-key code of the one on the left.
-    const fn code(self) -> u16 {
-        match self {
-            Self::Ctrl => 0xA2,
-            Self::Shift => 0xA0,
-            Self::Alt => 0xA4,
-            Self::Win => 0x5B,
-        }
-    }
-
-    /// Returns the modifier with the virtual-key `code`, on either side.
-    const fn from_code(code: u16) -> Option<Self> {
-        match code {
-            0xA2 | 0xA3 => Some(Self::Ctrl),
-            0xA0 | 0xA1 => Some(Self::Shift),
-            0xA4 | 0xA5 => Some(Self::Alt),
-            0x5B | 0x5C => Some(Self::Win),
-            _ => None,
-        }
-    }
-
-    const fn bit(self) -> u8 {
-        1 << self as u8
+impl ModifierKey {
+    /// Returns those of `modifiers` in the order they are pressed and shown.
+    pub fn among(modifiers: Modifiers) -> impl Iterator<Item = Self> {
+        let all = MODIFIERS.into_iter();
+        all.filter(move |key| modifiers.has(key.modifier))
     }
 }
 
-/// A key, alone or with modifiers: a shortcut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyPress {
-    /// Bits of [`Modifier`].
-    modifiers: u8,
-    /// Virtual-key code.
-    code: u16,
+/// What MyGearPanel does for a key instead of its own work. Its macro is the one recorded
+/// for the key (`ControlConfig::macros`).
+pub type KeyAction = Action<()>;
+
+/// Returns how often `action` repeats while the key is held, as a real key does; `None` if
+/// it does not.
+#[must_use]
+pub const fn repeats_every(action: KeyAction) -> Option<Duration> {
+    match action {
+        KeyAction::Press { .. } | KeyAction::Media(MediaKey::VolumeUp | MediaKey::VolumeDown) => {
+            Some(REPEAT_EVERY)
+        }
+        KeyAction::Keyboard(KeyboardFunction::Brighter | KeyboardFunction::Dimmer) => {
+            Some(BRIGHTNESS_REPEAT_EVERY)
+        }
+        _ => None,
+    }
 }
 
-impl KeyPress {
-    /// Creates a press of the key with the virtual-key `code` alone.
-    #[must_use]
-    pub const fn new(code: u16) -> Self {
-        Self { modifiers: 0, code }
-    }
+/// Tells whether `action` sends something to Windows, which takes nothing on a locked
+/// desktop.
+#[must_use]
+pub const fn needs_windows(action: KeyAction) -> bool {
+    !matches!(action, KeyAction::Keyboard(_) | KeyAction::Nothing)
+}
 
-    /// Returns the same press with `modifier` added, or removed if it was
-    /// there.
-    #[must_use]
-    pub const fn toggled(mut self, modifier: Modifier) -> Self {
-        self.modifiers ^= modifier.bit();
-        self
-    }
-
-    /// Returns the same modifiers with another key.
-    #[must_use]
-    pub const fn with_code(mut self, code: u16) -> Self {
-        self.code = code;
-        self
-    }
-
-    /// Returns the virtual-key code of the key without its modifiers.
-    #[must_use]
-    pub const fn code(self) -> u16 {
-        self.code
-    }
-
-    /// Tells whether `modifier` is held.
-    #[must_use]
-    pub const fn has(self, modifier: Modifier) -> bool {
-        self.modifiers & modifier.bit() != 0
-    }
-
-    /// Returns the virtual-key codes in the order they go down.
-    #[must_use]
-    pub fn codes(self) -> Vec<u16> {
-        let held = Modifier::ALL.into_iter().filter(|&key| self.has(key));
-        let mut codes: Vec<u16> = held
-            .map(Modifier::code)
-            .filter(|&code| code != self.code)
-            .collect();
-        codes.push(self.code);
-        codes
-    }
-
-    /// Tells whether the press makes one of the `locked` shortcuts, together
-    /// with the keys that other buttons hold (`held`, virtual-key codes).
-    /// More modifiers make another shortcut.
-    #[must_use]
-    pub fn is_locked(self, held: &[u16], locked: &[Shortcut]) -> bool {
-        let of_others = held.iter().filter_map(|&code| Modifier::from_code(code));
-        let modifiers = of_others.fold(self.modifiers, |bits, key| bits | key.bit());
-        locked.iter().any(|shortcut| match shortcut {
-            Shortcut::WindowsKey => {
-                self.has(Modifier::Win) || Modifier::from_code(self.code) == Some(Modifier::Win)
-            }
-            Shortcut::AltTab => self.code == TAB && modifiers == Modifier::Alt.bit(),
-            Shortcut::AltF4 => self.code == F4 && modifiers == Modifier::Alt.bit(),
-            Shortcut::ShiftTab => self.code == TAB && modifiers == Modifier::Shift.bit(),
-        })
-    }
-
-    /// Returns the name to show, e.g. `Ctrl + Shift + C`, with the keys as
-    /// they are printed on `layout`.
-    #[must_use]
-    pub fn name(self, layout: &KeyboardLayout) -> String {
-        let held = Modifier::ALL.into_iter().filter(|&key| self.has(key));
-        let mut names: Vec<String> = held.map(|key| key.name().to_owned()).collect();
-        names.push(code_name(self.code, layout));
-        names.join(" + ")
-    }
-
-    /// Returns [`name`](Self::name) as a screen reader is told: the key as it is called on
-    /// the drawing, where a punctuation mark is a word.
-    #[must_use]
-    pub(crate) fn told_name(self, layout: &KeyboardLayout, strings: &Strings) -> String {
-        let name = self.name(layout);
-        let part = layout
-            .parts()
-            .find(|part| code_of(part.id) == Some(self.code));
-        match (part, name.strip_suffix(&code_name(self.code, layout))) {
-            (Some(part), Some(held)) => format!("{held}{}", told_name(layout, part, strings)),
-            _ => name,
+/// Returns `action` as in `app.ini`: `nothing`, `mute`, `macro`, `key:ctrl+shift+43`; the
+/// last part is a virtual-key code in hexadecimal. What MyGearPanel cannot do gets a text
+/// that [`parse_action`] does not know.
+#[must_use]
+pub fn action_text(action: KeyAction) -> String {
+    match action {
+        KeyAction::Nothing => "nothing".to_owned(),
+        KeyAction::Macro(()) => "macro".to_owned(),
+        KeyAction::Media(key) => name_in(&MEDIA_KEYS, &key).to_owned(),
+        KeyAction::Keyboard(function) => name_in(&FUNCTION_WORDS, &function).to_owned(),
+        KeyAction::Mouse(_) => "unknown".to_owned(),
+        KeyAction::Press { modifiers, key } => {
+            let held = ModifierKey::among(modifiers).flat_map(|held| [held.word, "+"]);
+            let code = code_of_usage(key).unwrap_or_default();
+            format!("key:{}{code:02x}", held.collect::<String>())
         }
     }
 }
 
-/// Something a key does that is not a key of its own on every keyboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyFunction {
-    /// Switches the lock of the Windows shortcuts.
-    ShortcutLock,
-    /// Makes Windows louder.
-    VolumeUp,
-    /// Makes Windows quieter.
-    VolumeDown,
-    /// Mutes Windows.
-    Mute,
-    /// Starts or pauses the music.
-    PlayPause,
-    /// Goes to the previous track.
-    PreviousTrack,
-    /// Goes to the next track.
-    NextTrack,
-    /// Makes the lights of the keyboard brighter.
-    BrighterKeys,
-    /// Makes the lights of the keyboard dimmer.
-    DimmerKeys,
-    /// Goes to the next profile, after the last one to the first.
-    NextProfile,
-}
-
-impl KeyFunction {
-    /// Every function.
-    pub const ALL: [Self; 10] = [
-        Self::VolumeUp,
-        Self::VolumeDown,
-        Self::BrighterKeys,
-        Self::DimmerKeys,
-        Self::Mute,
-        Self::PlayPause,
-        Self::PreviousTrack,
-        Self::NextTrack,
-        Self::ShortcutLock,
-        Self::NextProfile,
-    ];
-
-    /// The functions for the sound and the music.
-    pub const MEDIA: [Self; 6] = [
-        Self::VolumeDown,
-        Self::VolumeUp,
-        Self::Mute,
-        Self::PreviousTrack,
-        Self::PlayPause,
-        Self::NextTrack,
-    ];
-
-    /// The functions for the keyboard itself.
-    pub const KEYBOARD: [Self; 4] = [
-        Self::DimmerKeys,
-        Self::BrighterKeys,
-        Self::ShortcutLock,
-        Self::NextProfile,
-    ];
-
-    const fn as_key(self) -> &'static str {
-        match self {
-            Self::ShortcutLock => "shortcut_lock",
-            Self::VolumeUp => "volume_up",
-            Self::VolumeDown => "volume_down",
-            Self::Mute => "mute",
-            Self::PlayPause => "play_pause",
-            Self::PreviousTrack => "previous_track",
-            Self::NextTrack => "next_track",
-            Self::BrighterKeys => "brighter_keys",
-            Self::DimmerKeys => "dimmer_keys",
-            Self::NextProfile => "next_profile",
-        }
-    }
-
-    /// Returns the virtual-key code that does it in Windows; `None` for what
-    /// is a matter of the keyboard or of MyGearPanel.
-    #[must_use]
-    pub const fn code(self) -> Option<u16> {
-        match self {
-            Self::VolumeUp => Some(0xAF),
-            Self::VolumeDown => Some(0xAE),
-            Self::Mute => Some(0xAD),
-            Self::PlayPause => Some(0xB3),
-            Self::PreviousTrack => Some(0xB1),
-            Self::NextTrack => Some(0xB0),
-            Self::ShortcutLock | Self::BrighterKeys | Self::DimmerKeys | Self::NextProfile => None,
-        }
-    }
-}
-
-/// What a key does instead of its own work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyAction {
-    /// Nothing.
-    Nothing,
-    /// Another key or a shortcut, held as long as the key.
-    Press(KeyPress),
-    /// A function.
-    Function(KeyFunction),
-    /// The macro recorded for the key (`ControlConfig::macros`).
-    Macro,
-}
-
-impl KeyAction {
-    /// Returns how often it repeats while the key is held, as a real key
-    /// does; `None` if it does not.
-    #[must_use]
-    pub const fn repeats_every(self) -> Option<Duration> {
-        match self {
-            Self::Press(_) | Self::Function(KeyFunction::VolumeUp | KeyFunction::VolumeDown) => {
-                Some(REPEAT_EVERY)
-            }
-            Self::Function(KeyFunction::BrighterKeys | KeyFunction::DimmerKeys) => {
-                Some(BRIGHTNESS_REPEAT_EVERY)
-            }
-            Self::Nothing | Self::Function(_) | Self::Macro => None,
-        }
-    }
-
-    /// Tells whether it sends keys to Windows, which takes none on a locked desktop.
-    #[must_use]
-    pub const fn needs_windows(self) -> bool {
-        match self {
-            Self::Press(_) | Self::Macro => true,
-            Self::Function(function) => function.code().is_some(),
-            Self::Nothing => false,
-        }
-    }
-}
-
-/// As in `app.ini`: `nothing`, `mute`, `macro`, `key:ctrl+shift+43`; the last part is
-/// a virtual-key code in hexadecimal.
-impl fmt::Display for KeyAction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Nothing => f.write_str("nothing"),
-            Self::Macro => f.write_str("macro"),
-            Self::Function(function) => f.write_str(function.as_key()),
-            Self::Press(press) => {
-                f.write_str("key:")?;
-                for modifier in Modifier::ALL {
-                    if press.has(modifier) {
-                        write!(f, "{}+", modifier.as_key())?;
-                    }
-                }
-                write!(f, "{:02x}", press.code)
-            }
-        }
-    }
-}
-
-impl FromStr for KeyAction {
-    type Err = ();
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if text == "nothing" {
-            return Ok(Self::Nothing);
-        }
-        if text == "macro" {
-            return Ok(Self::Macro);
-        }
-        let Some(keys) = text.strip_prefix("key:") else {
-            return KeyFunction::ALL
-                .into_iter()
-                .find(|function| function.as_key() == text)
-                .map(Self::Function)
-                .ok_or(());
+/// Returns the action with this [`action_text`]; `None` if MyGearPanel cannot do it.
+#[must_use]
+pub fn parse_action(text: &str) -> Option<KeyAction> {
+    let Some(keys) = text.strip_prefix("key:") else {
+        return match text {
+            "nothing" => Some(KeyAction::Nothing),
+            "macro" => Some(KeyAction::Macro(())),
+            _ => named_in(&MEDIA_KEYS, text)
+                .map(KeyAction::Media)
+                .or_else(|| named_in(&FUNCTION_WORDS, text).map(KeyAction::Keyboard)),
         };
-        let (modifiers, code) = keys.rsplit_once('+').unwrap_or(("", keys));
-        let code = u16::from_str_radix(code, 16).map_err(|_| ())?;
-        if !is_key(code) {
-            return Err(());
+    };
+    let (words, code) = keys.rsplit_once('+').unwrap_or(("", keys));
+    let key = usage_of_code(u16::from_str_radix(code, 16).ok()?)?;
+    let mut modifiers = Modifiers::NONE;
+    for word in words.split('+').filter(|word| !word.is_empty()) {
+        let held = MODIFIERS.into_iter().find(|held| held.word == word)?;
+        if !modifiers.has(held.modifier) {
+            modifiers = modifiers.toggled(held.modifier);
         }
-        let mut press = KeyPress::new(code);
-        for name in modifiers.split('+').filter(|name| !name.is_empty()) {
-            let modifier = Modifier::ALL.into_iter().find(|key| key.as_key() == name);
-            let modifier = modifier.ok_or(())?;
-            if !press.has(modifier) {
-                press = press.toggled(modifier);
-            }
-        }
-        Ok(Self::Press(press))
+    }
+    Some(KeyAction::Press { modifiers, key })
+}
+
+/// Returns the virtual-key codes of `key` with `modifiers` in the order they go down; none
+/// if Windows does not know the key.
+#[must_use]
+pub fn codes(modifiers: Modifiers, key: KeyUsage) -> Vec<u16> {
+    let Some(code) = code_of_usage(key) else {
+        return Vec::new();
+    };
+    let held = ModifierKey::among(modifiers).map(|held| held.codes[0]);
+    held.filter(|&held| held != code).chain([code]).collect()
+}
+
+/// Tells whether the keys with these virtual-key `codes`, the last one with the others held,
+/// make one of the `locked` shortcuts, together with the keys that other buttons hold
+/// (`held`). More modifiers make another shortcut.
+#[must_use]
+pub fn is_locked(codes: &[u16], held: &[u16], locked: &[Shortcut]) -> bool {
+    let is_held = |key: &ModifierKey, by: &[u16]| key.codes.iter().any(|code| by.contains(code));
+    let all = MODIFIERS.iter();
+    let all = all.filter(|key| is_held(key, codes) || is_held(key, held));
+    let modifiers = all.fold(Modifiers::NONE, |all, key| all.toggled(key.modifier));
+    let has_windows_key = WINDOWS_KEYS.iter().any(|code| codes.contains(code));
+    let is = |key, modifier| codes.last() == Some(&key) && modifiers == modifier;
+    locked.iter().any(|shortcut| match shortcut {
+        Shortcut::WindowsKey => has_windows_key,
+        Shortcut::AltTab => is(TAB, Modifiers::ALT),
+        Shortcut::AltF4 => is(F4, Modifiers::ALT),
+        Shortcut::ShiftTab => is(TAB, Modifiers::SHIFT),
+    })
+}
+
+/// Returns what `key` with `modifiers` is called, e.g. `Ctrl + Shift + C`, with the keys as
+/// they are printed on `layout`.
+pub(crate) fn press_name(modifiers: Modifiers, key: KeyUsage, layout: &KeyboardLayout) -> String {
+    let held = ModifierKey::among(modifiers).map(|held| held.name.to_owned());
+    let key = code_name(code_of_usage(key).unwrap_or_default(), layout);
+    held.chain([key]).collect::<Vec<_>>().join(" + ")
+}
+
+/// Returns [`press_name`] as a screen reader is told: the key as it is called on the
+/// drawing, where a punctuation mark is a word.
+pub(crate) fn told_press_name(
+    modifiers: Modifiers,
+    key: KeyUsage,
+    layout: &KeyboardLayout,
+    strings: &Strings,
+) -> String {
+    let name = press_name(modifiers, key, layout);
+    let code = code_of_usage(key).unwrap_or_default();
+    let part = layout.parts().find(|part| code_of(part.id) == Some(code));
+    match (part, name.strip_suffix(&code_name(code, layout))) {
+        (Some(part), Some(held)) => format!("{held}{}", told_name(layout, part, strings)),
+        _ => name,
+    }
+}
+
+/// Returns the virtual-key code of a media key.
+pub(crate) const fn media_code(key: MediaKey) -> u16 {
+    match key {
+        MediaKey::VolumeDown => 0xAE,
+        MediaKey::VolumeUp => 0xAF,
+        MediaKey::Mute => 0xAD,
+        MediaKey::PreviousTrack => 0xB1,
+        MediaKey::PlayPause => 0xB3,
+        MediaKey::NextTrack => 0xB0,
+        // The key that starts an application of the user's choice, the calculator at first.
+        MediaKey::Calculator => 0xB7,
     }
 }
 
@@ -403,14 +275,17 @@ pub fn key_parts(layout: &KeyboardLayout) -> impl Iterator<Item = &'static Keybo
 #[must_use]
 pub fn default_action(layout: &KeyboardLayout, part: PartId) -> Option<KeyAction> {
     if layout.lock_button == Some(part) {
-        return Some(KeyAction::Function(KeyFunction::ShortcutLock));
+        return Some(KeyAction::Keyboard(KeyboardFunction::ShortcutLock));
     }
     if layout.profile_button == Some(part) {
-        return Some(KeyAction::Function(KeyFunction::NextProfile));
+        return Some(KeyAction::Keyboard(KeyboardFunction::NextProfile));
     }
     let position = layout.macro_keys.iter().position(|&key| key == part)?;
     let code = F13.checked_add(u16::try_from(position).ok()?)?;
-    (code <= F24).then_some(KeyAction::Press(KeyPress::new(code)))
+    (F13..=F24).contains(&code).then_some(KeyAction::Press {
+        modifiers: Modifiers::NONE,
+        key: usage_of_code(code)?,
+    })
 }
 
 /// Returns the virtual-key code of the key `part` of a drawing; `None` for
@@ -501,13 +376,25 @@ pub(crate) fn usage_of_code(code: u16) -> Option<KeyUsage> {
     }))
 }
 
+/// Returns the virtual-key code of the key `usage` of a USB keyboard; `None` for what is no
+/// key of Windows.
+pub(crate) fn code_of_usage(usage: KeyUsage) -> Option<u16> {
+    // First, because some of these numbers are modifiers in `code_of`.
+    let f_key = u16::from(usage.0)
+        .checked_sub(F13_USAGE)
+        .map(|nth| F13 + nth);
+    f_key
+        .filter(|code| (F13..=F24).contains(code))
+        .or_else(|| code_of(PartId(usage.0)))
+}
+
 /// Tells whether `code` is a key that can be chosen.
 pub(crate) fn is_key(code: u16) -> bool {
     (F13..=F24).contains(&code) || (0..=u8::MAX).any(|part| code_of(PartId(part)) == Some(code))
 }
 
 /// Returns the name of the key with the virtual-key `code`.
-fn code_name(code: u16, layout: &KeyboardLayout) -> String {
+pub(crate) fn code_name(code: u16, layout: &KeyboardLayout) -> String {
     if (F13..=F24).contains(&code) {
         return format!("F{}", code - F13 + 13);
     }
@@ -529,57 +416,154 @@ fn code_name(code: u16, layout: &KeyboardLayout) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::ops::RangeInclusive;
 
+    use mygearpanel_core::MouseAction;
     use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT as LAYOUT};
 
     use super::*;
 
-    #[test]
-    fn key_functions_all_have_a_place_on_the_page() {
-        for function in KeyFunction::ALL {
-            let places = KeyFunction::MEDIA.iter().chain(&KeyFunction::KEYBOARD);
-            assert_eq!(places.filter(|&&at| at == function).count(), 1);
+    /// The virtual-key codes of every key that version 0.1.0 reads and writes.
+    const SAVED_KEYS: [RangeInclusive<u16>; 14] = [
+        0x08..=0x09,
+        0x0D..=0x0D,
+        0x13..=0x14,
+        0x1B..=0x1B,
+        0x20..=0x28,
+        0x2C..=0x2E,
+        0x30..=0x39,
+        0x41..=0x5D,
+        0x60..=0x6B,
+        0x6D..=0x87,
+        0x90..=0x91,
+        0xA0..=0xA5,
+        0xBA..=0xC0,
+        0xDB..=0xDE,
+    ];
+
+    /// Returns the codes that an action with this `text` holds down.
+    fn codes_of(text: &str) -> Vec<u16> {
+        match parse_action(text) {
+            Some(KeyAction::Press { modifiers, key }) => codes(modifiers, key),
+            other => panic!("{text}: {other:?}"),
         }
     }
 
     #[test]
-    fn key_action_names_round_trip() {
-        let shortcut = KeyPress::new(0x43)
-            .toggled(Modifier::Win)
-            .toggled(Modifier::Ctrl);
-        assert_eq!(KeyAction::Press(shortcut).to_string(), "key:ctrl+win+43");
-        let mut actions = vec![
-            KeyAction::Nothing,
-            KeyAction::Macro,
-            KeyAction::Press(shortcut),
+    fn saved_actions_of_older_versions_read_and_write_the_same_text() {
+        for word in [
+            "nothing",
+            "macro",
+            "volume_up",
+            "volume_down",
+            "brighter_keys",
+            "dimmer_keys",
+            "mute",
+            "play_pause",
+            "previous_track",
+            "next_track",
+            "shortcut_lock",
+            "next_profile",
+        ] {
+            assert_eq!(parse_action(word).map(action_text).as_deref(), Some(word));
+        }
+        let keys = SAVED_KEYS.into_iter().flatten();
+        assert!(keys.clone().eq((0..=u16::MAX).filter(|&code| is_key(code))));
+        let modifiers = [
+            ("ctrl+", 0xA2),
+            ("shift+", 0xA0),
+            ("alt+", 0xA4),
+            ("win+", 0x5B),
         ];
-        actions.extend(KeyFunction::ALL.map(KeyAction::Function));
-        for action in actions {
-            assert_eq!(action.to_string().parse(), Ok(action));
+        for (key, held) in keys.flat_map(|key| (0..16).map(move |held| (key, held))) {
+            let held = modifiers
+                .iter()
+                .enumerate()
+                .filter(|(bit, _)| held & (1 << bit) != 0);
+            let (names, mut codes): (String, Vec<u16>) = held.map(|(_, &it)| it).unzip();
+            let text = format!("key:{names}{key:02x}");
+            // Ctrl with Ctrl is Ctrl.
+            codes.retain(|&code| code != key);
+            codes.push(key);
+
+            assert_eq!(parse_action(&text).map(action_text), Some(text.clone()));
+            assert_eq!(codes_of(&text), codes, "{text}");
         }
-        for wrong in ["", "warp", "key:", "key:01", "key:hyper+43", "key:zz"] {
-            assert_eq!(wrong.parse::<KeyAction>(), Err(()), "{wrong}");
+        for wrong in [
+            "",
+            "warp",
+            "key:",
+            "key:01",
+            "key:hyper+43",
+            "key:zz",
+            "key:ad",
+            "key:0143",
+            "brighter",
+            "next_effect",
+            "left",
+        ] {
+            assert!(parse_action(wrong).is_none(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn everything_that_can_be_done_is_read_back_from_its_text() {
+        let key = KeyUsage(0x06);
+        let modifiers = Modifiers::WIN.toggled(Modifiers::CTRL);
+        let shortcut = KeyAction::Press { modifiers, key };
+        assert_eq!(action_text(shortcut), "key:ctrl+win+43");
+        let mut actions = vec![KeyAction::Nothing, KeyAction::Macro(()), shortcut];
+        actions.extend(MediaKey::ALL.map(KeyAction::Media));
+        actions.extend(FUNCTIONS.map(KeyAction::Keyboard));
+        for action in &actions {
+            let text = action_text(*action);
+            assert!(parse_action(&text) == Some(*action), "{text}");
+            assert!(KINDS.contains(&action.kind()), "{text}");
+        }
+        let functions = KeyboardFunction::ALL.map(KeyAction::Keyboard);
+        let others = functions.into_iter().filter(|it| !actions.contains(it));
+        let others = others.chain(MouseAction::ALL.map(KeyAction::Mouse));
+        for other in others {
+            assert_eq!(parse_action(&action_text(other)), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn calculator_is_read_and_sent() {
+        let calculator = KeyAction::Media(MediaKey::Calculator);
+
+        assert_eq!(parse_action("calculator"), Some(calculator));
+        assert_eq!(media_code(MediaKey::Calculator), 0xB7);
+        assert!(needs_windows(calculator));
+        assert_eq!(repeats_every(calculator), None);
+    }
+
+    #[test]
+    fn every_code_comes_back_from_its_usage() {
+        for code in SAVED_KEYS.into_iter().flatten() {
+            let usage = usage_of_code(code).unwrap();
+
+            assert_eq!(code_of_usage(usage), Some(code), "{code:02x}");
+        }
+        assert_eq!(code_of_usage(KeyUsage(0x00)), None);
+        assert_eq!(codes(Modifiers::CTRL, KeyUsage(0x00)), [0; 0]);
     }
 
     #[test]
     fn key_press_holds_the_modifiers_around_the_key() {
-        let shortcut = KeyPress::new(0x43)
-            .toggled(Modifier::Shift)
-            .toggled(Modifier::Ctrl);
+        let modifiers = Modifiers::SHIFT.toggled(Modifiers::CTRL);
+        let key = KeyUsage(0x06);
 
-        assert_eq!(shortcut.codes(), [0xA2, 0xA0, 0x43]);
-        assert_eq!(shortcut.name(&LAYOUT), "Ctrl + Shift + C");
+        assert_eq!(codes(modifiers, key), [0xA2, 0xA0, 0x43]);
+        assert_eq!(press_name(modifiers, key, &LAYOUT), "Ctrl + Shift + C");
         // Ctrl with Ctrl is Ctrl.
-        let ctrl = KeyPress::new(0xA2).toggled(Modifier::Ctrl);
-        assert_eq!(ctrl.codes(), [0xA2]);
+        assert_eq!(codes(Modifiers::CTRL, KeyUsage(0xE0)), [0xA2]);
     }
 
     #[test]
-    fn key_press_is_locked_only_as_exactly_that_shortcut() {
-        let locked = |text: &str, held: &[u16], shortcuts: &[Shortcut]| match text.parse() {
-            Ok(KeyAction::Press(press)) => press.is_locked(held, shortcuts),
-            other => panic!("{text}: {other:?}"),
+    fn locked_shortcuts_are_found_in_the_codes() {
+        let locked = |text: &str, held: &[u16], shortcuts: &[Shortcut]| {
+            is_locked(&codes_of(text), held, shortcuts)
         };
 
         for (text, shortcut) in [
@@ -618,7 +602,7 @@ mod tests {
 
     #[test]
     fn key_names_tell_the_number_pad_from_the_digits() {
-        let name = |code| KeyPress::new(code).name(&LAYOUT);
+        let name = |code| code_name(code, &LAYOUT);
 
         assert_eq!(name(0x31), "1");
         assert_eq!(name(0x61), "Num 1");
@@ -687,17 +671,22 @@ mod tests {
 
     #[test]
     fn default_actions_are_f13_and_up_the_shortcut_lock_and_the_next_profile() {
-        let press = |code| Some(KeyAction::Press(KeyPress::new(code)));
+        let press = |usage| {
+            Some(KeyAction::Press {
+                modifiers: Modifiers::NONE,
+                key: KeyUsage(usage),
+            })
+        };
 
-        assert_eq!(default_action(&LAYOUT, PartId(131)), press(0x7C));
-        assert_eq!(default_action(&LAYOUT, PartId(136)), press(0x81));
+        assert_eq!(default_action(&LAYOUT, PartId(131)), press(0x68));
+        assert_eq!(default_action(&LAYOUT, PartId(136)), press(0x6D));
         assert_eq!(
             default_action(&LAYOUT, PartId(114)),
-            Some(KeyAction::Function(KeyFunction::ShortcutLock))
+            Some(KeyAction::Keyboard(KeyboardFunction::ShortcutLock))
         );
         assert_eq!(
             default_action(&LAYOUT, PartId(128)),
-            Some(KeyAction::Function(KeyFunction::NextProfile))
+            Some(KeyAction::Keyboard(KeyboardFunction::NextProfile))
         );
         assert_eq!(default_action(&LAYOUT, PartId(4)), None);
         assert_eq!(default_action(&LAYOUT, PartId(137)), None);

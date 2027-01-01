@@ -1,7 +1,7 @@
 //! A picked key and what it does are in view beside or below the drawing, and the panel ends
 //! with what it shows.
 
-use mygearpanel_app::key_actions::key_parts;
+use mygearpanel_app::key_actions::{key_parts, parse_action};
 use mygearpanel_app::macros::PlayMode;
 use mygearpanel_app::sample::StoredMacroState;
 use mygearpanel_core::KeyLayer;
@@ -225,7 +225,7 @@ fn choosing_another_key_keeps_the_focus_and_adds_one_line() {
             for window in WINDOWS {
                 let mut app = app_on_keys(&keyboard, language, window);
                 if keyboard.control.is_some() {
-                    let press = Some("key:ctrl+2e".parse().unwrap());
+                    let press = Some(parse_action("key:ctrl+2e").unwrap());
                     app.worker(Msg::ChangeControl(
                         keyboard.key,
                         ControlChange::Key(caps_lock, press),

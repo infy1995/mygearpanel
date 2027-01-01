@@ -1157,7 +1157,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use mygearpanel_core::{KeyUsage, KeyWork, MediaKey, Modifiers, MouseAction};
+    use mygearpanel_core::{KeyUsage, KeyWork, KeyboardFunction, MediaKey, Modifiers, MouseAction};
     use mygearpanel_devices::{ALU104_LAYOUT as LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
     use mygearpanel_i18n::Language;
     use mygearpanel_ui::canvas::DrawCall;
@@ -1169,7 +1169,6 @@ mod tests {
     use crate::blend_picker::BlendEdit;
     use crate::control::ControlChange;
     use crate::gradient::Gradient;
-    use crate::keyboard_macros::FUNCTIONS;
     use crate::sample::{SampleState, devices_in};
 
     /// Returns what a key as wide as a letter shows with `work` on it, on the narrowest
@@ -1204,7 +1203,7 @@ mod tests {
             let works = presses
                 .chain(MediaKey::ALL.map(KeyWork::Media))
                 .chain(MouseAction::ALL.map(KeyWork::Mouse))
-                .chain(FUNCTIONS.map(|(function, _)| KeyWork::Keyboard(function)))
+                .chain(KeyboardFunction::ALL.map(KeyWork::Keyboard))
                 .chain([KeyWork::Nothing]);
             for work in works {
                 let (texts, icons) = shown_work(layout, work);

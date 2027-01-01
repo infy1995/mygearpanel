@@ -53,8 +53,8 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Brightness, ComputerControl, ControlCapabilities, Device, Error, InputEvent, KeyboardLayout,
-    LightFrame, Lighting, PartId, Result, Setting, SettingKind, Shortcut,
+    Brightness, ComputerControl, ControlCapabilities, Device, Error, InputEvent, KeyboardFunction,
+    KeyboardLayout, LightFrame, Lighting, MediaKey, PartId, Result, Setting, SettingKind, Shortcut,
 };
 use mygearpanel_ui::shell::SessionState;
 
@@ -65,7 +65,10 @@ use super::{
 use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
 use crate::effects::{Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press};
 use crate::indicators::{Indicator, IndicatorStates};
-use crate::key_actions::{CAPS_LOCK, KeyAction, KeyFunction, KeyPress, REPEAT_AFTER, code_of};
+use crate::key_actions::{
+    CAPS_LOCK, KeyAction, REPEAT_AFTER, code_of, codes, is_locked, media_code, needs_windows,
+    repeats_every,
+};
 use crate::macros::{MAX_RECORDING, MAX_STEPS, Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
 use crate::settings_store::DeviceKey;
@@ -412,12 +415,12 @@ impl Session {
         }
     }
 
-    /// Tells whether `press` makes a locked shortcut, together with the keys
+    /// Tells whether `codes` make a locked shortcut, together with the keys
     /// that are held.
-    fn is_locked(&self, press: KeyPress) -> bool {
+    fn is_locked(&self, codes: &[u16]) -> bool {
         let held = self.held.iter().flat_map(|(_, codes)| codes);
         let held: Vec<u16> = held.copied().collect();
-        press.is_locked(&held, self.locked.as_deref().unwrap_or_default())
+        is_locked(codes, &held, self.locked.as_deref().unwrap_or_default())
     }
 
     /// Tells whether a button or a macro holds the key with this virtual-key
@@ -473,7 +476,7 @@ impl Session {
     fn play_step(&mut self, part: PartId, step: Output) -> Option<Output> {
         match step {
             Output::KeyDown(code) => {
-                if self.is_locked(KeyPress::new(code)) {
+                if self.is_locked(&[code]) {
                     return None;
                 }
                 match self.held.iter_mut().find(|(held, _)| *held == part) {
@@ -506,7 +509,7 @@ impl Session {
         config: &ControlConfig,
     ) -> Vec<Output> {
         let is_changed = |(part, player): &(PartId, Player)| {
-            let is_macro = config.action_of(layout, *part) == Some(KeyAction::Macro);
+            let is_macro = config.action_of(layout, *part) == Some(KeyAction::Macro(()));
             let changed = !is_macro || config.macros.get(part) != Some(player.played());
             changed.then_some(*part)
         };
@@ -1196,14 +1199,17 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         let action = repeat.action;
         match action {
             // A macro may hold the other key of a locked shortcut by now.
-            KeyAction::Press(press) if session.is_locked(press) => {}
-            KeyAction::Press(press) => {
-                // Only the key itself, as a real keyboard does it.
-                let last = press.codes().last().map(|&code| Output::KeyDown(code));
-                self.send_to_windows(last.as_slice());
+            KeyAction::Press { modifiers, key } => {
+                let codes = codes(modifiers, key);
+                if !session.is_locked(&codes) {
+                    // Only the key itself, as a real keyboard does it.
+                    let last = codes.last().map(|&code| Output::KeyDown(code));
+                    self.send_to_windows(last.as_slice());
+                }
             }
-            KeyAction::Function(function) => self.do_function(index, function, HELD_KEY_STEPS),
-            KeyAction::Nothing | KeyAction::Macro => {}
+            KeyAction::Media(key) => self.press_media_key(key),
+            KeyAction::Keyboard(function) => self.do_function(index, function, HELD_KEY_STEPS),
+            KeyAction::Mouse(_) | KeyAction::Nothing | KeyAction::Macro(()) => {}
         }
     }
 
@@ -1555,11 +1561,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     .control_configs
                     .get(&slot.key)
                     .and_then(|config| config.action_of(layout, part));
-                let Some(action) = action.filter(|action| is_active || !action.needs_windows())
+                let Some(action) = action.filter(|action| is_active || !needs_windows(*action))
                 else {
                     return;
                 };
-                if action != KeyAction::Macro {
+                if action != KeyAction::Macro(()) {
                     // Its macro still plays if the key got other work just now.
                     let ups = session.release(part);
                     self.send_to_windows(&ups);
@@ -1567,26 +1573,31 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 let Some(session) = self.slots[index].controlled.session.as_mut() else {
                     return;
                 };
-                if matches!(action, KeyAction::Press(press) if session.is_locked(press)) {
+                let codes = match action {
+                    KeyAction::Press { modifiers, key } => codes(modifiers, key),
+                    _ => Vec::new(),
+                };
+                if session.is_locked(&codes) {
                     return;
                 }
-                session.repeat = action.repeats_every().map(|every| Repeat {
+                session.repeat = repeats_every(action).map(|every| Repeat {
                     part,
                     action,
                     at: self.now + REPEAT_AFTER,
                     every,
                 });
                 match action {
-                    KeyAction::Nothing => {}
-                    KeyAction::Press(press) => {
-                        let codes = press.codes();
+                    // The app cannot send the buttons of a mouse.
+                    KeyAction::Mouse(_) | KeyAction::Nothing => {}
+                    KeyAction::Press { .. } => {
                         let downs: Vec<Output> =
                             codes.iter().map(|&code| Output::KeyDown(code)).collect();
                         session.held.push((part, codes));
                         self.send_to_windows(&downs);
                     }
-                    KeyAction::Function(function) => self.do_function(index, function, 1),
-                    KeyAction::Macro => self.press_macro(index, part),
+                    KeyAction::Media(key) => self.press_media_key(key),
+                    KeyAction::Keyboard(function) => self.do_function(index, function, 1),
+                    KeyAction::Macro(()) => self.press_macro(index, part),
                 }
             }
             InputEvent::Up(part) => {
@@ -1640,18 +1651,18 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         self.send_to_windows(&ups);
     }
 
-    /// Does the work of a key that is a function; the brightness changes by
+    fn press_media_key(&mut self, key: MediaKey) {
+        let code = media_code(key);
+        self.send_to_windows(&[Output::KeyDown(code), Output::KeyUp(code)]);
+    }
+
+    /// Does the work of a key that is for the keyboard itself; the brightness changes by
     /// `steps`.
-    fn do_function(&mut self, index: usize, function: KeyFunction, steps: i32) {
-        if let Some(code) = function.code() {
-            let press = [Output::KeyDown(code), Output::KeyUp(code)];
-            self.send_to_windows(&press);
-            return;
-        }
+    fn do_function(&mut self, index: usize, function: KeyboardFunction, steps: i32) {
         match function {
-            KeyFunction::BrighterKeys => self.turn_wheel(index, WheelAction::KeyBrightness, steps),
-            KeyFunction::DimmerKeys => self.turn_wheel(index, WheelAction::KeyBrightness, -steps),
-            KeyFunction::ShortcutLock => {
+            KeyboardFunction::Brighter => self.turn_wheel(index, WheelAction::KeyBrightness, steps),
+            KeyboardFunction::Dimmer => self.turn_wheel(index, WheelAction::KeyBrightness, -steps),
+            KeyboardFunction::ShortcutLock => {
                 let slot = &mut self.slots[index];
                 let config = self.control_configs.get(&slot.key);
                 let controlled = &mut slot.controlled;
@@ -1666,10 +1677,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.events_waiting = true;
             }
             // Only the app knows the other profiles.
-            KeyFunction::NextProfile => {
+            KeyboardFunction::NextProfile => {
                 let key = self.slots[index].key;
                 self.report(Msg::Profile(key, ProfileMsg::Next));
             }
+            // Only a keyboard that stores its keys does the others.
             _ => {}
         }
     }

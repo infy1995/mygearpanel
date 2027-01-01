@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mygearpanel_core::{
     KeyChange, KeyLayer, KeyMacro, KeyUsage, KeyWork, MacroId, MacroPlay, MacroSpec, MacroState,
-    Modifiers, PartId, StoredKeys, StoredKeysSpec, StoredMacros, StoredWork,
+    Modifiers, PartId, StoredKeys, StoredKeysSpec, StoredMacro, StoredMacros, StoredWork,
 };
 
 use crate::keyboard_macros::{Journal, OwnMacro, to_slots};
@@ -146,7 +146,7 @@ impl Held<'_> {
 #[must_use]
 pub const fn macro_of(work: StoredWork) -> Option<MacroId> {
     match work {
-        StoredWork::Set(KeyWork::Macro { id, .. }) => Some(id),
+        StoredWork::Set(KeyWork::Macro(StoredMacro { id, .. })) => Some(id),
         _ => None,
     }
 }
@@ -238,7 +238,7 @@ pub fn plan_change(
 
     let (contents, play) = played.to_stored(&room).map_err(Refusal::NotStorable)?;
     if !was_cleared && let Some(after) = with_same_events(&room, slots, now, played, &contents) {
-        let wanted = macro_of(now).map(|id| KeyWork::Macro { id, play });
+        let wanted = macro_of(now).map(|id| KeyWork::Macro(StoredMacro { id, play }));
         return Ok(Plan {
             journal: journal(after, wanted),
             steps: vec![change(wanted)],
@@ -255,7 +255,7 @@ pub fn plan_change(
         part,
         played: played.clone(),
     });
-    let wanted = Some(KeyWork::Macro { id, play });
+    let wanted = Some(KeyWork::Macro(StoredMacro { id, play }));
     let steps = steps_with_macros(spec, held, slots, &after, &begun(wanted));
     Ok(Plan {
         journal: journal(after, wanted),
@@ -372,7 +372,7 @@ fn write_again(spec: &StoredKeysSpec, slot: &OwnMacro, work: StoredWork) -> Opti
         layer: slot.layer,
         part: slot.part,
         // It is written although it reads as wanted only if it names a macro.
-        seen: StoredWork::Set(KeyWork::Macro { id: slot.id, play }),
+        seen: StoredWork::Set(KeyWork::Macro(StoredMacro { id: slot.id, play })),
         wanted,
     })
 }
@@ -506,10 +506,10 @@ mod tests {
     }
 
     const fn plays(id: u8) -> KeyWork {
-        KeyWork::Macro {
+        KeyWork::Macro(StoredMacro {
             id: MacroId(id),
             play: MacroPlay::Once,
-        }
+        })
     }
 
     fn stored(wanted: Option<KeyWork>) -> StoredWork {
@@ -865,10 +865,10 @@ mod tests {
         let plan = keyboard.plan(&slots, PAUSE, Wanted::Macro(taps("times:3", 1)));
 
         let plan = plan.unwrap();
-        let wanted = Some(KeyWork::Macro {
+        let wanted = Some(KeyWork::Macro(StoredMacro {
             id: MacroId(0),
             play: MacroPlay::Times(PlayCount::new(3).unwrap()),
-        });
+        }));
         assert_eq!(plan.steps, [key(PAUSE, stored(Some(plays(0))), wanted)]);
         // The other one is not played any more, but it stays while no macro is written.
         assert_eq!(places(&plan), [(0, 0, PAUSE), (3, 12, HOME)]);

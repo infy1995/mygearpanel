@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut};
+use mygearpanel_core::{
+    KeyboardFunction, KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut,
+};
 
 use crate::effects::{
     Bars, EdgeLight, Elapsed, LightEffect, Picture, Press, Scene, has_edge_lights,
 };
 use crate::indicators::{Indicator, IndicatorStates, Indicators};
-use crate::key_actions::{KeyAction, KeyFunction, default_action, key_parts};
+use crate::key_actions::{KeyAction, default_action, key_parts};
 use crate::macros::{Macro, Pauses, PlayMode, PressChange};
 
 /// How long the steps of the wheel are gathered before they count.
@@ -310,7 +312,7 @@ impl ControlConfig {
     /// Without one nothing could unlock them.
     #[must_use]
     pub fn has_lock(&self, layout: &KeyboardLayout) -> bool {
-        let lock = Some(KeyAction::Function(KeyFunction::ShortcutLock));
+        let lock = Some(KeyAction::Keyboard(KeyboardFunction::ShortcutLock));
         key_parts(layout).any(|part| self.action_of(layout, part.id) == lock)
     }
 
@@ -557,7 +559,7 @@ mod tests {
             .with(ControlChange::MacroMode(g1, PlayMode::WhileHeld))
             .with(ControlChange::MacroPauses(g1, Pauses::Recorded))
             .with(ControlChange::MacroKeys(g1, recorded))
-            .with(ControlChange::Key(g1, Some(KeyAction::Macro)))
+            .with(ControlChange::Key(g1, Some(KeyAction::Macro(()))))
             .with(ControlChange::Key(g1, None));
 
         assert_eq!(
@@ -571,7 +573,7 @@ mod tests {
     #[test]
     fn control_config_has_a_lock_while_a_key_is_for_it() {
         let layout = &mygearpanel_devices::K100_LAYOUT;
-        let lock = KeyAction::Function(KeyFunction::ShortcutLock);
+        let lock = KeyAction::Keyboard(KeyboardFunction::ShortcutLock);
         let usual = ControlConfig::default();
 
         let without = usual

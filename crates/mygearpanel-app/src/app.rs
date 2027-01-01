@@ -11,8 +11,8 @@ use std::hash::Hash;
 use mygearpanel_core::{
     Battery, Brightness, Connection, DebounceLevel, DeviceInfo, DeviceKind, Dpi, DpiLevels,
     Equalizer, HeadsetSetting, KeyChange, KeyColors, KeyLayer, KeyPair, KeyboardLayout, Lighting,
-    PartId, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredColor, StoredEffect,
-    StoredLight,
+    Modifiers, PartId, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredColor,
+    StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::TextAlign;
@@ -51,7 +51,7 @@ use crate::gallery::{self, Gallery, GalleryMsg};
 use crate::headset_page;
 use crate::home_page;
 use crate::indicators::IndicatorStates;
-use crate::key_actions::{KeyAction, KeyPress, code_of};
+use crate::key_actions::{KeyAction, code_of, usage_of_code};
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
 use crate::key_recording::{self, KeyRecording, MacroKey, RecordedMacro};
 use crate::keyboard_page::{self, ControlledLights, LightsView};
@@ -2949,16 +2949,18 @@ fn change_keys(model: &mut Model, msg: &KeysMsg) -> Effect {
         KeysMsg::StopRecording => return Effect::StopRecording,
         KeysMsg::Pick(pick) => pick,
     };
-    let Some((part, code)) = model.key_editor.pick(layout, pick, code_of) else {
+    // What Windows takes for one key is one key here, such as the two Enter keys.
+    let key_of = |part| code_of(part).and_then(usage_of_code);
+    let Some((part, key)) = model.key_editor.pick(layout, pick, key_of) else {
         return Effect::None;
     };
     let before = model.preferences.control_config(device);
-    let press = match before.action_of(layout, part) {
+    let modifiers = match before.action_of(layout, part) {
         // The modifiers were chosen for the shortcut, not for its key.
-        Some(KeyAction::Press(press)) => press.with_code(code),
-        _ => KeyPress::new(code),
+        Some(KeyAction::Press { modifiers, .. }) => modifiers,
+        _ => Modifiers::NONE,
     };
-    let change = ControlChange::Key(part, Some(KeyAction::Press(press)));
+    let change = ControlChange::Key(part, Some(KeyAction::Press { modifiers, key }));
     change_control(model, device, &change)
 }
 
@@ -3193,7 +3195,7 @@ fn macro_to_change(
 ) -> Option<PartId> {
     let config = model.preferences.control_config(device);
     let part = model.key_editor.part()?;
-    let plays = config.enabled && config.action_of(layout, part) == Some(KeyAction::Macro);
+    let plays = config.enabled && config.action_of(layout, part) == Some(KeyAction::Macro(()));
     (plays && model.recording.is_none()).then_some(part)
 }
 

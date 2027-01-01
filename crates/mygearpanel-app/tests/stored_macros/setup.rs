@@ -21,8 +21,8 @@ use mygearpanel_core::{
     Backup, BackupContents, Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo,
     DeviceKind, Error, KeyChange, KeyLayer, KeyPair, KeyPairs, KeyTable, KeyTableChanges, KeyWork,
     MacroId, MacroPlay, MacroSlot, MacroState, MacroWriteError, MediaKey, PartId, PollingRate,
-    Result, Setting, SettingKind, StoredKeys, StoredMacros, StoredWork, TableOutcome, Transport,
-    WaitHandle, backup_text,
+    Result, Setting, SettingKind, StoredKeys, StoredMacro, StoredMacros, StoredWork, TableOutcome,
+    Transport, WaitHandle, backup_text,
 };
 use mygearpanel_sonix::{Link, ONIONITE_MACROS, SonixKeyboard};
 
@@ -624,7 +624,7 @@ pub(crate) fn plays(id: MacroId, text: &str) -> StoredWork {
         PlayMode::Times(count) => MacroPlay::Times(count),
         _ => MacroPlay::UntilPressed,
     };
-    StoredWork::Set(KeyWork::Macro { id, play })
+    StoredWork::Set(KeyWork::Macro(StoredMacro { id, play }))
 }
 
 /// Puts a macro of another program at the number 7, which H plays.

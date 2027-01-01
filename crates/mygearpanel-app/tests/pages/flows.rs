@@ -19,7 +19,7 @@ use mygearpanel_app::devices::{
 };
 use mygearpanel_app::effects::{EdgeLight, EffectKind, LightEffect, LightsPicture};
 use mygearpanel_app::indicators::{Indicator, IndicatorStates};
-use mygearpanel_app::key_actions::KeyAction;
+use mygearpanel_app::key_actions::{KeyAction, action_text, parse_action};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::links::Link;
@@ -2456,7 +2456,10 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     let strings = app.strings();
     let action = |app: &TestApp, part| {
         let config = app.model().preferences.control_config(key);
-        config.keys.get(&PartId(part)).map(ToString::to_string)
+        config
+            .keys
+            .get(&PartId(part))
+            .map(|&action| action_text(action))
     };
     app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
     app.effects();
@@ -2470,7 +2473,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
     assert!(app.shows(strings.choose_key_hint));
     app.click("C");
     assert_eq!(action(&app, 57).as_deref(), Some("key:43"));
-    let ctrl_c = Some("key:ctrl+43".parse().unwrap());
+    let ctrl_c = Some(parse_action("key:ctrl+43").unwrap());
     let ctrl_c = Msg::ChangeControl(key, ControlChange::Key(PartId(57), ctrl_c));
     app.focus(|msg| *msg == ctrl_c);
     app.key(Key::Activate);
@@ -2520,8 +2523,8 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
 fn key_work_is_chosen_once_while_enter_or_space_is_held() {
     let controls: [fn(&KeyAction) -> bool; 3] = [
         |action| *action == KeyAction::Nothing,
-        |action| *action == KeyAction::Macro,
-        |action| action.to_string() == "key:shift+56",
+        |action| *action == KeyAction::Macro(()),
+        |action| action_text(*action) == "key:shift+56",
     ];
     for key in [Key::Activate, Key::Space] {
         for (index, is_wanted) in controls.into_iter().enumerate() {
@@ -2724,12 +2727,15 @@ fn keyboard_wheel_is_turned_and_pressed() {
     assert!(!app.shows(strings.wheel_zoom));
     app.click(strings.key_media);
     app.focus(|msg| {
-        let mute = Some("mute".parse().unwrap());
+        let mute = Some(parse_action("mute").unwrap());
         *msg == Msg::ChangeControl(key, ControlChange::Key(PartId(137), mute))
     });
     app.key(Key::Activate);
 
-    let pressed = config(&app).keys.get(&PartId(137)).map(ToString::to_string);
+    let pressed = config(&app)
+        .keys
+        .get(&PartId(137))
+        .map(|&action| action_text(action));
     assert_eq!(pressed.as_deref(), Some("mute"));
     assert_eq!(config(&app).wheel, WheelAction::Zoom);
 }
@@ -2752,7 +2758,7 @@ fn keyboard_macro_keeps_its_height_whatever_is_done_with_it() {
             app.click("Caps");
             app.worker(Msg::ChangeControl(
                 key,
-                ControlChange::Key(caps_lock, Some(KeyAction::Macro)),
+                ControlChange::Key(caps_lock, Some(KeyAction::Macro(()))),
             ));
             app.worker(Msg::MacroRecorded(key, caps_lock, long.parse().unwrap()));
             let height = app.page_height();

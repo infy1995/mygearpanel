@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 
 use mygearpanel_core::{
     DeviceKind, KeyLayer, KeyUsage, KeyWork, KeyboardFunction, MacroId, MacroPlay, MacroSlot,
-    MacroSpec, MediaKey, Modifiers, MouseAction, PartId, PlayCount, StoredWork,
+    MacroSpec, MediaKey, Modifiers, MouseAction, PartId, PlayCount, StoredMacro, StoredWork,
 };
 
 use crate::data_file::{DataFile, FileProblem, sweep_temp_files};
@@ -43,7 +43,7 @@ use crate::settings_store::DeviceKey;
 const ENDING: &str = ".dat";
 
 /// The names of the media keys in the file.
-const MEDIA_KEYS: [(MediaKey, &str); 7] = [
+pub(crate) const MEDIA_KEYS: [(MediaKey, &str); 7] = [
     (MediaKey::VolumeDown, "volume_down"),
     (MediaKey::VolumeUp, "volume_up"),
     (MediaKey::Mute, "mute"),
@@ -65,7 +65,7 @@ const MOUSE_ACTIONS: [(MouseAction, &str); 7] = [
 ];
 
 /// The names of the functions of the keyboard itself.
-pub(crate) const FUNCTIONS: [(KeyboardFunction, &str); 16] = [
+const FUNCTIONS: [(KeyboardFunction, &str); 16] = [
     (KeyboardFunction::Brighter, "brighter"),
     (KeyboardFunction::Dimmer, "dimmer"),
     (KeyboardFunction::NextEffect, "next_effect"),
@@ -566,7 +566,7 @@ fn work_text(work: KeyWork) -> String {
         KeyWork::Media(key) => format!("media:{}", name_in(&MEDIA_KEYS, &key)),
         KeyWork::Mouse(action) => format!("mouse:{}", name_in(&MOUSE_ACTIONS, &action)),
         KeyWork::Keyboard(function) => format!("keyboard:{}", name_in(&FUNCTIONS, &function)),
-        KeyWork::Macro { id, play } => match play {
+        KeyWork::Macro(StoredMacro { id, play }) => match play {
             MacroPlay::Once => format!("macro:{}:once", id.0),
             MacroPlay::Times(count) => format!("macro:{}:times:{}", id.0, count.get()),
             MacroPlay::UntilPressed => format!("macro:{}:until_pressed", id.0),
@@ -586,7 +586,7 @@ fn parse_work(text: &str) -> Option<KeyWork> {
         ["media", name] => KeyWork::Media(named_in(&MEDIA_KEYS, name)?),
         ["mouse", name] => KeyWork::Mouse(named_in(&MOUSE_ACTIONS, name)?),
         ["keyboard", name] => KeyWork::Keyboard(named_in(&FUNCTIONS, name)?),
-        ["macro", id, ref play @ ..] => KeyWork::Macro {
+        ["macro", id, ref play @ ..] => KeyWork::Macro(StoredMacro {
             id: MacroId(id.parse().ok()?),
             play: match *play {
                 ["once"] => MacroPlay::Once,
@@ -594,20 +594,20 @@ fn parse_work(text: &str) -> Option<KeyWork> {
                 ["until_pressed"] => MacroPlay::UntilPressed,
                 _ => return None,
             },
-        },
+        }),
         _ => return None,
     })
 }
 
 /// Returns the name of `value` in `names`, which has one for each.
-fn name_in<T: PartialEq>(names: &[(T, &'static str)], value: &T) -> &'static str {
+pub(crate) fn name_in<T: PartialEq>(names: &[(T, &'static str)], value: &T) -> &'static str {
     let mut names = names.iter();
     names
         .find(|(named, _)| named == value)
         .map_or("unknown", |(_, name)| name)
 }
 
-fn named_in<T: Copy>(names: &[(T, &'static str)], name: &str) -> Option<T> {
+pub(crate) fn named_in<T: Copy>(names: &[(T, &'static str)], name: &str) -> Option<T> {
     let mut names = names.iter();
     names.find(|(_, known)| *known == name).map(|&(it, _)| it)
 }
@@ -702,10 +702,10 @@ mod tests {
                 layer: KeyLayer::Plain,
                 part: PartId(0x48),
                 seen: StoredWork::Default,
-                wanted: Some(KeyWork::Macro {
+                wanted: Some(KeyWork::Macro(StoredMacro {
                     id: MacroId(2),
                     play: MacroPlay::Times(PlayCount::new(3).unwrap()),
-                }),
+                })),
             }),
             ..some_macros()
         }
@@ -758,9 +758,11 @@ mod tests {
             MacroPlay::Times(PlayCount::MAX),
             MacroPlay::UntilPressed,
         ];
-        let macros = plays.map(|play| KeyWork::Macro {
-            id: MacroId(99),
-            play,
+        let macros = plays.map(|play| {
+            KeyWork::Macro(StoredMacro {
+                id: MacroId(99),
+                play,
+            })
         });
         let works: Vec<KeyWork> = [press, KeyWork::Nothing]
             .into_iter()
@@ -785,6 +787,8 @@ mod tests {
         }
         assert_eq!(parse_stored("press:10:68"), None);
         assert_eq!(parse_stored("macro:1:times:1"), None);
+        // Only MyGearPanel itself can do it.
+        assert_eq!(parse_stored("keyboard:next_profile"), None);
         assert_eq!(parse_stored(""), None);
     }
 

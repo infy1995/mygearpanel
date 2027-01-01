@@ -6,7 +6,8 @@ use mygearpanel_app::key_actions::key_parts;
 use mygearpanel_app::pair_pick::PairsMsg;
 use mygearpanel_core::{
     Connection, KeyChange, KeyLayer, KeyPair, KeyUsage, KeyWork, KeyWorkKind, KeyboardFunction,
-    MacroId, MacroPlay, MediaKey, Modifiers, MouseAction, PairRule, StoredKeysSpec, StoredWork,
+    MacroId, MacroPlay, MediaKey, Modifiers, MouseAction, PairRule, StoredKeysSpec, StoredMacro,
+    StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_ui::tell::Kind;
@@ -572,10 +573,10 @@ fn everything_on_the_tab_works_with_the_keyboard_only() {
 fn work_that_the_page_does_not_offer_cannot_be_brought_back() {
     let connect_again = StoredWork::Set(KeyWork::Keyboard(KeyboardFunction::ConnectAgain));
     let battery = StoredWork::Set(KeyWork::Keyboard(KeyboardFunction::ShowBattery));
-    let macro_work = StoredWork::Set(KeyWork::Macro {
+    let macro_work = StoredWork::Set(KeyWork::Macro(StoredMacro {
         id: MacroId(3),
         play: MacroPlay::Once,
-    });
+    }));
     for (work, is_lost) in [(connect_again, true), (battery, false), (macro_work, true)] {
         for layer in [KeyLayer::Plain, KeyLayer::WithFn] {
             let mut app = app_with(&keyboard_with(layer, G, work), layer);

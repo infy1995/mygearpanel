@@ -39,7 +39,7 @@ use crate::effects::{EffectKind, LightEffect, WaveColors};
 use crate::effects_box::{EffectGroup, EffectsMsg};
 use crate::gradient::GradientTheme;
 use crate::indicators::{Indicator, IndicatorStates};
-use crate::key_actions::{KeyAction, KeyPress, Modifier, key_parts};
+use crate::key_actions::{KeyAction, key_parts};
 use crate::key_editor::KeysMsg;
 use crate::keyboard_page::LightsView;
 use crate::macros::{Macro, PlayMode};
@@ -1010,7 +1010,7 @@ fn macro_steps(key: DeviceKey, state: SampleState) -> Vec<Msg> {
         ),
         _ => (SHORT_MACRO, None),
     };
-    let work = Some(KeyAction::Macro);
+    let work = Some(KeyAction::Macro(()));
     let changes = [ControlChange::Key(g1, work)].into_iter();
     let recorded = recorded.parse().ok();
     let pauses = recorded.as_ref().map(|recorded: &Macro| recorded.pauses);
@@ -1271,8 +1271,10 @@ fn red_wasd(key: DeviceKey) -> Msg {
 fn colors_and_shortcut(key: DeviceKey) -> Vec<Msg> {
     let group = PartGroup::Wasd;
     let caps_lock = PartId(57);
-    // Ctrl + C.
-    let copy = KeyAction::Press(KeyPress::new(0x43).toggled(Modifier::Ctrl));
+    let copy = KeyAction::Press {
+        modifiers: Modifiers::CTRL,
+        key: KeyUsage(0x06),
+    };
     let mut steps = vec![
         Msg::Profile(key, ProfileMsg::Add),
         Msg::Drawing(DrawingMsg::PickGroup(group)),

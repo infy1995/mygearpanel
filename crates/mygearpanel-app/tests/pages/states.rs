@@ -13,7 +13,7 @@ use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
 };
 use mygearpanel_app::effects::{EdgeLight, EffectKind};
-use mygearpanel_app::key_actions::{KeyAction, key_parts};
+use mygearpanel_app::key_actions::{KeyAction, key_parts, parse_action};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::{Macro, Pauses, PlayMode};
@@ -1264,7 +1264,7 @@ fn key_states(language: Language) -> Vec<(&'static str, Model)> {
                 pick_key(57),
                 Msg::ChangeControl(
                     corsair_keyboard().key,
-                    ControlChange::Key(PartId(57), Some("shortcut_lock".parse().unwrap())),
+                    ControlChange::Key(PartId(57), Some(parse_action("shortcut_lock").unwrap())),
                 ),
             ]),
         ),
@@ -1495,7 +1495,7 @@ const G1: PartId = PartId(131);
 /// Returns the steps to the page of G1, which plays a macro, and then `steps`.
 fn macro_steps(steps: Vec<Msg>) -> Vec<Msg> {
     let key = corsair_keyboard().key;
-    let plays = ControlChange::Key(G1, Some(KeyAction::Macro));
+    let plays = ControlChange::Key(G1, Some(KeyAction::Macro(())));
     let mut all = vec![
         Msg::ChangeControl(key, ControlChange::Enabled(true)),
         Msg::SelectTab(1),

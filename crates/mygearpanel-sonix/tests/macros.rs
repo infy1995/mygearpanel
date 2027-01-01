@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Device, Error, KeyChange, KeyLayer, KeyMacro, KeyTable, KeyUsage, KeyWork, MacroEvent, MacroId,
-    MacroPlay, MacroSlot, MacroState, PartId, Result, StoredWork, TableOutcome, Transport,
+    MacroPlay, MacroSlot, MacroState, PartId, Result, StoredMacro, StoredWork, TableOutcome,
+    Transport,
 };
 use mygearpanel_sonix::{Link, SonixKeyboard};
 
@@ -317,10 +318,10 @@ const fn give(layer: KeyLayer, seen: StoredWork, id: u8) -> KeyChange {
         layer,
         part: G,
         seen,
-        wanted: Some(KeyWork::Macro {
+        wanted: Some(KeyWork::Macro(StoredMacro {
             id: MacroId(id),
             play: MacroPlay::Once,
-        }),
+        })),
     }
 }
 

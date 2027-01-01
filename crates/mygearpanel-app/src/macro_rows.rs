@@ -12,7 +12,7 @@ use mygearpanel_ui::theme::Glyph;
 
 use crate::app::{Model, Msg};
 use crate::devices::{DeviceView, MacroFailureReason, MacrosState, MacrosView, UnfinishedChange};
-use crate::key_actions::{KeyPress, code_of, key_parts};
+use crate::key_actions::{code_name, code_of, key_parts};
 use crate::key_editor::KeysMsg;
 use crate::key_recording::{
     KeyRecording, MacroKey, RecordedMacro, RecordingEnd, bytes_with, free_bytes,
@@ -30,7 +30,7 @@ pub(crate) fn macro_line(played: &Macro, layout: &KeyboardLayout) -> MacroLine {
     let presses = played.presses().into_iter();
     MacroLine::new(presses.map(|press| (press.code, press.time)), |&code| {
         let part = key_parts(layout).find(|part| code_of(part.id) == Some(code));
-        (KeyPress::new(code).name(layout), part.map(|part| part.id))
+        (code_name(code, layout), part.map(|part| part.id))
     })
 }
 

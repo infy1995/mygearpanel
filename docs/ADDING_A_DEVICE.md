@@ -292,6 +292,8 @@ returned by `Device::keyboard_layout`:
   implements `Device::stored_keys` and `Device::change_key`. A change touches one key and only if it
   still does what the page showed (`KeyChange::seen`). What the driver does not know is
   `StoredWork::Other` with its bytes, never a guess, and a factory reset is never written.
+  `KeyboardFunction` is shared by all keyboards: one that yours has no code for is refused before
+  anything is written, and never gets a made-up code.
 - A keyboard that also stores macros says so in `StoredKeysSpec::macros` (`MacroSpec`: how much room
   there is, the ways to play, the longest pause, how long the pause between two plays is, whether
   one that plays stops when the keyboard is read) and offers `KeyWorkKind::Macro`. It implements the
