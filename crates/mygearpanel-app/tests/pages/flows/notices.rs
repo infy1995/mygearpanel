@@ -271,3 +271,25 @@ fn names_of_sliders_are_muted_while_the_device_is_away() {
         }
     }
 }
+
+#[test]
+fn every_sample_state_with_a_failed_change_shows_its_banner() {
+    let mut seen = 0;
+    for state in SampleState::ALL {
+        let mut app = TestApp::new(devices_in(state));
+        let mut failed = Vec::new();
+        for msg in steps_in(state) {
+            if let Msg::ApplyFailed(failure) = &msg {
+                failed.push(failure.device);
+            }
+            app.worker(msg);
+        }
+
+        for device in failed {
+            app.worker(Msg::OpenDevice(device));
+            assert!(app.can_send(&Msg::DismissFailure(device)), "{state:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "no sample state has a failed change");
+}
