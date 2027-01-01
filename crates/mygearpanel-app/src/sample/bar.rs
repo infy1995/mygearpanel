@@ -15,8 +15,13 @@ use crate::settings_store::DeviceKey;
 pub enum BarSample {
     /// One device.
     One,
+    /// Two: a mouse and a keyboard.
+    Two,
     /// Four, which fit in the smallest window.
     Four,
+    /// Three keyboards, one of them of another layout, two mice, one of them away, and a
+    /// muted headset.
+    Six,
     /// Ten, for which a low window has no room.
     Ten,
     /// Ten, together in every state of a device.
@@ -28,7 +33,9 @@ impl BarSample {
     pub(super) const fn name(self) -> &'static str {
         match self {
             Self::One => "bar-1",
+            Self::Two => "bar-2",
             Self::Four => "bar-4",
+            Self::Six => "bar-6",
             Self::Ten => "bar-10",
             Self::AllStates => "bar-all-states",
         }
@@ -40,7 +47,9 @@ pub(super) fn devices(sample: BarSample) -> Vec<DeviceView> {
     let mut devices = ten_devices();
     match sample {
         BarSample::One => devices.truncate(1),
+        BarSample::Two => devices.truncate(2),
         BarSample::Four => devices.truncate(4),
+        BarSample::Six => devices = six_devices(),
         BarSample::Ten => {}
         BarSample::AllStates => devices = in_every_state(devices),
     }
@@ -88,6 +97,22 @@ fn ten_devices() -> Vec<DeviceView> {
         keyboard_of_one_color(),
         headset(),
         bluetooth,
+    ]
+}
+
+/// Returns the devices of [`BarSample::Six`].
+fn six_devices() -> Vec<DeviceView> {
+    let mut away = with_product_id(sample_mouse(), 0x40aa);
+    away.connection = None;
+    let mut muted = headset_with_settings();
+    mute(&mut muted);
+    vec![
+        sample_mouse(),
+        keyboard_with_settings(),
+        muted,
+        wireless_keyboard(),
+        with_product_id(keyboard_with_settings(), 0x1b7c),
+        away,
     ]
 }
 

@@ -190,7 +190,7 @@ fn bar_states(language: Language) -> [(&'static str, Model); 4] {
 
 /// Returns the page with all devices, from none to ten of them, also with a message and a step
 /// back, and the page that stands for it without devices.
-fn desk_states(language: Language) -> [(&'static str, Model); 8] {
+fn desk_states(language: Language) -> Vec<(&'static str, Model)> {
     let desk = |state, msgs: Vec<Msg>| {
         let found = Msg::DevicesChanged(devices_in(state));
         let msgs = [found].into_iter().chain(steps_in(state)).chain(msgs);
@@ -201,14 +201,17 @@ fn desk_states(language: Language) -> [(&'static str, Model); 8] {
         Msg::ApplySetting(mouse().key, Setting::Dpi(Dpi::new(400).unwrap())),
         Msg::SaveFailed(SaveFailure::NoLocation),
     ];
+    let g_hub = vec![Msg::VendorAppsRunning(vec![VendorApp::LogitechGHub])];
     let main = |msg| model(Page::Main, language, [msg]);
-    [
+    vec![
         ("no-device", main(Msg::DevicesChanged(Vec::new()))),
         ("searching", main(Msg::SearchingDevices)),
         ("desk-no-device", desk(SampleState::NoDevices, Vec::new())),
         ("desk-one", in_bar(BarSample::One)),
+        ("desk-two", in_bar(BarSample::Two)),
         ("desk-several", desk(SampleState::Several, changed)),
         ("desk-four", in_bar(BarSample::Four)),
+        ("desk-six", desk(SampleState::Bar(BarSample::Six), g_hub)),
         ("desk-ten", in_bar(BarSample::Ten)),
         ("desk-all-states", in_bar(BarSample::AllStates)),
     ]

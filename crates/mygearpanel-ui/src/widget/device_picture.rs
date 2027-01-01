@@ -1,8 +1,9 @@
 //! The outline of a kind of device.
 
-use crate::canvas::{Canvas, Stroke, TextMeasure};
+use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Point, Rect, Size};
+use crate::path::{Placing, Step};
 use crate::theme::{Color, Theme};
 
 /// What a [`DevicePicture`] shows.
@@ -97,11 +98,78 @@ impl<Msg> From<DevicePicture> for Element<Msg> {
     }
 }
 
+/// Size of a [`PlugPicture`], in DIPs.
+const PLUG: Size = Size::new(192.0, 90.0);
+
+/// The cable of a [`PlugPicture`]: there and back again beside itself, as an outline that turns
+/// back on one point gets a long tip there.
+const CABLE: [Step; 6] = [
+    Step::Move(0.0, 69.75),
+    Step::Curve([60.0, 69.75, 50.0, 29.75, 110.0, 29.75]),
+    Step::Line(140.0, 29.75),
+    Step::Line(140.0, 30.25),
+    Step::Line(110.0, 30.25),
+    Step::Curve([50.0, 30.25, 60.0, 70.25, 0.0, 70.25]),
+];
+
+/// A plug on its cable: a large drawing for the place where a device is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlugPicture;
+
+impl Draw for PlugPicture {
+    fn measure(&self, _available: Size, _text: &mut dyn TextMeasure, _theme: &Theme) -> Size {
+        PLUG
+    }
+
+    fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
+        let middle = rect.center();
+        let origin = Point::new(middle.x - PLUG.width / 2.0, middle.y - PLUG.height / 2.0);
+        let at = |x: f32, y: f32| Point::new(origin.x + x, origin.y + y);
+        let stroke = Stroke::solid(theme.colors.text_muted, 2.0 * theme.metrics.picture_line);
+        let placing = Placing {
+            origin,
+            scale: 1.0,
+            mirrored: false,
+        };
+        canvas.path(&CABLE, placing, None, Some(stroke));
+        let plug = Rect::from_origin_size(at(140.0, 16.0), Size::new(34.0, 28.0));
+        canvas.fill_rect(plug, 4.0, Fill::Solid(theme.colors.drawing_raised));
+        canvas.stroke_rect(plug, 4.0, stroke);
+        for y in [23.0, 37.0] {
+            canvas.line(at(174.0, y), at(192.0, y), stroke);
+        }
+    }
+}
+
+impl<Msg> From<PlugPicture> for Element<Msg> {
+    fn from(picture: PlugPicture) -> Self {
+        Self::leaf(picture)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::widget::test_support::{measure, message_at, render};
+
+    #[test]
+    fn plug_picture_lies_in_the_middle_of_its_place() {
+        let element: Element<()> = PlugPicture.into();
+        let place = Size::new(PLUG.width + 100.0, PLUG.height);
+
+        let (_, canvas) = render(element, place, None);
+
+        let prongs: Vec<f32> = canvas
+            .calls()
+            .iter()
+            .filter_map(|call| match call {
+                DrawCall::Line { to, .. } => Some(to.x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(prongs, [PLUG.width + 50.0; 2]);
+    }
 
     const KINDS: [PictureKind; 3] = [
         PictureKind::Mouse,

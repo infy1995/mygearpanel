@@ -210,8 +210,8 @@ pub(crate) fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlPro
 }
 
 /// Returns the messages above the options of the selected device, above all devices or above
-/// the group that no device was found, each as `place` puts it there. What concerns one device
-/// of the list is said on its page alone; the line of the device with its state tells of it.
+/// what the page without a device says, each as `place` puts it there. A failure of a
+/// device of the list is said on its page alone; the line of the device with its state tells of it.
 pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> Vec<Element<Msg>> {
     let strings = model.strings();
     let apps = vendor_app_texts(model).into_iter();

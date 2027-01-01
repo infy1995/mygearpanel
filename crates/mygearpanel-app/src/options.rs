@@ -353,7 +353,7 @@ mod tests {
                  keyboard-backup-differs, keyboard-backup-left-out, keyboard-backup-same, \
                  keyboard-backup-not-compared, keyboard-backup-restoring, \
                  keyboard-backup-restored, keyboard-backup-failed, \
-                 bar-1, bar-4, bar-10, bar-all-states)".to_owned())
+                 bar-1, bar-2, bar-4, bar-6, bar-10, bar-all-states)".to_owned())
         );
     }
 

@@ -14,8 +14,8 @@ pub(crate) const PL: Strings = Strings {
     bar_offline: "Rozłączone",
     bar_wireless: "Radio",
     microphone_is_muted: "Mikrofon wyciszony",
-    no_devices: "Nie znaleziono obsługiwanych urządzeń.",
-    no_devices_hint: "Podłącz obsługiwaną mysz, klawiaturę lub słuchawki – pojawią się tutaj.",
+    connect_device: "Podłącz urządzenie",
+    no_devices_hint: "Obsługiwana mysz, klawiatura lub słuchawki pojawią się tutaj same.",
     supported_devices: "Obsługiwane urządzenia",
     about: "O programie",
     about_description: "Jedna lekka aplikacja do ustawień myszy, klawiatury i słuchawek, \

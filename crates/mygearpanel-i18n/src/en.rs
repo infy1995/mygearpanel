@@ -14,8 +14,8 @@ pub(crate) const EN: Strings = Strings {
     bar_offline: "Offline",
     bar_wireless: "Wireless",
     microphone_is_muted: "Microphone muted",
-    no_devices: "No supported devices found.",
-    no_devices_hint: "Plug in a supported mouse, keyboard or headset; it shows up here.",
+    connect_device: "Connect a device",
+    no_devices_hint: "A supported mouse, keyboard or headset shows up here by itself.",
     supported_devices: "Supported devices",
     about: "About",
     about_description: "One lightweight app for the settings of your mouse, keyboard and \

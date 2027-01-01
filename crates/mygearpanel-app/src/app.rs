@@ -14,13 +14,14 @@ use mygearpanel_core::{
     ScrollGuard, Setting, SettingKind, SleepTime, StoredColor, StoredEffect, StoredLight,
 };
 use mygearpanel_i18n::{Language, Strings};
+use mygearpanel_ui::canvas::TextAlign;
 use mygearpanel_ui::shell::{
     MenuItem, SessionState, ShellState, TaskbarWidget, TrayLine, WidgetId,
 };
 use mygearpanel_ui::widget::{
-    BarState, BarTone, BatteryBadge, Button, Card, Choices, DeviceLine, DevicePicture, Group,
-    Groups, Icon, IconTone, Label, MapPick, NavItem, PageHead, Picking, PictureKind, ProgressBar,
-    Sidebar, Switch, is_low,
+    BarState, BarTone, BatteryBadge, Button, Choices, DeviceLine, DevicePicture, Group, Groups,
+    Label, MapPick, NavItem, PageHead, Picking, PictureKind, PlugPicture, ProgressBar, Sidebar,
+    Switch, is_low,
 };
 use mygearpanel_ui::{Align, Element, Glyph, Length, RawKey, Size, Space, TextRole};
 
@@ -3521,14 +3522,14 @@ pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
 
 /// Returns the page that says that there is no device.
 fn no_devices_page(model: &Model) -> Element<Msg> {
-    let mut cards = device_page::banners(model, Element::from);
-    cards.push(empty_devices_card(model));
-    let sections = Element::column(cards).spacing(Space::M);
-    // 24 below the card.
+    let mut parts = device_page::banners(model, Element::from);
+    parts.push(empty_devices(model));
+    let sections = Element::column(parts)
+        .spacing(Space::M)
+        .height(Length::Fill);
     let page = scrolled(model, sections)
         .spacing(Space::L)
-        .padding(Space::Xxl, Space::None)
-        .content_width(|theme| theme.metrics.content_max_width)
+        .padding(Space::M, Space::None)
         .under_head(PageHead::new(model.strings().desk).into());
     beside_bar(model, page)
 }
@@ -3642,37 +3643,34 @@ fn settings_page(model: &Model) -> Element<Msg> {
     beside_bar(model, page).on_escape(Msg::ShowPage(model.page_before_settings))
 }
 
-fn empty_devices_card(model: &Model) -> Element<Msg> {
+/// Returns what the page without a device says: a plug, what to do and the list of devices,
+/// or that the search runs. Both take the same place, so nothing moves when the search ends.
+fn empty_devices(model: &Model) -> Element<Msg> {
     let strings = model.strings();
-    let (glyph, lines) = if model.searching {
-        (
-            Glyph::REFRESH,
-            vec![Label::new(strings.searching_devices).into()],
-        )
-    } else {
-        (
-            Glyph::DEVICES,
-            vec![
-                Label::new(strings.no_devices).into(),
-                Label::new(strings.no_devices_hint)
-                    .role(TextRole::Muted)
-                    .into(),
-                // In a row, so the button keeps the width of its label.
-                Element::row(vec![
-                    Button::secondary(strings.supported_devices)
-                        .on_click(Msg::OpenLink(Link::SupportedDevices))
-                        .into(),
-                ]),
-            ],
-        )
+    let line = |text: &str, role| Label::new(text).role(role).align(TextAlign::Center);
+    let block = |title, rest: Vec<Element<Msg>>| {
+        let top = [PlugPicture.into(), line(title, TextRole::PageTitle).into()];
+        Element::column(top.into_iter().chain(rest).collect())
+            .spacing(Space::S)
+            .align(Align::Center)
     };
-    let text = Element::column(lines).spacing(Space::S).width(Length::Fill);
-    let content = Element::row(vec![
-        Icon::new(glyph).large().tone(IconTone::Muted).into(),
-        text,
-    ])
-    .spacing(Space::L);
-    Card::new().child(content).into()
+    let found = || {
+        let hint = line(strings.no_devices_hint, TextRole::Muted);
+        let list = Button::secondary(strings.supported_devices)
+            .on_click(Msg::OpenLink(Link::SupportedDevices));
+        let rest = Element::column(vec![hint.into(), list.into()])
+            .spacing(Space::L)
+            .align(Align::Center);
+        block(strings.connect_device, vec![rest])
+    };
+    let content = if model.searching {
+        block(strings.searching_devices, Vec::new()).room_for(vec![found()])
+    } else {
+        found()
+    };
+    Element::column(vec![Element::spacer(), content, Element::spacer()])
+        .align(Align::Center)
+        .height(Length::Fill)
 }
 
 /// Returns the group that checks for updates and installs them.
@@ -3996,7 +3994,7 @@ mod tests {
         update(&mut model, Msg::ShowPage(Page::Settings));
         let settings = texts(&model);
         for (texts, expected) in [
-            (&main, strings.no_devices),
+            (&main, strings.connect_device),
             (&main, strings.settings),
             (&settings, strings.settings),
             (&settings, strings.check_again),
@@ -4141,10 +4139,7 @@ mod tests {
     fn view_without_devices_shows_empty_state() {
         let texts = texts(&Model::default());
 
-        assert!(
-            texts.contains(&"No supported devices found.".to_owned()),
-            "{texts:?}"
-        );
+        assert!(texts.contains(&"Connect a device".to_owned()), "{texts:?}");
     }
 
     #[test]
@@ -4166,7 +4161,7 @@ mod tests {
         let items = [strings.mouse, "046d:c547", strings.headset, "046d:c547"];
         let items = [&[strings.desk], &items[..], &[strings.settings]].concat();
         assert_eq!(texts[..6], items);
-        assert!(!texts.contains(&"No supported devices found.".to_owned()));
+        assert!(!texts.contains(&strings.connect_device.to_owned()));
     }
 
     #[test]
@@ -5607,7 +5602,7 @@ mod tests {
     }
 
     #[test]
-    fn view_while_searching_shows_searching_not_no_devices() {
+    fn view_while_searching_shows_searching_not_what_to_connect() {
         let mut model = Model::default();
 
         update(&mut model, Msg::SearchingDevices);
@@ -5618,7 +5613,10 @@ mod tests {
             texts.contains(&strings.searching_devices.to_owned()),
             "{texts:?}"
         );
-        assert!(!texts.contains(&strings.no_devices.to_owned()), "{texts:?}");
+        assert!(
+            !texts.contains(&strings.connect_device.to_owned()),
+            "{texts:?}"
+        );
     }
 
     /// Returns a model with the first sample device of `sample`, changed by `change`.
@@ -6837,7 +6835,7 @@ mod tests {
             "{rendered:?}"
         );
         assert!(
-            !rendered.contains(&strings.no_devices.to_owned()),
+            !rendered.contains(&strings.connect_device.to_owned()),
             "{rendered:?}"
         );
         assert!(

@@ -484,6 +484,12 @@ fn title_of_the_desk_stands_where_the_name_of_a_device_does() {
     app.worker(Msg::SelectDevice(1));
 
     assert_eq!(on_desk, title_at(&app));
+
+    let mut empty = app_on_desk(Vec::new());
+    empty
+        .program
+        .resize(Size::new(2560.0, 1360.0), &mut empty.canvas);
+    assert_eq!(on_desk, title_at(&empty), "the page without devices");
 }
 
 #[test]
@@ -579,6 +585,57 @@ fn smaller_window_keeps_a_control_that_is_being_used() {
 
     let slider = controls(&app, 0)[0];
     assert!(app.has_focus(slider));
+}
+
+/// Returns where `text` is painted in the window.
+fn place_of(app: &TestApp, text: &str) -> Option<Rect> {
+    let calls = painted_in(app, app.program.root()).into_iter();
+    let mut places = calls.filter_map(|call| match call {
+        DrawCall::Text {
+            text: shown, rect, ..
+        } if shown == text => Some(rect),
+        _ => None,
+    });
+    places.next()
+}
+
+/// Returns the paths that are painted in the window: the plug, on a page without a device.
+fn paths(app: &TestApp) -> Vec<DrawCall> {
+    let calls = painted_in(app, app.program.root()).into_iter();
+    let paths = calls.filter(|call| matches!(call, DrawCall::Path { .. }));
+    paths.collect()
+}
+
+#[test]
+fn search_that_finds_nothing_says_to_connect_one_and_moves_nothing() {
+    for (page, size) in [
+        (Page::Main, LARGEST_WINDOW),
+        (Page::Home, app::WINDOW_MIN_SIZE),
+    ] {
+        let mut app = TestApp::new(Vec::new());
+        app.program.resize(size, &mut app.canvas);
+        app.worker(Msg::ShowPage(page));
+        let strings = app.strings();
+        app.worker(Msg::SearchingDevices);
+        let searching = place_of(&app, strings.searching_devices).expect("the search");
+        let plug = paths(&app);
+        for missing in [strings.connect_device, strings.supported_devices] {
+            assert_eq!(place_of(&app, missing), None);
+        }
+
+        app.worker(Msg::DevicesChanged(Vec::new()));
+
+        let title = place_of(&app, strings.connect_device).expect("what to do");
+        assert_eq!(paths(&app), plug);
+        assert_eq!(plug.len(), 1);
+        assert_eq!(title.y, searching.y);
+        assert!(title.y > size.height / 3.0, "{title:?}");
+        assert!((title.center().x - searching.center().x).abs() < 1.0);
+        let hint = place_of(&app, strings.no_devices_hint).expect("the hint");
+        assert!((hint.center().x - title.center().x).abs() < 1.0);
+        assert_eq!(place_of(&app, strings.searching_devices), None);
+        assert!(place_of(&app, strings.supported_devices).is_some());
+    }
 }
 
 #[test]

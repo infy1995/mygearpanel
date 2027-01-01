@@ -64,7 +64,7 @@ pub use color_field::{ColorField, Picking};
 pub use color_strip::ColorStrip;
 pub use color_swatch::ColorSwatch;
 pub use device_line::DeviceLine;
-pub use device_picture::{DevicePicture, PictureKind};
+pub use device_picture::{DevicePicture, PictureKind, PlugPicture};
 pub use drawing_button::DrawingButton;
 pub use equalizer::Equalizer;
 pub use gradient_bar::{BarChange, GradientBar, GradientStop};

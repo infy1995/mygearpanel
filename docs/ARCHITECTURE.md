@@ -69,7 +69,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
     `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DeviceLine`, `DevicePicture`, `DrawingButton`, `GradientBar`, `Group`, `Groups`, `HexField`, `Icon`, `KeyCaps`,
-    `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PageHead`, `PairScene`, `PartMap`, `ProgressBar`,
+    `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PageHead`, `PairScene`, `PartMap`, `PlugPicture`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
     mouse (`Element::follow_pointer`, the readout of `LevelChart`) is painted anew
@@ -203,7 +203,9 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `device_page::still_drawing`); `device_page::notice` says why the settings cannot be changed;
     its message then stands in place of the tab's own. A wireless keyboard or mouse or a headset
     that does not answer says it in the head (`device_page::silence`).
-    `home_page.rs` is the page with all devices; while it is open the worker is told
+    `home_page.rs` is the page with all devices (`Page::Home`). It opens when the first search
+    ends with several devices and no page was chosen, and when the device whose page is open
+    leaves several others; no other arrival changes the page. While it is open the worker is told
     `Shown::Window`, so nothing is asked more often for it.
     `device_tab.rs` (the tab "Device", the same for every device), `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
@@ -241,7 +243,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     `-draft`, `-left`, `-full`, `-too-long`, `-no-room`, `-saving`, `-failed`, `-away`, `-missing`,
     `-missing-unknown`, `-unreadable`, `-foreign`, `-foreign-ask`, `-unfinished`,
     `-unfinished-ask`, `-finishing`, `-unfinished-removal` or `-unclear`;
-    `bar-1`, `bar-4`, `bar-10`, `bar-all-states`;
+    `bar-1`, `bar-2`, `bar-4`, `bar-6`, `bar-10`, `bar-all-states`;
     `--tab <number>` picks the tab, `--size 880x520` and
     `--scale 125` give the page another size and scale; a large size makes the content
     larger, as in a window).

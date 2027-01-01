@@ -146,16 +146,15 @@ fn page_begins_right_below_the_head() {
         let page = regions.last().expect("the settings scroll");
         assert_eq!(page.children()[0].rect().y, HEAD + 4.0, "{state:?}");
     }
-    // One tab has no row, and neither has a page without devices.
+    // One tab has no row.
     let k100 = devices_in(SampleState::Several).remove(1);
     let one_tab = TestApp::new(vec![k100]);
     assert!(!one_tab.can_send(&Msg::SelectTab(0)));
     assert_eq!(first_surface(&one_tab).y, HEAD);
-    assert_eq!(first_surface(&TestApp::new(Vec::new())).y, HEAD);
 }
 
 #[test]
-fn head_and_card_begin_and_end_in_line_on_a_page_without_a_device() {
+fn head_and_content_begin_and_end_in_line_on_a_page_without_a_device() {
     let mut scrolling = [0, 0];
     let has_device = |model: &Model| model.page == Page::Main && !model.devices.is_empty();
     for state in states(Language::Polish) {
@@ -354,7 +353,8 @@ fn page_without_devices_has_a_head_and_the_messages_below_it() {
 
     assert_eq!(title(&app), [strings.desk]);
     let dismiss = sender(&app, &Msg::DismissProblem);
-    assert!(HEAD < dismiss.y && dismiss.bottom() < first_surface(&app).y);
+    let list = sender(&app, &Msg::OpenLink(Link::SupportedDevices));
+    assert!(HEAD < dismiss.y && dismiss.bottom() < list.y);
 
     app.worker(Msg::ShowPage(Page::Settings));
     assert_eq!(title(&app), [strings.settings]);
