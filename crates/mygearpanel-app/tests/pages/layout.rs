@@ -357,6 +357,19 @@ fn describe_rect(rect: Rect) -> String {
     )
 }
 
+/// Returns what `check` returns for each of [`WINDOWS`], checked on a thread of its own.
+fn per_window<T: Send>(check: impl Fn(Size) -> T + Sync) -> Vec<T> {
+    let check = &check;
+    std::thread::scope(|scope| {
+        let threads = WINDOWS.map(|window| scope.spawn(move || check(window)));
+        let results = threads.into_iter().map(|thread| {
+            let result = thread.join();
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        results.collect()
+    })
+}
+
 /// Returns `model` as the app shows it in a window of size `window`.
 pub(crate) fn shown(model: &Model, window: Size) -> Program<Model, Msg> {
     let update = |model: &mut Model, msg| {
@@ -653,24 +666,35 @@ fn bar_is_roomy_tight_or_scrolls_as_the_height_of_the_window_allows() {
 fn every_state_fits_in_every_language_and_window_size() {
     let mut problems = Vec::new();
     let mut seen = vec![false; KNOWN.len()];
-    for language in Language::ALL {
-        for state in states(language) {
-            for window in WINDOWS {
-                let program = shown(&state.model, window);
-                for finding in check(program.root(), window, program.theme()) {
-                    let known = KNOWN
-                        .iter()
-                        .position(|(name, rule, _)| *name == state.name && *rule == finding.rule);
-                    if let Some(index) = known {
-                        seen[index] = true;
-                        continue;
-                    }
-                    problems.push(format!(
-                        "{}, {language:?}, {}x{}: {:?}: {}",
-                        state.name, window.width, window.height, finding.rule, finding.what
-                    ));
+    let states: Vec<_> = Language::ALL
+        .into_iter()
+        .flat_map(|language| states(language).into_iter().map(move |it| (language, it)))
+        .collect();
+    let checked = per_window(|window| {
+        let mut problems = Vec::new();
+        let mut seen = vec![false; KNOWN.len()];
+        for (language, state) in &states {
+            let program = shown(&state.model, window);
+            for finding in check(program.root(), window, program.theme()) {
+                let known = KNOWN
+                    .iter()
+                    .position(|(name, rule, _)| *name == state.name && *rule == finding.rule);
+                if let Some(index) = known {
+                    seen[index] = true;
+                    continue;
                 }
+                problems.push(format!(
+                    "{}, {language:?}, {}x{}: {:?}: {}",
+                    state.name, window.width, window.height, finding.rule, finding.what
+                ));
             }
+        }
+        (problems, seen)
+    });
+    for (found, found_seen) in checked {
+        problems.extend(found);
+        for (all, one) in seen.iter_mut().zip(found_seen) {
+            *all |= one;
         }
     }
     for ((name, rule, reason), seen) in KNOWN.iter().zip(seen) {
@@ -808,9 +832,16 @@ fn troughs(element: &Element<Msg>, room: Rect, theme: &Theme, found: &mut (usize
     }
 }
 
-/// Returns the pages with every sample device, on each of its tabs.
+/// Returns the pages with every sample device, on each of its tabs. A page that looks
+/// like an earlier one is left out: a device has fewer than `TABS` tabs, and selecting
+/// a missing one changes nothing.
 pub fn sample_pages(language: Language) -> Vec<(String, Model)> {
-    let mut pages = Vec::new();
+    let mut pages: Vec<(String, Model)> = Vec::new();
+    let mut add = |name: String, model: Model| {
+        if pages.iter().all(|(_, seen)| *seen != model) {
+            pages.push((name, model));
+        }
+    };
     for state in SampleState::ALL {
         for tab in 0..TABS {
             let mut model = Model::new(Page::Main, language, Vec::new(), Preferences::default());
@@ -823,9 +854,9 @@ pub fn sample_pages(language: Language) -> Vec<(String, Model)> {
                 // No state shows what a press of the wheel does.
                 let mut pressing = model.clone();
                 app::update(&mut pressing, Msg::Keys(KeysMsg::ShowPressing(true)));
-                pages.push((format!("{} pressing, tab {tab}", state.name()), pressing));
+                add(format!("{} pressing, tab {tab}", state.name()), pressing);
             }
-            pages.push((format!("{} tab {tab}", state.name()), model));
+            add(format!("{} tab {tab}", state.name()), model);
         }
     }
     pages
@@ -897,51 +928,69 @@ fn check_finds_one_choice_in_two_troughs() {
 
 #[test]
 fn joined_choices_take_one_line_inside_their_card_in_every_language_and_window_size() {
-    let theme = Theme::dark();
+    let pages: Vec<_> = Language::ALL
+        .into_iter()
+        .flat_map(|language| {
+            let named = states(language)
+                .into_iter()
+                .map(|state| (state.name.to_owned(), state.model));
+            let all = named.chain(sample_pages(language));
+            all.map(move |(name, model)| (language, name, model))
+        })
+        .collect();
+    let checked = per_window(|window| {
+        let theme = Theme::dark();
+        let mut count = 0;
+        let mut skipped = 0;
+        // How often the presets and the times of a headset took two lines.
+        let mut narrow = [0, 0];
+        let mut problems = std::collections::BTreeMap::new();
+        for (language, name, model) in &pages {
+            let program = shown(model, window);
+            let mut found = (0, Vec::new());
+            // A page scrolls down, so only the sides of the window bound it.
+            let room = Rect::new(0.0, 0.0, window.width, f32::INFINITY);
+            troughs(program.root(), room, &theme, &mut found);
+            count += found.0;
+            for problem in found.1 {
+                // The gallery shows one that wraps.
+                if name == "gallery" && problem.ends_with(WRAPPED) {
+                    skipped += 1;
+                    continue;
+                }
+                // Beside the drawing of a headset the options of a narrow window are 444
+                // wide. The names of its presets with an own one among them, and six times
+                // until it switches off, have no shorter form that still tells them apart.
+                let strings = language.strings();
+                let may_wrap = [strings.preset_custom, strings.auto_shut_off_never]
+                    .iter()
+                    .position(|value| problem.contains(&format!("{value:?}")));
+                if let Some(which) = may_wrap
+                    && window.width < 1000.0
+                    && problem.ends_with(WRAPPED)
+                {
+                    narrow[which] += 1;
+                    continue;
+                }
+                let place = format!("{name}, {}x{}", window.width, window.height);
+                let values = problem.split(" at (").next().unwrap_or_default().to_owned();
+                problems
+                    .entry((format!("{language:?}"), values))
+                    .or_insert(format!("{place}: {problem}"));
+            }
+        }
+        (count, skipped, narrow, problems)
+    });
     let mut count = 0;
     let mut skipped = 0;
-    // How often the presets and the times of a headset took two lines.
     let mut narrow = [0, 0];
     let mut problems = std::collections::BTreeMap::new();
-    for language in Language::ALL {
-        let named = states(language)
-            .into_iter()
-            .map(|state| (state.name.to_owned(), state.model));
-        for (name, model) in named.chain(sample_pages(language)) {
-            for window in WINDOWS {
-                let program = shown(&model, window);
-                let mut found = (0, Vec::new());
-                // A page scrolls down, so only the sides of the window bound it.
-                let room = Rect::new(0.0, 0.0, window.width, f32::INFINITY);
-                troughs(program.root(), room, &theme, &mut found);
-                count += found.0;
-                for problem in found.1 {
-                    // The gallery shows one that wraps.
-                    if name == "gallery" && problem.ends_with(WRAPPED) {
-                        skipped += 1;
-                        continue;
-                    }
-                    // Beside the drawing of a headset the options of a narrow window are 444
-                    // wide. The names of its presets with an own one among them, and six times
-                    // until it switches off, have no shorter form that still tells them apart.
-                    let strings = language.strings();
-                    let may_wrap = [strings.preset_custom, strings.auto_shut_off_never]
-                        .iter()
-                        .position(|value| problem.contains(&format!("{value:?}")));
-                    if let Some(which) = may_wrap
-                        && window.width < 1000.0
-                        && problem.ends_with(WRAPPED)
-                    {
-                        narrow[which] += 1;
-                        continue;
-                    }
-                    let place = format!("{name}, {}x{}", window.width, window.height);
-                    let values = problem.split(" at (").next().unwrap_or_default().to_owned();
-                    problems
-                        .entry((format!("{language:?}"), values))
-                        .or_insert(format!("{place}: {problem}"));
-                }
-            }
+    for (found, found_skipped, found_narrow, found_problems) in checked {
+        count += found;
+        skipped += found_skipped;
+        narrow = [narrow[0] + found_narrow[0], narrow[1] + found_narrow[1]];
+        for (key, place) in found_problems {
+            problems.entry(key).or_insert(place);
         }
     }
 
