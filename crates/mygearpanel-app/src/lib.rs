@@ -28,6 +28,7 @@
 //! - [`profiles`]: the profiles of a keyboard that MyGearPanel controls,
 //! - [`sample`]: sample devices in named states, for screenshots and tests,
 //! - [`selection`]: the parts picked on the drawing of a keyboard,
+//! - [`setting_undo`]: the step back after the last change of a simple setting,
 //! - [`settings_store`]: the settings remembered for each device,
 //! - [`simulated`]: simulated mice for the device worker, driven by typed
 //!   commands,
@@ -108,6 +109,7 @@ mod scan_codes;
 mod search;
 pub mod selection;
 mod setting_rows;
+pub mod setting_undo;
 pub mod settings_store;
 mod shortcut_list;
 pub mod simulated;

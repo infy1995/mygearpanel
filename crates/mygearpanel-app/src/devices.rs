@@ -4325,6 +4325,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::app::{Effect, Model, update};
     use crate::control::{ControlChange, WHEEL_GATHER, WheelAction};
     use crate::effects::{EdgeLight, EffectKind, LightEffect};
     use crate::indicators::{Indicator, Indicators};
@@ -5367,6 +5368,44 @@ mod tests {
         let view = harness.last_view().unwrap();
         assert_eq!(view.connection, Some(Connection::Wireless));
         assert_eq!(view.battery, Some(Battery::new(80, false).unwrap()));
+    }
+
+    #[test]
+    fn undo_is_remembered_for_the_next_connect() {
+        let dir = TempDir::new("undo");
+        let mut harness = Harness::new(&dir.file(), saved_store());
+        let (device, script) = ScriptedDevice::boxed(Connection::Wireless, &factory_values());
+        harness.will_find(vec![device]);
+        harness.worker.start(harness.start);
+        let mut model = Model::default();
+        // Lets the worker do what the page asks for, and the page hear of it.
+        let mut ask = |harness: &mut Harness, ms, msg| {
+            for told in harness.take_messages() {
+                update(&mut model, told);
+            }
+            let Effect::ApplySetting(KEY, setting) = update(&mut model, msg) else {
+                panic!("nothing is asked for");
+            };
+            harness.apply(setting);
+            harness.turn_at(Duration::from_millis(ms));
+        };
+
+        let low = Setting::LiftOff(LiftOff::Low);
+        ask(&mut harness, 10, Msg::ApplySetting(KEY, low));
+        ask(&mut harness, 20, Msg::UndoSetting(KEY));
+        let events = [DeviceEvent::Disconnected, DeviceEvent::Connected];
+        for (event, ms) in events.into_iter().zip([30, 40]) {
+            let mut script = script.lock().unwrap();
+            script.applied.clear();
+            script.events.extend([Ok(Some(event))]);
+            drop(script);
+            harness.turn_at(Duration::from_millis(ms));
+        }
+
+        let high = Setting::LiftOff(LiftOff::High);
+        assert!(applied(&script).contains(&high));
+        assert!(!applied(&script).contains(&low));
+        assert_eq!(harness.saved(SettingKind::LiftOff, None), Some(high));
     }
 
     #[test]

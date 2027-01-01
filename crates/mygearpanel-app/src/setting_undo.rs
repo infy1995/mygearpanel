@@ -1,0 +1,570 @@
+//! The step back after the last change of a simple setting: a slider, a number, a switch or
+//! a choice.
+//!
+//! Only the value before the change is kept. Whether it can come back now is asked when the
+//! page is built (`undoable`), so a device that sleeps needs no care here. The colors of
+//! keys have a history of their own ([`selection`](crate::selection)).
+
+use mygearpanel_core::{Dpi, HeadsetSettingKind, ScrollGuard, Setting, SettingKind};
+
+use crate::app::{Model, asked_of_headset};
+use crate::devices::{DeviceFailure, DeviceView};
+use crate::mouse_page;
+use crate::settings_store::DeviceKey;
+
+/// The last change of a setting that can be taken back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingUndo {
+    /// The device that was changed.
+    device: DeviceKey,
+    /// The value that was shown before the first change in a row of this setting.
+    before: Setting,
+}
+
+/// Returns the value that `view` can get back with one step, if there is one now: its settings
+/// can be changed, and it shows another value than before the last change.
+pub(crate) fn undoable(model: &Model, view: &DeviceView) -> Option<Setting> {
+    let SettingUndo { device, before } = model.setting_undo?;
+    if device != view.key || !view.can_change() {
+        return None;
+    }
+    let now = shown(model, view, before.kind())?;
+    (now != before).then_some(before)
+}
+
+/// Keeps what `device` shows now, before it is asked for `setting`. More changes of the same
+/// setting keep the value from before the first one, until one of them brings it back.
+pub(crate) fn note_change(model: &mut Model, device: DeviceKey, setting: Setting) {
+    let kind = setting.kind();
+    let setting = match setting {
+        Setting::DpiXy { x, y } => sensitivity(x, y),
+        _ => setting,
+    };
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == device);
+    let before = view
+        .filter(|_| has_undo(kind))
+        .and_then(|view| shown(model, view, kind));
+    match model.setting_undo {
+        Some(undo) if undo.device == device && is_same(undo.before.kind(), kind) => {
+            if undo.before == setting {
+                model.setting_undo = None;
+            }
+        }
+        // A click on the chosen value.
+        _ if before == Some(setting) => {}
+        _ => model.setting_undo = before.map(|before| SettingUndo { device, before }),
+    }
+}
+
+/// Forgets the step back if its setting is the one of `failure`.
+pub(crate) fn forget_failed(model: &mut Model, failure: DeviceFailure) {
+    model.setting_undo.take_if(|undo| {
+        let failed = failure.setting;
+        undo.device == failure.device && failed.is_some_and(|it| is_same(it, undo.before.kind()))
+    });
+}
+
+/// Tells whether a change of the setting `kind` can be taken back. Lights and equalizers are
+/// more than one value, a new polling rate can restart the device, and the microphone is
+/// muted on the headset.
+const fn has_undo(kind: SettingKind) -> bool {
+    use HeadsetSettingKind as Kind;
+
+    match kind {
+        SettingKind::Dpi
+        | SettingKind::DpiXy
+        | SettingKind::LiftOff
+        | SettingKind::Surface
+        | SettingKind::Switches
+        | SettingKind::ScrollGuard
+        | SettingKind::Sleep
+        | SettingKind::Debounce => true,
+        SettingKind::PollingRate
+        | SettingKind::Lighting
+        | SettingKind::Brightness
+        | SettingKind::StoredLight => false,
+        SettingKind::Headset(kind) => match kind {
+            Kind::AutoShutOff
+            | Kind::WakeOnMotion
+            | Kind::MicSensitivity
+            | Kind::MicMonitoring
+            | Kind::NoiseGate
+            | Kind::NoiseGateLevel
+            | Kind::HearingBoost
+            | Kind::HearingBoostMode
+            | Kind::HearingBoostLevel
+            | Kind::NoiseCancellation
+            | Kind::NoiseCancellationBalance
+            | Kind::Wheel
+            | Kind::Button
+            | Kind::HubLight(_)
+            | Kind::VolumeLimiter
+            | Kind::MuteLedBrightness
+            | Kind::BluetoothOnPowerUp
+            | Kind::BluetoothCallAttenuation => true,
+            Kind::MicMuted | Kind::GamePreset | Kind::MicPreset | Kind::EqualizerBand(..) => false,
+        },
+    }
+}
+
+/// Tells whether `one` and `other` are the same setting: one sensitivity for both axes and one
+/// for each are.
+fn is_same(one: SettingKind, other: SettingKind) -> bool {
+    let is_dpi = |kind| matches!(kind, SettingKind::Dpi | SettingKind::DpiXy);
+    one == other || (is_dpi(one) && is_dpi(other))
+}
+
+/// Returns the value of the setting `kind` that the page of `view` shows: the one asked for and
+/// not answered yet, else the reported one.
+fn shown(model: &Model, view: &DeviceView, kind: SettingKind) -> Option<Setting> {
+    asked(model, view.key, kind).or_else(|| reported(view, kind))
+}
+
+/// Returns the value of the setting `kind` asked of `device` that waits for its answer.
+fn asked(model: &Model, device: DeviceKey, kind: SettingKind) -> Option<Setting> {
+    fn of<T: Copy>(pending: &[(DeviceKey, T)], device: DeviceKey) -> Option<T> {
+        let mut pending = pending.iter();
+        let found = pending.find(|(key, _)| *key == device);
+        found.map(|&(_, value)| value)
+    }
+    match kind {
+        SettingKind::Dpi | SettingKind::DpiXy => {
+            let mut pending = model.pending_dpi.iter();
+            let found = pending.find(|(key, ..)| *key == device);
+            found.map(|&(_, x, y)| sensitivity(x, y))
+        }
+        SettingKind::ScrollGuard => {
+            of(&model.pending_scroll_guard, device).map(Setting::ScrollGuard)
+        }
+        SettingKind::Sleep => of(&model.pending_sleep, device).map(Setting::Sleep),
+        SettingKind::Debounce => of(&model.pending_debounce, device).map(Setting::Debounce),
+        SettingKind::Headset(_) => {
+            let pending = asked_of_headset(model, device).into_iter();
+            pending.map(Setting::Headset).find(|it| it.kind() == kind)
+        }
+        _ => None,
+    }
+}
+
+/// Returns the value of the setting `kind` that `view` has, as its page shows it.
+fn reported(view: &DeviceView, kind: SettingKind) -> Option<Setting> {
+    match kind {
+        SettingKind::Dpi | SettingKind::DpiXy => {
+            mouse_page::dpi_xy(view).map(|(x, y)| sensitivity(x, y))
+        }
+        // The mouse cannot tell it, so without a saved one it is shown off.
+        SettingKind::ScrollGuard => Some(Setting::ScrollGuard(
+            mouse_page::scroll_guard(view).unwrap_or(ScrollGuard::OFF),
+        )),
+        _ => view.settings.iter().copied().find(|it| it.kind() == kind),
+    }
+}
+
+/// Returns the setting for the sensitivities `x` and `y`.
+fn sensitivity(x: Dpi, y: Dpi) -> Setting {
+    if x == y {
+        Setting::Dpi(x)
+    } else {
+        Setting::DpiXy { x, y }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mygearpanel_core::{
+        Band, Brightness, Dpi, Equalizer, Gain, GamePreset, HeadsetSetting, Level, LiftOff,
+        Lighting, MicPreset, PollingRate, ScrollGuard, SleepTime, StoredLight, SurfaceMode,
+    };
+
+    use super::*;
+    use crate::app::{DpiAxis, Effect, Msg, Page, update};
+    use crate::devices::{FailedAction, FailureReason};
+    use crate::profiles::ProfileMsg;
+    use crate::sample::{SampleState, devices_in, sample_mouse};
+
+    fn model_with(devices: Vec<DeviceView>) -> Model {
+        let mut model = Model::default();
+        update(&mut model, Msg::DevicesChanged(devices));
+        model
+    }
+
+    fn dpi(value: u32) -> Dpi {
+        Dpi::new(value).unwrap()
+    }
+
+    fn monitoring(percent: u8) -> Setting {
+        Setting::Headset(HeadsetSetting::MicMonitoring(Level::new(percent).unwrap()))
+    }
+
+    /// Returns `view` after it took `setting`.
+    fn with(mut view: DeviceView, setting: Setting) -> DeviceView {
+        let (x, y) = match setting {
+            Setting::Dpi(dpi) => (dpi, dpi),
+            Setting::DpiXy { x, y } => (x, y),
+            _ => {
+                view.settings.retain(|it| it.kind() != setting.kind());
+                view.settings.push(setting);
+                return view;
+            }
+        };
+        let is_dpi = |it: &Setting| matches!(it, Setting::Dpi(_) | Setting::DpiXy { .. });
+        view.settings.retain(|it| !is_dpi(it));
+        view.settings
+            .extend([Setting::Dpi(x), Setting::DpiXy { x, y }]);
+        view
+    }
+
+    /// Lets the first device of `model` report that it took `setting`.
+    fn take(model: &mut Model, setting: Setting) {
+        let view = with(model.device_views[0].clone(), setting);
+        let key = view.key;
+        update(model, Msg::DevicesChanged(vec![view]));
+        update(model, Msg::SettingTaken(key, setting));
+    }
+
+    /// Changes the first device of `model`, which takes the value.
+    fn change(model: &mut Model, setting: Setting) {
+        let key = model.device_views[0].key;
+        update(model, Msg::ApplySetting(key, setting));
+        take(model, setting);
+    }
+
+    fn set_dpi(model: &mut Model, axis: DpiAxis, value: u32) {
+        let key = model.device_views[0].key;
+        update(model, Msg::SetDpi(key, axis, value));
+    }
+
+    /// Returns what the first device of `model` can get back.
+    fn offered(model: &Model) -> Option<Setting> {
+        undoable(model, &model.device_views[0])
+    }
+
+    fn undo(model: &mut Model) -> Effect {
+        let key = model.device_views[0].key;
+        update(model, Msg::UndoSetting(key))
+    }
+
+    fn refused(model: &Model, kind: SettingKind) -> Msg {
+        Msg::ApplyFailed(DeviceFailure {
+            device: model.device_views[0].key,
+            action: FailedAction::Apply,
+            setting: Some(kind),
+            reason: FailureReason::TimedOut,
+        })
+    }
+
+    #[test]
+    fn dpi_changed_twice_goes_back_to_the_first() {
+        let mut model = model_with(vec![sample_mouse()]);
+        let key = model.device_views[0].key;
+        set_dpi(&mut model, DpiAxis::Both, 800);
+        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        take(&mut model, Setting::Dpi(dpi(800)));
+        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        set_dpi(&mut model, DpiAxis::Both, 3200);
+        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        take(&mut model, Setting::Dpi(dpi(3200)));
+
+        let effect = undo(&mut model);
+
+        let first = Setting::Dpi(dpi(1600));
+        assert_eq!(effect, Effect::ApplySetting(key, first));
+        assert_eq!(model.pending_dpi, [(key, dpi(1600), dpi(1600))]);
+        take(&mut model, first);
+        assert_eq!(offered(&model), None);
+        assert_eq!(undo(&mut model), Effect::None, "there is one step");
+    }
+
+    #[test]
+    fn undo_while_the_change_waits_sends_the_old_value_last() {
+        let mut model = model_with(vec![sample_mouse()]);
+        let key = model.device_views[0].key;
+        set_dpi(&mut model, DpiAxis::Both, 800);
+
+        let effect = undo(&mut model);
+
+        let first = Setting::Dpi(dpi(1600));
+        assert_eq!(effect, Effect::ApplySetting(key, first));
+        // The change that waited is answered first.
+        take(&mut model, Setting::Dpi(dpi(800)));
+        assert_eq!(model.pending_dpi, [(key, dpi(1600), dpi(1600))]);
+        assert_eq!(offered(&model), None);
+        take(&mut model, first);
+        assert_eq!(offered(&model), None);
+    }
+
+    #[test]
+    fn value_set_back_by_hand_ends_the_step() {
+        let mut model = model_with(vec![sample_mouse()]);
+        // Both axes at once, then one axis that makes them equal again.
+        for (axis, value) in [
+            (DpiAxis::Both, 800),
+            (DpiAxis::Both, 1600),
+            (DpiAxis::X, 800),
+            (DpiAxis::X, 1600),
+        ] {
+            set_dpi(&mut model, axis, value);
+        }
+        take(&mut model, Setting::Dpi(dpi(1600)));
+
+        // Changed on the mouse itself.
+        take(&mut model, Setting::Dpi(dpi(3200)));
+        assert_eq!(offered(&model), None);
+
+        set_dpi(&mut model, DpiAxis::Both, 400);
+        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(3200))));
+    }
+
+    #[test]
+    fn different_axes_come_back_as_both() {
+        let axes = Setting::DpiXy {
+            x: dpi(1600),
+            y: dpi(800),
+        };
+        let mut model = model_with(vec![with(sample_mouse(), axes)]);
+        let key = model.device_views[0].key;
+        set_dpi(&mut model, DpiAxis::X, 400);
+        let other = Setting::DpiXy {
+            x: dpi(400),
+            y: dpi(800),
+        };
+        take(&mut model, other);
+        // One slider for both axes is a change of the same setting.
+        update(&mut model, Msg::SetSeparateXy(key, false));
+        take(&mut model, Setting::Dpi(dpi(400)));
+
+        assert_eq!(undo(&mut model), Effect::ApplySetting(key, axes));
+
+        let equal = Setting::Dpi(dpi(1600));
+        let mut model = model_with(vec![sample_mouse()]);
+        set_dpi(&mut model, DpiAxis::X, 400);
+        take(
+            &mut model,
+            Setting::DpiXy {
+                x: dpi(400),
+                y: dpi(1600),
+            },
+        );
+        assert_eq!(undo(&mut model), Effect::ApplySetting(key, equal));
+    }
+
+    #[test]
+    fn late_old_report_keeps_the_right_value() {
+        let mut model = model_with(vec![sample_mouse()]);
+        let before = model.device_views.clone();
+        set_dpi(&mut model, DpiAxis::Both, 800);
+        update(&mut model, Msg::DevicesChanged(before));
+        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        // The second change starts from what is shown, not from the old report.
+        set_dpi(&mut model, DpiAxis::Both, 3200);
+        take(&mut model, Setting::Dpi(dpi(800)));
+        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+        take(&mut model, Setting::Dpi(dpi(3200)));
+        assert_eq!(offered(&model), Some(Setting::Dpi(dpi(1600))));
+
+        // The same for a choice, which the page shows only once it is reported.
+        let mut model = model_with(vec![sample_mouse()]);
+        let surface = Setting::Surface;
+        change(&mut model, surface(SurfaceMode::Gaming));
+        assert_eq!(offered(&model), Some(surface(SurfaceMode::Auto)));
+        let key = model.device_views[0].key;
+        update(
+            &mut model,
+            Msg::ApplySetting(key, surface(SurfaceMode::Standard)),
+        );
+        assert_eq!(offered(&model), Some(surface(SurfaceMode::Auto)));
+        take(&mut model, surface(SurfaceMode::Standard));
+        assert_eq!(offered(&model), Some(surface(SurfaceMode::Auto)));
+    }
+
+    #[test]
+    fn another_setting_takes_the_step_and_a_click_on_the_chosen_value_does_not() {
+        let mut model = model_with(vec![sample_mouse()]);
+        change(&mut model, Setting::LiftOff(LiftOff::High));
+
+        change(&mut model, Setting::Surface(SurfaceMode::Auto));
+        assert_eq!(offered(&model), Some(Setting::LiftOff(LiftOff::Low)));
+        change(&mut model, Setting::Surface(SurfaceMode::Gaming));
+        assert_eq!(offered(&model), Some(Setting::Surface(SurfaceMode::Auto)));
+
+        // Nothing is known of what was there before.
+        let mut mouse = sample_mouse();
+        mouse.settings.clear();
+        let mut model = model_with(vec![mouse]);
+        change(&mut model, Setting::LiftOff(LiftOff::High));
+        assert_eq!(offered(&model), None);
+        // The filter is shown off until one is saved.
+        let guard = Setting::ScrollGuard(ScrollGuard::DEFAULT);
+        change(&mut model, guard);
+        assert_eq!(
+            offered(&model),
+            Some(Setting::ScrollGuard(ScrollGuard::OFF))
+        );
+    }
+
+    #[test]
+    fn refused_change_and_sleep_offer_no_undo() {
+        let mut model = model_with(vec![sample_mouse()]);
+        change(&mut model, Setting::LiftOff(LiftOff::High));
+        let other = refused(&model, SettingKind::Surface);
+        update(&mut model, other);
+        assert!(offered(&model).is_some(), "another setting failed");
+        let failed = refused(&model, SettingKind::LiftOff);
+        update(&mut model, failed);
+        assert_eq!(offered(&model), None);
+
+        for kind in [SettingKind::Dpi, SettingKind::DpiXy] {
+            let mut model = model_with(vec![sample_mouse()]);
+            set_dpi(&mut model, DpiAxis::Both, 800);
+            take(&mut model, Setting::Dpi(dpi(800)));
+            let failed = refused(&model, kind);
+            update(&mut model, failed);
+            assert_eq!(offered(&model), None, "{kind:?}");
+        }
+
+        // A refused step back leaves the new value, and nothing to take back.
+        let mut model = model_with(vec![sample_mouse()]);
+        set_dpi(&mut model, DpiAxis::Both, 800);
+        take(&mut model, Setting::Dpi(dpi(800)));
+        undo(&mut model);
+        let failed = refused(&model, SettingKind::Dpi);
+        update(&mut model, failed);
+        assert_eq!(model.pending_dpi, []);
+        assert_eq!(model.failures.len(), 1);
+        assert_eq!(offered(&model), None);
+    }
+
+    #[test]
+    fn undo_is_back_after_waking() {
+        let mut model = model_with(vec![sample_mouse()]);
+        change(&mut model, Setting::LiftOff(LiftOff::High));
+        let awake = model.device_views[0].clone();
+        let mut asleep = awake.clone();
+        asleep.connection = None;
+        let mut closed = awake.clone();
+        closed.takes_settings = false;
+
+        for away in [asleep, closed] {
+            update(&mut model, Msg::DevicesChanged(vec![away]));
+            assert_eq!(offered(&model), None);
+            assert_eq!(undo(&mut model), Effect::None);
+            update(&mut model, Msg::DevicesChanged(vec![awake.clone()]));
+            assert_eq!(offered(&model), Some(Setting::LiftOff(LiftOff::Low)));
+        }
+    }
+
+    #[test]
+    fn rounded_headset_level_can_be_undone() {
+        let headset = devices_in(SampleState::Headset).remove(0);
+        let mut model = model_with(vec![with(headset.clone(), monitoring(30))]);
+        update(&mut model, Msg::ApplySetting(headset.key, monitoring(55)));
+        update(
+            &mut model,
+            Msg::DevicesChanged(vec![with(headset.clone(), monitoring(60))]),
+        );
+        assert_eq!(offered(&model), Some(monitoring(30)));
+        update(&mut model, Msg::SettingTaken(headset.key, monitoring(55)));
+        assert_eq!(offered(&model), Some(monitoring(30)));
+
+        let effect = undo(&mut model);
+
+        assert_eq!(effect, Effect::ApplySetting(headset.key, monitoring(30)));
+        assert_eq!(asked_of_headset(&model, headset.key).len(), 1);
+    }
+
+    #[test]
+    fn other_tab_device_or_profile_ends_undo() {
+        let headset = devices_in(SampleState::Headset).remove(0);
+        for msg in [
+            Msg::SelectTab(1),
+            Msg::SelectDevice(1),
+            Msg::ShowPage(Page::Settings),
+        ] {
+            let mouse = with(sample_mouse(), Setting::LiftOff(LiftOff::Low));
+            let mut model = model_with(vec![mouse.clone(), headset.clone()]);
+            let high = Setting::LiftOff(LiftOff::High);
+            update(&mut model, Msg::ApplySetting(mouse.key, high));
+            let views = vec![with(mouse, high), headset.clone()];
+            update(&mut model, Msg::DevicesChanged(views));
+            assert!(offered(&model).is_some());
+            assert_eq!(undoable(&model, &model.device_views[1]), None);
+
+            update(&mut model, msg.clone());
+
+            assert_eq!(offered(&model), None, "{msg:?}");
+        }
+
+        let mut keyboard = devices_in(SampleState::KeyboardControlled).remove(0);
+        keyboard.supported.push(SettingKind::Sleep);
+        let key = keyboard.key;
+        let keyboard = with(keyboard, Setting::Sleep(SleepTime::DEFAULT));
+        let mut model = model_with(vec![keyboard]);
+        for msg in crate::sample::steps_in(SampleState::KeyboardControlled) {
+            update(&mut model, msg);
+        }
+        change(&mut model, Setting::Sleep(SleepTime::NEVER));
+        assert!(offered(&model).is_some());
+        update(&mut model, Msg::Profile(key, ProfileMsg::Add));
+        assert_eq!(offered(&model), None);
+    }
+
+    #[test]
+    fn click_that_changes_nothing_keeps_undo() {
+        let custom = Setting::Headset(HeadsetSetting::MicPreset(MicPreset::Custom));
+        let mut headset = devices_in(SampleState::Headset).remove(0);
+        headset.custom_curves = vec![Equalizer::Mic];
+        let key = headset.key;
+        let mut model = model_with(vec![with(with(headset, custom), monitoring(30))]);
+        change(&mut model, monitoring(60));
+
+        update(&mut model, Msg::SelectTab(0));
+        assert_eq!(offered(&model), Some(monitoring(30)));
+
+        let effect = update(&mut model, Msg::ApplySetting(key, custom));
+        assert!(matches!(effect, Effect::None));
+        assert_eq!(offered(&model), Some(monitoring(30)));
+    }
+
+    #[test]
+    fn lights_presets_and_bands_offer_no_undo() {
+        let light: StoredLight = "on wave 100 3 right rainbow".parse().unwrap();
+        let keyboard = [
+            Setting::Lighting(Lighting::Onboard),
+            Setting::Brightness(Brightness::new(40).unwrap()),
+            Setting::StoredLight(light),
+            Setting::PollingRate(PollingRate::Hz125),
+        ];
+        let band = |tenths| HeadsetSetting::EqualizerBand {
+            equalizer: Equalizer::Game,
+            band: Band::all().next().unwrap(),
+            gain: Gain::new(tenths).unwrap(),
+            frequency_hz: None,
+        };
+        let headset = [
+            HeadsetSetting::GamePreset(GamePreset::Bass),
+            HeadsetSetting::MicPreset(MicPreset::Flat),
+            band(20),
+            HeadsetSetting::MicMuted(true),
+        ];
+        let device = devices_in(SampleState::Headset).remove(0);
+        let before = [
+            Setting::Headset(HeadsetSetting::GamePreset(GamePreset::Signature)),
+            Setting::Headset(HeadsetSetting::MicPreset(MicPreset::Signature)),
+            Setting::Headset(band(0)),
+            Setting::Headset(HeadsetSetting::MicMuted(false)),
+            Setting::PollingRate(PollingRate::Hz1000),
+            Setting::Brightness(Brightness::FULL),
+        ];
+        for setting in keyboard.into_iter().chain(headset.map(Setting::Headset)) {
+            let device = before.into_iter().fold(device.clone(), with);
+            let mut model = model_with(vec![with(device, monitoring(30))]);
+            change(&mut model, monitoring(60));
+            assert!(offered(&model).is_some());
+
+            change(&mut model, setting);
+
+            assert_eq!(offered(&model), None, "{setting:?}");
+        }
+    }
+}
