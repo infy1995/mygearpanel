@@ -35,7 +35,7 @@ several devices at once; one device has its page (`Element::workbench`).
 | head | `device_page::head`: `PageHead`, at its end `undo_button` and `profile_menu::view` |
 | tabs | `device_page::view`; which: `tabs_of` and `tab_of` in `device_tabs.rs` |
 | banners | `device_page::banners` |
-| notice | `device_page::notice`, else the `notice` of the `TabContent` |
+| notice | `device_page::notice`, else `device_page::buttons_note`, else the `notice` of the `TabContent` |
 | drawing | the `drawing` of the `TabContent`; without one, the drawing of its kind (`device_page::still_drawing`): the still lights of a keyboard, or `mouse_page::drawing` and `headset_page::drawing` with the shapes of `drawings.rs` |
 | groups | `device_page::tab_content` calls the function of the tab, which returns a `TabContent` |
 
@@ -313,6 +313,7 @@ A page shows every state that its device can be in. None of them hides the page.
 | connected | everything works | - | `connected` |
 | not connected | keeps the last values, controls disabled, a notice says why in one line; a wireless keyboard or mouse or a headset says it in the head, with the whole reason behind its help button; a tab without groups, because nothing was read yet, shows the reason too | `notice` and `silence` in `device_page.rs` | `not-connected`, `keyboard-away`; `keyboard-asleep`, `headset-off` |
 | restarting | as not connected, but only the head and the bar say it | `connection_text` in `mouse_page.rs` | `keyboard-restarting` |
+| the buttons of a mouse have assignments in its memory that are not taken over | a note with "Dismiss" on every tab, until it is hidden or the app ends | `buttons_note` in `device_page.rs` | `mouse-buttons-left-out` |
 | no settings on this connection | values stay, controls disabled, a note says why | `DeviceView::can_change`, `notice` | `keyboard-light-bluetooth` |
 | the program of its vendor runs | a banner, on the page with all devices only if it may overwrite what is changed there; "In use" for a device that stores its settings itself and is away | `vendor_app_texts`, `is_in_use` in `app.rs` | `keyboard-in-use` |
 | a change failed | a banner with "Dismiss" on its page, "Error" in the bar | `device_page::banners` | `failure` |

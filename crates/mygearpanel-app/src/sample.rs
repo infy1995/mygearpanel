@@ -126,6 +126,8 @@ pub enum SampleState {
     Charging,
     /// The sample mouse that is not connected; it keeps its last 85 %.
     NotConnected,
+    /// The sample mouse after its settings were taken over from its memory, but not its buttons.
+    MouseButtonsLeftOut,
     /// A mouse, a keyboard and a headset.
     Several,
     /// The same devices after the headset did not take a value.
@@ -285,12 +287,13 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 120] = [
+    pub const ALL: [Self; 121] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
         Self::Charging,
         Self::NotConnected,
+        Self::MouseButtonsLeftOut,
         Self::Several,
         Self::Failure,
         Self::StartBlocked,
@@ -417,6 +420,7 @@ impl SampleState {
             Self::LowBattery => "low-battery",
             Self::Charging => "charging",
             Self::NotConnected => "not-connected",
+            Self::MouseButtonsLeftOut => "mouse-buttons-left-out",
             Self::Several => "several",
             Self::Failure => "failure",
             Self::StartBlocked => "start-blocked",
@@ -608,7 +612,7 @@ pub fn sample_devices() -> Vec<DeviceView> {
 pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
     let mut mouse = sample_mouse();
     match state {
-        SampleState::Connected | SampleState::StartBlocked => {}
+        SampleState::Connected | SampleState::MouseButtonsLeftOut | SampleState::StartBlocked => {}
         SampleState::NoDevices => return Vec::new(),
         SampleState::LowBattery => mouse.battery = Battery::new(15, false).ok(),
         SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
@@ -799,6 +803,7 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
         SampleState::KeyboardNowPlaying => now_playing_steps(),
         SampleState::KeyboardLights => lights_only_steps(),
         SampleState::StartBlocked => blocked_start_steps(),
+        SampleState::MouseButtonsLeftOut => vec![Msg::ButtonsLeftOut(sample_mouse().key, true)],
         SampleState::Failure => vec![failed_change()],
         SampleState::KeyboardInUse => vec![
             Msg::ChangeControl(keyboard().key, ControlChange::Enabled(true)),

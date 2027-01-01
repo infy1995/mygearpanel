@@ -1739,6 +1739,8 @@ pub struct Worker<E, S> {
     now_playing_scrolled: bool,
     /// Whether the desktop is locked or the computer asleep.
     session_state: SessionState,
+    /// The devices whose buttons were left out of what was taken over, until they are controlled.
+    buttons_left_out: BTreeSet<DeviceKey>,
     /// What the user sees of the app.
     shown: Shown,
     /// The devices that the user wants on the taskbar.
@@ -1838,6 +1840,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             now_playing_scroll: None,
             now_playing_scrolled: false,
             session_state: SessionState::Active,
+            buttons_left_out: BTreeSet::new(),
             shown: Shown::default(),
             on_taskbar: BTreeSet::new(),
             oled_in_view: None,
@@ -3110,6 +3113,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.store.set(key, setting, connection);
             }
         }
+        if own.left_out_buttons {
+            self.buttons_left_out.insert(key);
+        }
         if self.store.has_settings(key) {
             self.save_now();
         }
@@ -3136,6 +3142,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             // session that works counts.
             if self.slots[index].controlled.can.is_none() {
                 self.note_success(key, FailedAction::TakeControl, None);
+            }
+            if self.buttons_left_out.remove(&key) {
+                self.report(Msg::ButtonsLeftOut(key, true));
             }
             return true;
         };

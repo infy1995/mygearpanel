@@ -26,6 +26,11 @@ const WINDOW: Size = Size::new(1280.0, 6000.0);
 /// vendor for the Onionite, which has none; iCUE beside a connected device; Bluetooth for
 /// all but the Onionite; a restart of a device that does not store its polling rate.
 const NOTICES: &str = r#"
+note: Buttons use their factory functions. Your own are still stored in the mouse. [Dismiss]
+  PRO X SUPERLIGHT 2, Connected: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
+  PRO X SUPERLIGHT 2, Away: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
+  PRO X SUPERLIGHT 2, AppRuns: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
+  PRO X SUPERLIGHT 2, AppRunsAway: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
 note: Connect the cable or the receiver to change settings. What the keyboard has stored keeps working.
   ALU104 Onionite, Bluetooth: Lighting, Keys, Snap Tap, Device
 note: On Bluetooth the keyboard does not tell whether it charges. The chart shows a charge once the level has risen.
@@ -447,8 +452,10 @@ fn notice_says_the_same_in_every_situation_on_every_tab() {
 }
 
 #[test]
-fn battery_of_a_mouse_never_has_a_notice() {
-    let cases = cases();
+fn battery_of_a_mouse_adds_no_notice() {
+    let mut cases = cases();
+    // Its note is about the buttons and stands on every tab.
+    cases.retain(|case| case.sample != "mouse-buttons-left-out");
     let of_mice = cases
         .iter()
         .filter(|case| case.kind == DeviceKind::Mouse && case.tab == "Battery");

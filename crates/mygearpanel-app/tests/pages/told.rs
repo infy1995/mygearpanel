@@ -368,6 +368,23 @@ fn failure_is_urgent_news() {
 }
 
 #[test]
+fn note_about_the_buttons_is_calm_news_and_its_link_says_what_it_closes() {
+    let note = Language::English.strings().buttons_left_out;
+
+    let news = news_of("mouse-buttons-left-out");
+
+    let mut notes = news.iter().filter(|(_, _, text)| text == note);
+    assert_eq!(
+        notes.next().map(|news| news.1),
+        Some(Tone::Polite),
+        "{news:?}"
+    );
+    let page = page_of("mouse-buttons-left-out");
+    let link = format!("Dismiss: {note}");
+    assert!(names(&page).contains(&link.as_str()));
+}
+
+#[test]
 fn recording_is_news_but_its_keys_are_not() {
     let strings = Language::English.strings();
     let told = |state| {

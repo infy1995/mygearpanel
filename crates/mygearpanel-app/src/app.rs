@@ -221,6 +221,9 @@ pub struct Model {
     /// the list: a failure can be told after its device has left. At most one for each
     /// device seen in this run.
     pub names_of_left_devices: Vec<(DeviceKey, String)>,
+    /// The mice whose buttons had assignments in their memory that were not taken over, until
+    /// the user hides the note about it.
+    pub buttons_left_out: BTreeSet<DeviceKey>,
     /// A saved file that was damaged or unreadable at start, until the user
     /// hides the message.
     pub file_problem: Option<FileProblem>,
@@ -500,6 +503,9 @@ pub enum Msg {
     DismissProblem,
     /// Hides the message about the failure of this device.
     DismissFailure(DeviceKey),
+    /// The app controls this mouse now, and its buttons had assignments in its memory that were
+    /// not taken over (`true`), or the user hid the note about that (`false`).
+    ButtonsLeftOut(DeviceKey, bool),
     /// A saved file was damaged or could not be read at start.
     FileProblem(FileProblem),
     /// The user hid the message about a saved file.
@@ -861,6 +867,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
         Msg::DismissProblem => dismiss_problem(model),
         Msg::DismissFailure(device) => dismiss_failure(model, device),
+        Msg::ButtonsLeftOut(device, is_told) => buttons_left_out(model, device, is_told),
         Msg::FileProblem(problem) => show_file_problem(model, Some(problem)),
         Msg::DismissFileProblem => show_file_problem(model, None),
         Msg::SearchingDevices => searching_devices(model),
@@ -961,6 +968,15 @@ fn dismiss_failure(model: &mut Model, device: DeviceKey) -> Effect {
     model
         .failures
         .retain(|shown| shown.failure.device != device);
+    Effect::None
+}
+
+fn buttons_left_out(model: &mut Model, device: DeviceKey, is_told: bool) -> Effect {
+    if is_told {
+        model.buttons_left_out.insert(device);
+    } else {
+        model.buttons_left_out.remove(&device);
+    }
     Effect::None
 }
 

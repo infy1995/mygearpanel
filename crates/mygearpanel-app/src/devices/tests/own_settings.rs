@@ -348,3 +348,39 @@ fn old_settings_send_the_same_commands() {
         }
     }
 }
+
+#[test]
+fn buttons_that_are_left_out_are_told_once_control_is_taken() {
+    let told = |harness: &Harness| {
+        let messages = harness.take_messages().into_iter();
+        messages
+            .filter(|msg| *msg == Msg::ButtonsLeftOut(KEY, true))
+            .count()
+    };
+    let dir = TempDir::new("own-buttons");
+    let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+    let (lost, script) = mouse_with_memory(Connection::Wireless);
+    {
+        let mut script = script.lock().unwrap();
+        script.own[0].as_mut().unwrap().left_out_buttons = true;
+        script.take_control_errors.push_back(Error::Disconnected);
+    }
+    harness.will_find(vec![lost]);
+
+    harness.worker.start(harness.start);
+
+    // Its buttons still do what they did.
+    assert_eq!(told(&harness), 0);
+
+    let (device, script) = mouse_with_memory(Connection::Wireless);
+    harness.will_find(vec![device]);
+    harness.turn_at(Duration::from_secs(1));
+
+    assert_eq!(told(&harness), 1);
+
+    mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 2000);
+    mouse_reports(&mut harness, &script, DeviceEvent::Connected, 2010);
+
+    assert_eq!(script.lock().unwrap().take_control_calls.len(), 2);
+    assert_eq!(told(&harness), 0);
+}

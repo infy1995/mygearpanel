@@ -98,7 +98,8 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             let profiles = profiles_of(model, view);
             let control = profiles.as_ref().map(ControlProfiles::current);
             let left_alone = is_left_alone(model, view);
-            let why = notice(view, active, left_alone, strings);
+            let why =
+                notice(view, active, left_alone, strings).or_else(|| buttons_note(model, view));
             let mut content = tab_content(model, view, control, active);
             // Nothing was read of it yet, and an empty panel would look broken.
             if content.groups.is_empty()
@@ -357,6 +358,15 @@ fn notice(
         },
         DeviceKind::Headset => None,
     }
+}
+
+/// Returns the note that the assignments of the buttons of the mouse `view` are in its memory
+/// alone, until the user hides it.
+fn buttons_note(model: &Model, view: &DeviceView) -> Option<Banner<Msg>> {
+    let strings = model.strings();
+    let dismiss = Msg::ButtonsLeftOut(view.key, false);
+    let is_shown = model.buttons_left_out.contains(&view.key);
+    is_shown.then(|| Banner::note(strings.buttons_left_out).action(strings.dismiss, dismiss))
 }
 
 /// Returns why the keyboard `view`, which is away, is, unless the head says it.
