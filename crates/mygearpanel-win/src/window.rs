@@ -13,7 +13,8 @@ use mygearpanel_ui::program::{HINT_DELAY, SMOOTH_PICTURE};
 use mygearpanel_ui::shell::{SessionState, ShellState, WidgetId, tray_needed, tray_tooltip};
 use mygearpanel_ui::theme::Color;
 use mygearpanel_ui::{
-    Cursor, DoubleClick, Element, HeldKey, InputEvent, Key, Point, Program, Proxy, Size, Theme,
+    Cursor, DoubleClick, Element, HeldKey, InputEvent, Key, Point, Program, Proxy, Size,
+    TextMeasure, Theme,
 };
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -70,7 +71,7 @@ use crate::taskbar::{
     TaskbarWidgets, WM_APP_WIDGET, WidgetAction, is_taskbar_created, process_of, taskbar_created,
 };
 use crate::taskbar_watch::{Settling, TaskbarWatch, WM_APP_TASKBAR_CHANGED};
-use crate::told::{self, Told};
+use crate::told::{self, Changes, Told, WM_APP_ACT, WM_APP_TELL, WM_APP_TOLD};
 use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
 use crate::user_input::is_num_lock_on;
 
@@ -83,7 +84,8 @@ const WM_APP_WAKE: u32 = WM_APP + 1;
 /// Posted by [`Shell::show_window`] to show the window once no message is
 /// being handled, so the size messages of a restore reach the layout.
 /// (`WM_APP + 2` is the tray icon's message, `WM_APP + 5` the taskbar
-/// widgets', `WM_APP + 7` the taskbar watch's.)
+/// widgets', `WM_APP + 7` the taskbar watch's,
+/// `WM_APP + 8` to `+ 10` those of [`crate::told`].)
 const WM_APP_SHOW: u32 = WM_APP + 3;
 /// Posted by [`Shell::hide_window`], so a show and a hide asked for in one
 /// update keep their order.
@@ -130,6 +132,8 @@ const HINT_TIMER: usize = 12;
 const REPAINT_TIMER: usize = 13;
 /// The timer that ends that a page takes every key. It runs only meanwhile and fires once.
 const RAW_KEYS_TIMER: usize = 14;
+/// Remembers a [`WM_APP_TOLD`] that came while the window was busy.
+const MISSED_TOLD_TIMER: usize = 15;
 
 /// "The mouse left the window" (winuser.h); defined here to avoid enabling
 /// a whole API area of the `windows` crate for one constant.
@@ -1238,6 +1242,21 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 self.read_proxy(hwnd);
                 Some(LRESULT(0))
             }
+            _ => self.handle_question(hwnd, msg),
+        }
+    }
+
+    /// Handles the messages of the providers in [`crate::told`].
+    fn handle_question(&mut self, hwnd: HWND, msg: u32) -> Option<LRESULT> {
+        match msg {
+            WM_APP_TELL => {
+                told::describe(&self.program, self.content_dpi);
+                Some(LRESULT(1))
+            }
+            WM_APP_ACT => {
+                self.act(hwnd);
+                Some(LRESULT(0))
+            }
             _ => None,
         }
     }
@@ -1252,6 +1271,19 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             self.told = Told::new(hwnd).ok();
         }
         self.told.is_some()
+    }
+
+    /// Looks, after a message, whether the page may have news for a program that reads it.
+    fn follow_page(&mut self) {
+        if let Some(told) = &mut self.told {
+            told.follow(self.focused, self.program.revision());
+        }
+    }
+
+    /// Returns what there is to tell by itself, see [`Told::changes`].
+    fn changes(&mut self, is_heard: bool) -> Option<Changes> {
+        let told = self.told.as_mut()?;
+        told.changes(&self.program, self.content_dpi, is_heard)
     }
 
     /// Returns how many pixels one DIP of the content is.
@@ -1274,7 +1306,6 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
     }
 
     fn input(&mut self, hwnd: HWND, event: InputEvent) {
-        let now = Instant::now();
         // Whether something goes down or begins to move now for a moment, which counts from
         // now, not from the last picture, and may need the next one sooner than the timer
         // that runs.
@@ -1284,21 +1315,49 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             InputEvent::Held(HeldKey::Down(key)) => self.program.shows_key(key),
             _ => false,
         };
+        let started = self.started;
+        let is_press = matches!(event, InputEvent::PointerPressed(_));
+        let double_click = is_press.then(|| self.double_click());
+        self.use_page(hwnd, is_timed, |program, text| {
+            if let Some(double_click) = double_click {
+                program.catch_up(started.elapsed());
+                program.set_double_click(double_click);
+            }
+            program.handle(event, text)
+        });
+        self.set_cursor();
+    }
+
+    /// Does what the programs that read the page asked for.
+    fn act(&mut self, hwnd: HWND) {
+        for (node, act) in told::take_asks() {
+            if self.hooks.closed.get() {
+                return;
+            }
+            self.use_page(hwnd, true, |program, text| program.act(node, act, text));
+        }
+    }
+
+    /// Lets `work` use the page, which returns whether to paint it again. `is_timed` tells
+    /// that something may go down or begin to move with it.
+    fn use_page(
+        &mut self,
+        hwnd: HWND,
+        is_timed: bool,
+        work: impl FnOnce(&mut Program<Model, Msg>, &mut dyn TextMeasure) -> bool,
+    ) {
+        let now = Instant::now();
         if is_timed {
             self.move_on(hwnd);
             self.program.set_animations(shows_animations());
         }
-        // What the event sets in motion counts from now.
+        // What it sets in motion counts from now.
         let is_first =
             self.picture_since.is_none() && self.moved_at.is_none() && is_on_screen(hwnd);
         if is_first {
             self.moved_at = Some(now);
         }
-        if let InputEvent::PointerPressed(_) = event {
-            self.program.catch_up(self.started.elapsed());
-            self.program.set_double_click(self.double_click());
-        }
-        if self.program.handle(event, self.painter.text()) {
+        if work(&mut self.program, self.painter.text()) {
             invalidate(hwnd);
         } else if is_first {
             // No paint follows.
@@ -1307,7 +1366,6 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
         // A click or a key may have sent a message.
         self.follow_raw_keys(hwnd);
         self.update_shell_if_updated();
-        self.set_cursor();
     }
 
     /// Asks Windows for `WM_MOUSELEAVE` once the mouse leaves the window.
@@ -1830,6 +1888,7 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
             // The window is gone: no later message may reach the state.
             // SAFETY: `hwnd` is still valid during WM_NCDESTROY.
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
+            told::forget(hwnd);
         }
         // Zero: another program refused, and the session goes on.
         WM_ENDSESSION if wparam.0 != 0 => {
@@ -1850,19 +1909,28 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
         // SAFETY: `run_app` stored this pointer to a live, boxed state and
         // clears it before the state is dropped (see `run_app`).
         let state = unsafe { &*state };
+        if told::is_question(msg, lparam) {
+            // A busy window answers only if it was asked before. Windows may call the window
+            // again before it has the answer, so nothing is borrowed for it here.
+            let mut free = state.try_borrow_mut();
+            let can_answer = free.as_mut().map_or(true, |state| state.can_answer(hwnd));
+            drop(free);
+            if can_answer && let Some(result) = told::answer(hwnd, wparam, lparam) {
+                return result;
+            }
+        }
         // A message sent while another one is being handled (e.g. WM_SIZE
         // during SetWindowPos) finds the state borrowed and gets the
         // default handling.
+        if msg == WM_APP_TOLD || (msg == WM_TIMER && wparam.0 == MISSED_TOLD_TIMER) {
+            tell_changes(hwnd, state);
+            return LRESULT(0);
+        }
         match state.try_borrow_mut() {
             Ok(mut state) => {
-                if told::is_question(msg, lparam) {
-                    let can_answer = state.can_answer(hwnd);
-                    // Windows may call the window again before it has the answer.
-                    drop(state);
-                    if can_answer {
-                        return told::answer(hwnd, wparam, lparam);
-                    }
-                } else if let Some(result) = state.handle(hwnd, msg, wparam, lparam) {
+                let result = state.handle(hwnd, msg, wparam, lparam);
+                state.follow_page();
+                if let Some(result) = result {
                     return result;
                 }
             }
@@ -1872,7 +1940,10 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
             // changed display and a lost keyboard focus once. The timer
             // repeats until the state is free.
             Err(_) => {
-                if let Some((timer, opposing)) = missed_session_timer(msg, wparam) {
+                if msg == WM_APP_ACT {
+                    // A click that comes late is worse than none.
+                    drop(told::take_asks());
+                } else if let Some((timer, opposing)) = missed_session_timer(msg, wparam) {
                     stop_timer(hwnd, opposing);
                     start_timer(hwnd, timer);
                 } else if let Some(timer) = missed_timer(msg) {
@@ -1883,6 +1954,32 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
     }
     // SAFETY: forwards the unchanged arguments Windows gave us.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// Tells the programs that listen what changed on the page, if the user works in the window.
+/// Nothing stays borrowed while Windows runs: it may call the window.
+fn tell_changes<Model, Msg: Clone>(hwnd: HWND, state: &RefCell<WindowState<Model, Msg>>) {
+    let Ok(mut free) = state.try_borrow_mut() else {
+        // It repeats until the state is free.
+        start_timer(hwnd, MISSED_TOLD_TIMER);
+        return;
+    };
+    stop_timer(hwnd, MISSED_TOLD_TIMER);
+    let is_in_front = free.focused;
+    let Some(told) = &mut free.told else {
+        return;
+    };
+    told.has_come();
+    drop(free);
+    if !is_in_front {
+        return;
+    }
+    let is_heard = told::is_heard();
+    let free = state.try_borrow_mut().ok();
+    let changes = free.and_then(|mut state| state.changes(is_heard));
+    if let Some(changes) = changes {
+        told::raise(&changes);
+    }
 }
 
 /// Returns the event for window message `msg` if it takes a mouse press
@@ -2000,24 +2097,41 @@ mod tests {
     use std::collections::HashSet;
     use std::sync::Once;
 
-    use mygearpanel_ui::widget::{Button, MapPart, PartMap};
-    use mygearpanel_ui::{Length, RawKey, RawKeyChange, Rect, ScanCode};
+    use mygearpanel_ui::tell::{Act, Tone};
+    use mygearpanel_ui::widget::{Button, MapPart, NumberField, PartMap, Slider, Tabs};
+    use mygearpanel_ui::{Length, RawKey, RawKeyChange, RecordingCanvas, Rect, ScanCode};
+    use windows::Win32::Foundation::{E_INVALIDARG, POINT};
     use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
-        GetUpdateRect, ReleaseDC, SelectObject, UpdateWindow,
+        ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetPixel, GetUpdateRect, ReleaseDC, SelectObject, UpdateWindow,
     };
-    use windows::Win32::UI::Accessibility::UIA_WindowControlTypeId;
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{
+        IInvokeProvider, IRawElementProviderFragment, IRawElementProviderSimple,
+        ISelectionItemProvider, IUIAutomationElement, IUIAutomationInvokePattern,
+        IUIAutomationRangeValuePattern, IUIAutomationSelectionItemPattern,
+        IUIAutomationSelectionPattern, IValueProvider, NavigateDirection_FirstChild,
+        NavigateDirection_LastChild, TreeScope_Descendants, UIA_E_ELEMENTNOTAVAILABLE,
+        UIA_E_ELEMENTNOTENABLED, UIA_InvokePatternId, UIA_IsOffscreenPropertyId,
+        UIA_NamePropertyId, UIA_RangeValuePatternId, UIA_SelectionItemPatternId,
+        UIA_SelectionPatternId, UIA_WindowControlTypeId, UiaRect,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_F4, VK_F10, VK_HOME, VK_LSHIFT, VK_MENU,
         VK_NUMLOCK, VK_RSHIFT, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WM_GETOBJECT,
-        WM_SYSCHAR, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetWindowRect, PM_REMOVE, PeekMessageW, SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE,
+        SW_SHOWNOACTIVATE, SendMessageW, WM_GETOBJECT, WM_NULL, WM_SYSCHAR, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
     };
+    use windows::core::{BSTR, HSTRING, Interface};
 
     use super::*;
-    use crate::told::tests::{Client, assert_asked_here, providers, pump_until};
+    use crate::told::tests::{
+        Client, alone, assert_asked_here, descriptions, has_page, providers, pump, pump_until,
+        root_provider,
+    };
 
     type TestState = Box<RefCell<WindowState<(), u8>>>;
 
@@ -2333,6 +2447,715 @@ mod tests {
         drop(state);
     }
 
+    /// A page with a button, whose name can change and which can go, tabs and a slider, in a
+    /// window that is not shown and has its [`Told`], as after a first question.
+    struct ToldPage {
+        hwnd: HWND,
+        state: TestState,
+        /// The name of the button; `None` while it is gone.
+        name: Rc<RefCell<Option<&'static str>>>,
+        /// The position of the slider.
+        level: Rc<Cell<usize>>,
+        clicks: Rc<Cell<u32>>,
+    }
+
+    impl ToldPage {
+        fn new() -> Self {
+            let (hwnd, state, _) = window_beside_the_screen();
+            let name = Rc::new(RefCell::new(Some("Open")));
+            let clicks = Rc::new(Cell::new(0));
+            let level = Rc::new(Cell::new(1));
+            let position = Rc::clone(&level);
+            let counted = Rc::clone(&clicks);
+            let shown = Rc::clone(&name);
+            let update = move |(): &mut (), msg| counted.set(counted.get() + u32::from(msg));
+            let view = move |(): &()| {
+                let button = |name: &str| {
+                    let button = Element::from(Button::primary(name).on_click(1));
+                    button.announced(Tone::Polite, Some(name.to_owned()))
+                };
+                let button = shown
+                    .borrow()
+                    .map(|name| Element::key(button(name), "open"));
+                let tabs = ["Keys", "Lights"].map(|name| (name.to_owned(), 0));
+                let tabs = Element::from(Tabs::new(tabs, 1)).key("tabs");
+                let level = Slider::new(position.get(), 5, |position| {
+                    10 * u8::try_from(position).unwrap()
+                });
+                let level = Element::from(level).told("Level").key("level");
+                Element::column(button.into_iter().chain([tabs, level]).collect())
+            };
+            let mut page = state.borrow_mut();
+            page.program = Program::new((), update, view, Theme::dark());
+            page.resize(hwnd);
+            assert!(page.can_answer(hwnd));
+            drop(page);
+            Self {
+                hwnd,
+                state,
+                name,
+                level,
+                clicks,
+            }
+        }
+
+        fn key(&self, key: Key) {
+            let mut state = self.state.borrow_mut();
+            let state = &mut *state;
+            state
+                .program
+                .handle(InputEvent::Key(key), state.painter.text());
+        }
+
+        /// Names the button anew, or takes it away.
+        fn rename(&self, state: &mut WindowState<(), u8>, name: Option<&'static str>) {
+            self.name.replace(name);
+            state.program.dispatch(0, state.painter.text());
+        }
+
+        /// Returns the provider of the button, asked as Windows does.
+        fn button(&self) -> IRawElementProviderFragment {
+            let root = root_provider(self.hwnd).unwrap();
+            // SAFETY: a provider of this thread.
+            unsafe { root.Navigate(NavigateDirection_FirstChild) }.unwrap()
+        }
+
+        /// Destroys the window, as `run_app` does at the end.
+        fn close(self) {
+            // SAFETY: the window belongs to this thread.
+            unsafe { DestroyWindow(self.hwnd) }.unwrap();
+            drop(self.state);
+        }
+    }
+
+    fn name_of(provider: &IRawElementProviderFragment) -> windows::core::Result<String> {
+        let provider: IRawElementProviderSimple = provider.cast()?;
+        // SAFETY: a provider of this thread.
+        let name = unsafe { provider.GetPropertyValue(UIA_NamePropertyId) }?;
+        Ok(String::from_utf16_lossy(&BSTR::try_from(&name)?))
+    }
+
+    fn invoke(provider: &IRawElementProviderFragment) -> windows::core::Result<()> {
+        let provider: IInvokeProvider = provider.cast()?;
+        // SAFETY: a provider of this thread.
+        unsafe { provider.Invoke() }
+    }
+
+    fn code_of<T>(result: windows::core::Result<T>) -> Option<u32> {
+        result.err().map(|err| err.code().0.cast_unsigned())
+    }
+
+    /// Lets `client` look for the element `name` and keep it.
+    fn hold(client: &Client, name: &'static str) {
+        client.run(move |found| {
+            let name = VARIANT::from(name);
+            // SAFETY: COM is initialised on the thread of the client.
+            let named = unsafe {
+                found
+                    .automation
+                    .CreatePropertyCondition(UIA_NamePropertyId, &name)
+            };
+            // SAFETY: as above.
+            let element = unsafe {
+                found
+                    .window
+                    .FindFirst(TreeScope_Descendants, &named.unwrap())
+            };
+            found.held = Some(element.unwrap());
+        });
+    }
+
+    /// Returns the name of what `client` [holds](hold).
+    fn held_name(client: &Client) -> windows::core::Result<String> {
+        client.run(|found| {
+            // SAFETY: plain query of a live element.
+            let name = unsafe { found.held.as_ref().unwrap().CurrentName() }?;
+            Ok(String::from_utf16_lossy(&name))
+        })
+    }
+
+    /// Lets `client` invoke what it [holds](hold).
+    fn invoke_held(client: &Client) -> windows::core::Result<()> {
+        client.run(|found| {
+            let held = found.held.as_ref().unwrap();
+            // SAFETY: plain query of a live element.
+            let invoke: IUIAutomationInvokePattern =
+                unsafe { held.GetCurrentPatternAs(UIA_InvokePatternId) }?;
+            // SAFETY: as above.
+            unsafe { invoke.Invoke() }
+        })
+    }
+
+    #[test]
+    fn client_finds_a_button_by_name_and_invokes_it() {
+        let page = ToldPage::new();
+        let client = Client::new(page.hwnd);
+
+        hold(&client, "Open");
+        let is_window = client.run(|found| {
+            // SAFETY: plain queries of live elements.
+            let window = unsafe { found.window.CurrentBoundingRectangle() }.unwrap();
+            // SAFETY: as above.
+            let hwnd = unsafe { found.window.CurrentNativeWindowHandle() }.unwrap();
+            let mut rect = RECT::default();
+            // SAFETY: `rect` is a valid place for the result.
+            unsafe { GetWindowRect(hwnd, &raw mut rect) }.unwrap();
+            window == rect
+        });
+        invoke_held(&client).unwrap();
+        pump_until(|| page.clicks.get() > 0);
+
+        assert!(is_window, "Windows tells where the window is");
+        assert_eq!(page.clicks.get(), 1);
+        assert_asked_here();
+        let _alone = client.leave();
+        page.close();
+    }
+
+    #[test]
+    fn client_walks_over_the_page_forth_and_back() {
+        let page = ToldPage::new();
+        let client = Client::new(page.hwnd);
+
+        let (names, is_same) = client.run(|found| {
+            // SAFETY: plain query.
+            let walker = unsafe { found.automation.RawViewWalker() }.unwrap();
+            let name = |element: &IUIAutomationElement| {
+                // SAFETY: plain query of a live element.
+                String::from_utf16_lossy(&unsafe { element.CurrentName() }.unwrap())
+            };
+            // The frame of the window comes before the page.
+            // SAFETY: plain queries of live elements.
+            let level = unsafe { walker.GetLastChildElement(&found.window) }.unwrap();
+            // SAFETY: as above.
+            let tabs = unsafe { walker.GetPreviousSiblingElement(&level) }.unwrap();
+            // SAFETY: as above.
+            let open = unsafe { walker.GetPreviousSiblingElement(&tabs) }.unwrap();
+            // SAFETY: as above.
+            let forth = unsafe { walker.GetNextSiblingElement(&open) }.unwrap();
+            // SAFETY: as above.
+            let parent = unsafe { walker.GetParentElement(&open) }.unwrap();
+            let is_same = [&tabs, &level].map(|other| {
+                // SAFETY: as above.
+                let is_same = unsafe { found.automation.CompareElements(&forth, other) };
+                is_same.unwrap().as_bool()
+            });
+            ([open, level, parent].map(|it| name(&it)), is_same)
+        });
+
+        assert_eq!(names, ["Open", "Level", "Test"]);
+        assert_eq!(is_same, [true, false]);
+        let _alone = client.leave();
+        page.close();
+    }
+
+    #[test]
+    fn client_moves_a_slider_within_its_range() {
+        let page = ToldPage::new();
+        let client = Client::new(page.hwnd);
+        hold(&client, "Level");
+
+        let (range, too_much) = client.run(|found| {
+            let held = found.held.as_ref().unwrap();
+            // SAFETY: plain query of a live element.
+            let level: IUIAutomationRangeValuePattern =
+                unsafe { held.GetCurrentPatternAs(UIA_RangeValuePatternId) }.unwrap();
+            // SAFETY: as above.
+            let value = unsafe { level.CurrentValue() }.unwrap();
+            // SAFETY: as above.
+            let max = unsafe { level.CurrentMaximum() }.unwrap();
+            // SAFETY: as above.
+            let too_much = unsafe { level.SetValue(max + 1.0) };
+            // SAFETY: as above.
+            unsafe { level.SetValue(max) }.unwrap();
+            ((value, max), too_much)
+        });
+        pump_until(|| page.clicks.get() > 0);
+
+        assert!(range.0 < range.1, "{range:?}");
+        assert_eq!(code_of(too_much), Some(E_INVALIDARG.0.cast_unsigned()));
+        assert_eq!(page.clicks.get(), 40, "the last of five positions");
+        let _alone = client.leave();
+        page.close();
+    }
+
+    #[test]
+    fn client_finds_the_chosen_tab_and_its_tabs() {
+        let page = ToldPage::new();
+        let client = Client::new(page.hwnd);
+        hold(&client, "Lights");
+
+        let is_same = client.run(|found| {
+            let held = found.held.as_ref().unwrap();
+            // SAFETY: plain query of a live element.
+            let tab: IUIAutomationSelectionItemPattern =
+                unsafe { held.GetCurrentPatternAs(UIA_SelectionItemPatternId) }.unwrap();
+            // SAFETY: as above.
+            let tabs = unsafe { tab.CurrentSelectionContainer() }.unwrap();
+            // SAFETY: as above.
+            let tabs: IUIAutomationSelectionPattern =
+                unsafe { tabs.GetCurrentPatternAs(UIA_SelectionPatternId) }.unwrap();
+            // SAFETY: as above.
+            let chosen = unsafe { tabs.GetCurrentSelection() }.unwrap();
+            // SAFETY: as above.
+            assert_eq!(unsafe { chosen.Length() }.unwrap(), 1);
+            // SAFETY: as above.
+            let chosen = unsafe { chosen.GetElement(0) }.unwrap();
+            // SAFETY: as above.
+            unsafe { found.automation.CompareElements(held, &chosen) }.unwrap()
+        });
+
+        assert!(is_same.as_bool());
+        let _alone = client.leave();
+        page.close();
+    }
+
+    #[test]
+    fn number_field_refuses_a_text_and_takes_its_own_value() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        let view = |(): &()| {
+            let field = NumberField::new(1600).digits(4).on_commit(|_| Some(1));
+            Element::from(field.unit("DPI")).told("Level").key("field")
+        };
+        page.state.borrow_mut().program =
+            Program::new((), |(): &mut (), _| (), view, Theme::dark());
+        page.state.borrow_mut().resize(page.hwnd);
+        let field: IValueProvider = page.button().cast().unwrap();
+        let set = |text: &str| {
+            let text = HSTRING::from(text);
+            // SAFETY: a provider of this thread; the text outlives the call.
+            code_of(unsafe { field.SetValue(&text) })
+        };
+
+        let refused = Some(E_INVALIDARG.0.cast_unsigned());
+        for text in ["abc", "", "12345", "12 DPI"] {
+            assert_eq!(set(text), refused, "{text}");
+        }
+        assert_eq!(set("1600 DPI"), None);
+        assert_eq!(set("800"), None);
+        let asks: Vec<_> = told::take_asks().map(|(_, act)| act).collect();
+        assert_eq!(asks, ["1600", "800"].map(|text| Act::Text(text.to_owned())));
+        drop(field);
+        page.close();
+    }
+
+    /// Shows `view` in `page` and returns what it sends. It is given the last of that, or `first`.
+    fn show_model(
+        page: &ToldPage,
+        first: u8,
+        view: impl Fn(u8) -> Element<u8> + 'static,
+    ) -> Rc<RefCell<Vec<u8>>> {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let (told, seen) = (Rc::clone(&sent), Rc::clone(&sent));
+        let update = move |(): &mut (), msg| told.borrow_mut().push(msg);
+        let view = move |(): &()| view(seen.borrow().last().copied().unwrap_or(first));
+        page.state.borrow_mut().program = Program::new((), update, view, Theme::dark());
+        page.state.borrow_mut().resize(page.hwnd);
+        sent
+    }
+
+    #[test]
+    fn last_selection_decides_also_for_what_was_chosen_at_first() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        let sent = show_model(&page, 0, |chosen| {
+            let tabs = [("Keys".to_owned(), 0), ("Lights".to_owned(), 1)];
+            Element::from(Tabs::new(tabs, usize::from(chosen))).key("tabs")
+        });
+        let tabs = page.button();
+        // SAFETY: a provider of this thread.
+        let keys = unsafe { tabs.Navigate(NavigateDirection_FirstChild) }.unwrap();
+        // SAFETY: as above.
+        let lights = unsafe { tabs.Navigate(NavigateDirection_LastChild) }.unwrap();
+        let [keys, lights] = [keys, lights].map(|tab| {
+            let tab: ISelectionItemProvider = tab.cast().unwrap();
+            tab
+        });
+        // SAFETY: a provider of this thread.
+        let select = |tab: &ISelectionItemProvider| unsafe { tab.Select() }.unwrap();
+
+        select(&keys);
+        send(page.hwnd, WM_APP_ACT);
+        assert_eq!(*sent.borrow(), [0; 0], "it is chosen");
+
+        select(&lights);
+        select(&keys);
+        send(page.hwnd, WM_APP_ACT);
+        assert_eq!(*sent.borrow(), [1, 0]);
+
+        drop((tabs, keys, lights));
+        page.close();
+    }
+
+    #[test]
+    fn own_value_of_a_field_takes_typed_digits_away_and_sends_nothing() {
+        let _alone = alone();
+        for own in ["70", "70 ms"] {
+            let page = ToldPage::new();
+            let sent = show_model(&page, 70, |value| {
+                let field = NumberField::new(value.into()).on_commit(|value| value.try_into().ok());
+                Element::from(field.unit("ms")).told("Sleep").key("field")
+            });
+            let field: IValueProvider = page.button().cast().unwrap();
+            let write = |text: &str| {
+                // SAFETY: a provider of this thread; the text outlives the call.
+                unsafe { field.SetValue(&HSTRING::from(text)) }.unwrap();
+            };
+            page.key(Key::Tab);
+            for digit in ['8', '0'] {
+                let mut state = page.state.borrow_mut();
+                let state = &mut *state;
+                let typed = InputEvent::Text(digit);
+                assert!(state.program.handle(typed, state.painter.text()));
+            }
+
+            write(own);
+            send(page.hwnd, WM_APP_ACT);
+            page.key(Key::Tab);
+            assert_eq!(*sent.borrow(), [0; 0], "{own}");
+
+            write("90");
+            write(own);
+            send(page.hwnd, WM_APP_ACT);
+            assert_eq!(*sent.borrow(), [90, 70], "{own}");
+            drop(field);
+            page.close();
+        }
+    }
+
+    #[test]
+    fn node_of_a_minimized_window_is_off_screen() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        let button: IRawElementProviderSimple = page.button().cast().unwrap();
+        let is_off_screen = || {
+            // SAFETY: a provider of this thread.
+            let value = unsafe { button.GetPropertyValue(UIA_IsOffscreenPropertyId) }.unwrap();
+            bool::try_from(&value).unwrap()
+        };
+        assert!(!is_off_screen());
+
+        // So it hears nothing of a new size, which Windows does not always tell anyway.
+        let busy = page.state.borrow_mut();
+        show_as(page.hwnd, SW_SHOWMINNOACTIVE);
+        drop(busy);
+        assert!(is_off_screen());
+
+        show_as(page.hwnd, SW_HIDE);
+        drop(button);
+        page.close();
+    }
+
+    #[test]
+    fn rect_is_in_screen_pixels_at_150_percent() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        page.state.borrow_mut().content_dpi = 144;
+        let rect = page.state.borrow().program.describe().nodes[0].rect;
+        let mut origin = POINT::default();
+        // SAFETY: `origin` is a valid place for the result.
+        assert!(unsafe { ClientToScreen(page.hwnd, &raw mut origin) }.as_bool());
+
+        // SAFETY: a provider of this thread.
+        let told = unsafe { page.button().BoundingRectangle() }.unwrap();
+
+        let pixels = |dips: f32| f64::from(dips) * 1.5;
+        let expected = UiaRect {
+            left: f64::from(origin.x) + pixels(rect.x),
+            top: f64::from(origin.y) + pixels(rect.y),
+            width: pixels(rect.width),
+            height: pixels(rect.height),
+        };
+        assert!(told.width > 0.0);
+        assert_eq!(told, expected);
+        page.close();
+    }
+
+    #[test]
+    fn gone_node_answers_not_available() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        let button = page.button();
+        assert_eq!(name_of(&button).unwrap(), "Open");
+
+        page.rename(&mut page.state.borrow_mut(), None);
+
+        assert_eq!(code_of(name_of(&button)), Some(UIA_E_ELEMENTNOTAVAILABLE));
+        assert_eq!(code_of(invoke(&button)), Some(UIA_E_ELEMENTNOTAVAILABLE));
+        drop(button);
+        page.close();
+    }
+
+    #[test]
+    fn busy_window_answers_from_the_last_page() {
+        let page = ToldPage::new();
+        let client = Client::new(page.hwnd);
+        hold(&client, "Open");
+
+        let mut busy = page.state.borrow_mut();
+        page.rename(&mut busy, Some("Close"));
+        assert_eq!(held_name(&client).unwrap(), "Open");
+        drop(busy);
+
+        assert_eq!(held_name(&client).unwrap(), "Close");
+        let _alone = client.leave();
+        page.close();
+    }
+
+    #[test]
+    fn busy_window_that_was_asked_before_answers_a_new_program() {
+        let page = ToldPage::new();
+        let busy = page.state.borrow_mut();
+        let client = Client::new(page.hwnd);
+
+        let (_, _, framework) = client.ask().unwrap();
+
+        assert_eq!(framework, "MyGearPanel");
+        drop(busy);
+        hold(&client, "Open");
+        let _alone = client.leave();
+        page.close();
+    }
+
+    #[test]
+    fn busy_window_refuses_a_click_and_does_none_later() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        let button = page.button();
+
+        let busy = page.state.borrow_mut();
+        assert_eq!(code_of(invoke(&button)), Some(UIA_E_ELEMENTNOTENABLED));
+        drop(busy);
+        // It was free when it was asked, but is busy when it comes to it.
+        invoke(&button).unwrap();
+        let busy = page.state.borrow_mut();
+        pump();
+        drop(busy);
+        pump();
+        assert_eq!(page.clicks.get(), 0);
+
+        invoke(&button).unwrap();
+        pump();
+        assert_eq!(page.clicks.get(), 1);
+        drop(button);
+        page.close();
+    }
+
+    #[test]
+    fn page_is_described_once_for_many_questions() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        let button = page.button();
+        for _ in 0..5 {
+            name_of(&button).unwrap();
+        }
+        assert_eq!(descriptions(), 1);
+
+        page.rename(&mut page.state.borrow_mut(), Some("Close"));
+        assert_eq!(name_of(&button).unwrap(), "Close");
+        assert_eq!(descriptions(), 2);
+        drop(button);
+        page.close();
+    }
+
+    #[test]
+    fn page_goes_with_the_last_provider() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        let [first, second] = [page.button(), page.button()];
+
+        drop(first);
+        assert!(has_page());
+        drop(second);
+
+        assert!(!has_page());
+        page.close();
+    }
+
+    #[test]
+    fn provider_of_an_earlier_window_finds_nothing_in_the_next() {
+        let _alone = alone();
+        let earlier = ToldPage::new();
+        let button = earlier.button();
+        earlier.close();
+        let next = ToldPage::new();
+        let other = next.button();
+
+        assert_eq!(code_of(name_of(&button)), Some(UIA_E_ELEMENTNOTAVAILABLE));
+        drop(button);
+
+        assert!(has_page(), "only its own provider keeps the page");
+        assert_eq!(name_of(&other).unwrap(), "Open");
+        drop(other);
+        next.close();
+    }
+
+    #[test]
+    fn page_is_gone_when_the_window_is_while_a_program_holds_a_node() {
+        let page = ToldPage::new();
+        let client = Client::new(page.hwnd);
+        hold(&client, "Open");
+        assert!(has_page());
+
+        // As `Shell::quit` does, from within an update.
+        let busy = page.state.borrow_mut();
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(page.hwnd) }.unwrap();
+        assert!(!has_page());
+        assert_eq!(code_of(held_name(&client)), Some(UIA_E_ELEMENTNOTAVAILABLE));
+        drop(busy);
+        drop(page.state);
+
+        assert!(held_name(&client).is_err());
+        let _alone = client.leave();
+    }
+
+    /// Returns how many [`WM_APP_TOLD`] wait for `hwnd`, and takes them.
+    fn take_told(hwnd: HWND) -> usize {
+        let mut msg = MSG::default();
+        // SAFETY: `msg` is a valid place for the next message.
+        let next = || unsafe {
+            PeekMessageW(
+                &raw mut msg,
+                Some(hwnd),
+                WM_APP_TOLD,
+                WM_APP_TOLD,
+                PM_REMOVE,
+            )
+        };
+        std::iter::repeat_with(next)
+            .take_while(|it| it.as_bool())
+            .count()
+    }
+
+    #[test]
+    fn window_behind_posts_nothing() {
+        let _alone = alone();
+        let page = ToldPage::new();
+
+        page.rename(&mut page.state.borrow_mut(), Some("Close"));
+        send(page.hwnd, WM_NULL);
+
+        assert_eq!(take_told(page.hwnd), 0);
+        // One that was posted before it went behind.
+        send(page.hwnd, WM_APP_TOLD);
+        assert_eq!(descriptions(), 0);
+        page.close();
+    }
+
+    #[test]
+    fn window_never_asked_posts_nothing() {
+        let (hwnd, state, _) = window_beside_the_screen();
+        state.borrow_mut().focused = true;
+
+        state
+            .borrow_mut()
+            .program
+            .dispatch(0, &mut RecordingCanvas::new());
+        send(hwnd, WM_NULL);
+
+        assert_eq!(take_told(hwnd), 0);
+        send(hwnd, WM_APP_TOLD);
+        assert_eq!(descriptions(), 0);
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
+
+    #[test]
+    fn window_in_front_posts_once_for_what_changed() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        page.state.borrow_mut().focused = true;
+
+        send(page.hwnd, WM_NULL);
+        page.rename(&mut page.state.borrow_mut(), Some("Close"));
+        send(page.hwnd, WM_NULL);
+        assert_eq!(take_told(page.hwnd), 1);
+
+        // Handled, it waits for the next change.
+        send(page.hwnd, WM_APP_TOLD);
+        send(page.hwnd, WM_NULL);
+        assert_eq!(take_told(page.hwnd), 0);
+        page.rename(&mut page.state.borrow_mut(), Some("Open"));
+        send(page.hwnd, WM_NULL);
+        assert_eq!(take_told(page.hwnd), 1);
+        page.close();
+    }
+
+    #[test]
+    fn busy_window_looks_for_news_once_it_is_free() {
+        let _alone = alone();
+        let page = ToldPage::new();
+        // SAFETY: `hwnd` is our window.
+        let takes_timer = || unsafe { KillTimer(Some(page.hwnd), MISSED_TOLD_TIMER) }.is_ok();
+        page.state.borrow_mut().focused = true;
+        send(page.hwnd, WM_NULL);
+
+        let busy = page.state.borrow_mut();
+        send(page.hwnd, WM_APP_TOLD);
+        drop(busy);
+        send(page.hwnd, WM_NULL);
+
+        assert_eq!(take_told(page.hwnd), 1, "only the one that came");
+        assert!(takes_timer());
+        send_to(page.hwnd, WM_TIMER, MISSED_TOLD_TIMER);
+        send(page.hwnd, WM_NULL);
+        assert_eq!(take_told(page.hwnd), 0);
+        assert!(!takes_timer());
+        page.close();
+    }
+
+    #[test]
+    fn client_hears_news_the_focus_and_a_new_value() {
+        let page = ToldPage::new();
+        let client = Client::new(page.hwnd);
+        let listened = client.listen();
+        let mut so_far = Vec::new();
+        let mut hear = |expected: &str| {
+            send(page.hwnd, WM_NULL);
+            pump_until(|| {
+                so_far.extend(listened.try_iter());
+                so_far.iter().any(|it| it == expected)
+            });
+            so_far.clear();
+        };
+
+        page.state.borrow_mut().focused = true;
+        hear("Open 4");
+        for _ in 0..4 {
+            page.key(Key::Tab);
+        }
+        hear("focus Level");
+        page.level.set(3);
+        page.rename(&mut page.state.borrow_mut(), Some("Close"));
+        hear("value 3.0");
+
+        // A button has no value for Windows, so it is a part of the name.
+        let level = Rc::clone(&page.level);
+        let view = move |(): &()| {
+            let mouse = Element::from(Button::primary("Mouse").on_click(1));
+            mouse
+                .told_value(format!("battery {}", level.get()))
+                .key("mouse")
+        };
+        page.state.borrow_mut().program =
+            Program::new((), |(): &mut (), _| (), view, Theme::dark());
+        page.state.borrow_mut().resize(page.hwnd);
+        page.key(Key::Tab);
+        hear("focus Mouse, battery 3");
+        page.level.set(2);
+        page.rename(&mut page.state.borrow_mut(), None);
+        hear("name Mouse, battery 2");
+
+        // SAFETY: plain call.
+        client
+            .run(|found| unsafe { found.automation.RemoveAllEventHandlers() })
+            .unwrap();
+        let _alone = client.leave();
+        page.close();
+    }
+
     #[test]
     fn hidden_window_holds_no_graphics_and_gets_them_again() {
         with_shown_window(|hwnd, state, told| {
@@ -2498,6 +3321,7 @@ mod tests {
             MISSED_SUSPEND_TIMER,
             MISSED_RESUME_TIMER,
             MISSED_FOCUS_TIMER,
+            MISSED_TOLD_TIMER,
             TRAY_RETRY_TIMER,
             PICTURE_TIMER,
             HINT_TIMER,

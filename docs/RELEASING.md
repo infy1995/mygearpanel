@@ -73,7 +73,7 @@ through one too. The tag comes after the merge.
 2. Update the crate versions in `Cargo.lock` (CI builds with `--locked`):
    `cargo update --workspace`, in the repository. The git hooks run the
    checks.
-   Do checks 4 to 6 of [Checks by hand](#checks-by-hand) with a release build.
+   Do checks 4 to 7 of [Checks by hand](#checks-by-hand) with a release build.
    Checks 1 to 3 need an installed one: do them with a test release (below), or
    right after publishing.
 3. Generate the changelog section from the commits since the last normal
@@ -154,6 +154,10 @@ pull request, not here.
 6. **Taskbar.** With "Automatically hide the taskbar" on, the widgets slide
    together with the taskbar. With a video in full screen, no widget is on top
    of it.
+7. **Screen reader.** Turn on Narrator (Win + Ctrl + Enter) and go through a page of a
+   device with Tab and the arrow keys: each control is read with its name, its state and its
+   value. Turn a switch, move a slider, choose another tab and type in a field: each does
+   the same as without Narrator.
 
 ## When the release workflow fails
 

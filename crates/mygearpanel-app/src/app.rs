@@ -3355,7 +3355,7 @@ fn bar_hint(model: &Model, index: usize) -> String {
 
 /// Returns the lines of [`bar_hint`] below the name: what the bar shows of the state of the
 /// device at `index` as a sign or not at all.
-pub(crate) fn bar_state_lines(model: &Model, index: usize) -> Vec<String> {
+fn bar_state_lines(model: &Model, index: usize) -> Vec<String> {
     let strings = model.strings();
     let mut lines = Vec::new();
     if let Some(view) = model.device_views.get(index) {
@@ -3374,6 +3374,15 @@ pub(crate) fn bar_state_lines(model: &Model, index: usize) -> Vec<String> {
         lines.push(device.ids.clone());
     }
     lines
+}
+
+/// Returns [`bar_state_lines`] as a screen reader is told.
+pub(crate) fn told_state_lines(model: &Model, index: usize) -> String {
+    let lines = bar_state_lines(model, index).join("\n");
+    match model.device_views.get(index) {
+        Some(view) => mouse_page::told_state(&lines, view, model.strings()),
+        None => lines,
+    }
 }
 
 /// Returns the picture of a device of `kind` in the bar.
@@ -3440,8 +3449,9 @@ fn device_item(model: &Model, index: usize, device: &DeviceSummary) -> Element<M
         .selected(is_selected)
         .hint(bar_hint(model, index))
         .on_click(Msg::SelectDevice(index));
+    let item = Element::from(item).told_value(told_state_lines(model, index));
     // Two devices can have the same name.
-    let item = Element::from(item).key(&device.ids);
+    let item = item.key(&device.ids);
     if is_selected {
         item.kept_in_view()
     } else {

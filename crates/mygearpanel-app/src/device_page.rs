@@ -136,27 +136,29 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     head = if let Some(battery) = low.and_then(|view| view.battery) {
         let badge = Badge::warning((strings.low_battery_badge)(battery.percent));
         head.badge(badge.told((strings.low_battery_told)(battery.percent)))
+    } else if let Some(view) = view {
+        if let Some((helps, reason)) = silence(view, is_left_alone(model, view), strings) {
+            let (state, topic) = (strings.not_answering, HelpTopic::Away);
+            let with_level = mouse_page::with_battery(state, view, strings);
+            let whole = format!("{with_level} · {helps}");
+            let told = mouse_page::told_state(&whole, view, strings);
+            let head = head.state(whole).told_state(told);
+            head.shorter(format!("{state} · {helps}"))
+                .shorter(state)
+                .help(
+                    (strings.help_for)(state),
+                    reason,
+                    model.open_help == Some(topic),
+                    Msg::ToggleHelp(topic),
+                )
+        } else {
+            let state = device_line(model, view, mouse_page::head_state);
+            let told = mouse_page::told_state(&state, view, strings);
+            head.state(state).told_state(told)
+        }
     } else {
         // Until the worker has reported the device there is nothing to say about it.
-        match view {
-            Some(view) => match silence(view, is_left_alone(model, view), strings) {
-                Some((helps, reason)) => {
-                    let (state, topic) = (strings.not_answering, HelpTopic::Away);
-                    let with_level = mouse_page::with_battery(state, view, strings);
-                    let head = head.state(format!("{with_level} · {helps}"));
-                    head.shorter(format!("{state} · {helps}"))
-                        .shorter(state)
-                        .help(
-                            (strings.help_for)(state),
-                            reason,
-                            model.open_help == Some(topic),
-                            Msg::ToggleHelp(topic),
-                        )
-                }
-                None => head.state(device_line(model, view, mouse_page::head_state)),
-            },
-            None => head,
-        }
+        head
     };
     if view.is_some_and(headset_page::is_mic_muted) {
         head = head.badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));

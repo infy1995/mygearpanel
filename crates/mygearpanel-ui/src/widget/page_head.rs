@@ -33,6 +33,7 @@ impl<Msg> PageHead<Msg> {
                     number: None,
                 },
                 states: Vec::new(),
+                told_state: None,
                 badges: Vec::new(),
                 has_help: false,
             },
@@ -60,6 +61,13 @@ impl<Msg> PageHead<Msg> {
     #[must_use]
     pub fn shorter(mut self, state: impl Into<String>) -> Self {
         self.face.states.push(state.into());
+        self
+    }
+
+    /// Returns the head whose state a screen reader is told as `text`.
+    #[must_use]
+    pub fn told_state(mut self, text: impl Into<String>) -> Self {
+        self.face.told_state = Some(text.into());
         self
     }
 
@@ -125,6 +133,8 @@ struct PageHeadFace {
     title: NumberedName,
     /// The state in its forms, from the longest to the shortest.
     states: Vec<String>,
+    /// What a screen reader is told in place of them.
+    told_state: Option<String>,
     badges: Vec<Badge>,
     /// Whether it leaves room for a help button after it.
     has_help: bool,
@@ -222,7 +232,8 @@ impl Draw for PageHeadFace {
 
     fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
         // The longest form of the state, also where a shorter one is shown.
-        let state = self.states.first().map(String::as_str);
+        let state = self.told_state.as_ref().or(self.states.first());
+        let state = state.map(String::as_str);
         let badges = self.badges.iter().map(Badge::told_text);
         let value: Vec<_> = state.into_iter().chain(badges).collect();
         Telling {

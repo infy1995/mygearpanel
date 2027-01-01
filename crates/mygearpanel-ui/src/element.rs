@@ -100,6 +100,15 @@ impl Identity {
     fn new(scope: Option<Self>, key: u64) -> Self {
         Self(hash_of(&(scope, key)))
     }
+
+    /// Returns the lower and the upper half of its number.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the other half has the rest"
+    )]
+    pub(crate) fn halves(self) -> [i32; 2] {
+        [self.0 as i32, (self.0 >> 32) as i32]
+    }
 }
 
 /// Returns the same number for the same `value` for as long as the app runs.
@@ -455,6 +464,18 @@ impl Draft {
             Base::Hex => u32::from_str_radix(self.as_str(), 16).ok(),
         }
     }
+
+    /// Returns the number that `text` is when typed in place of these digits as a whole; a
+    /// color code may begin with "#".
+    #[must_use]
+    pub fn value_of(mut self, text: &str) -> Option<u32> {
+        self.len = 0;
+        let mut digits = text.trim_start_matches('#').chars();
+        digits
+            .all(|digit| self.push(digit))
+            .then_some(self)?
+            .value()
+    }
 }
 
 /// The elements that the user points at: the one under the mouse and the one with the ring
@@ -473,6 +494,18 @@ struct Editable<Msg> {
     digits: usize,
     base: Base,
     on_edit: Rc<dyn Fn(Edit) -> Option<Msg>>,
+}
+
+impl<Msg> Editable<Msg> {
+    /// Returns an empty draft of it, or one with its value.
+    fn draft(&self, with_value: bool) -> Draft {
+        match (self.base, with_value) {
+            (Base::Decimal, true) => Draft::of(self.value, self.digits),
+            (Base::Decimal, false) => Draft::new(self.digits),
+            (Base::Hex, true) => Draft::hex(self.value),
+            (Base::Hex, false) => Draft::empty_hex(),
+        }
+    }
 }
 
 /// Something that measures and paints itself: a leaf of the tree, or the
@@ -1779,7 +1812,10 @@ impl<Msg> Element<Msg> {
         let mut inside = Around {
             scope: own.or(around.scope),
             id: Some(id),
-            view: self.scroll_view().unwrap_or(around.view),
+            view: match self.scroll_view() {
+                Some(view) => view.intersection(around.view).unwrap_or_default(),
+                None => around.view,
+            },
             group: told.and_then(|told| told.group.as_deref()).or(around.group),
             device: told
                 .and_then(|told| told.device.as_deref())
@@ -1874,28 +1910,28 @@ impl<Msg> Element<Msg> {
         if teller.focused == Some(self.id) {
             teller.description.focus = Some(id);
         }
+        // Without a key nobody can say later which one is meant.
+        let has_key = self.key.is_some();
         teller.description.nodes.push(Node {
             id,
             parent: around.node,
             telling,
             help: if has_help { help } else { String::new() },
             rect: self.rect,
-            is_seen: is_in_view(self.rect, around.view),
+            seen: self.rect.intersection(around.view),
             can: Can {
-                click: self.on_click.is_some(),
-                focus: self.takes_focus(),
-                number: self
-                    .told
-                    .as_ref()
-                    .is_some_and(|told| told.on_number.is_some()),
-                text: self.edit.is_some() || self.typed.is_some(),
+                click: has_key && self.on_click.is_some(),
+                focus: has_key && self.takes_focus(),
+                number: has_key && told.is_some_and(|told| told.on_number.is_some()),
+                text: has_key && (self.edit.is_some() || self.typed.is_some()),
             },
+            draft: self.edit.as_ref().map(|edit| edit.draft(true)),
             news,
         });
     }
 
     /// Returns what the element says of itself, with what [`Told`] puts in its place.
-    fn telling(&self, theme: &Theme) -> Telling {
+    pub(crate) fn telling(&self, theme: &Theme) -> Telling {
         let draw = match &self.content {
             Content::Leaf(draw) => Some(draw),
             Content::Stack(stack) => stack.background.as_ref(),
@@ -2881,13 +2917,7 @@ impl<Msg> Element<Msg> {
     /// value it shows (`with_value`); `None` if it is not editable.
     #[must_use]
     pub fn draft(&self, id: WidgetId, with_value: bool) -> Option<Draft> {
-        let editable = self.find(id)?.edit.as_ref()?;
-        Some(match (editable.base, with_value) {
-            (Base::Decimal, true) => Draft::of(editable.value, editable.digits),
-            (Base::Decimal, false) => Draft::new(editable.digits),
-            (Base::Hex, true) => Draft::hex(editable.value),
-            (Base::Hex, false) => Draft::empty_hex(),
-        })
+        Some(self.find(id)?.edit.as_ref()?.draft(with_value))
     }
 
     /// Returns where `point` lies along the track of adjustable element `id`,
