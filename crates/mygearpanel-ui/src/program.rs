@@ -459,7 +459,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
 
     /// Returns the cursor for the current mouse position.
     pub fn cursor(&self) -> Cursor {
-        if self.interaction.hovered.is_some() {
+        let hovered = self
+            .interaction
+            .hovered
+            .filter(|&id| self.interaction.part.is_some() || !self.root.points_only_at_parts(id));
+        if hovered.is_some() {
             Cursor::Hand
         } else {
             Cursor::Arrow
@@ -539,8 +543,11 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 if let Some(start) = start {
                     self.release_previewed(&start, text);
                 } else if let Some((id, area)) = self.interaction.area.take() {
-                    let picker = seen_picker.or_else(|| self.root.picker(id));
-                    self.pick_with(picker, id, Pick::Area(area), text);
+                    // A frame may end beside the element, a click on a part may not.
+                    if clicked.is_some() || !self.root.points_only_at_parts(id) {
+                        let picker = seen_picker.or_else(|| self.root.picker(id));
+                        self.pick_with(picker, id, Pick::Area(area), text);
+                    }
                 } else if let Some((id, fraction)) = self.interaction.drag.take() {
                     // The one message of a drag: its final position.
                     self.adjust(id, Adjust::To(fraction), text);
@@ -641,8 +648,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
             Some((id, fraction))
         });
         self.interaction.area = self.interaction.pressed.and_then(|id| {
-            let from = self.root.position_in(id, point, &self.theme)?;
-            let area = Area { from, to: from };
+            let area = self.root.click_in(id, point, &self.theme)?;
             self.root.is_pickable(id).then_some((id, area))
         });
         // Pressing one of these focuses it, so the keys work on it
@@ -650,7 +656,10 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         self.focused = self.interaction.drag.map(|(id, _)| id).or_else(|| {
             self.interaction
                 .pressed
-                .filter(|&id| self.root.is_editable(id) || self.root.is_pickable(id))
+                .filter(|&id| {
+                    let takes_picks = self.root.is_pickable(id) && self.root.is_tab_stop(id);
+                    self.root.is_editable(id) || takes_picks
+                })
                 .or_else(|| self.root.text_field_around(self.interaction.pressed?))
         });
         self.is_ring_hidden = self.focused.is_some_and(|id| self.root.is_pickable(id));
@@ -1460,10 +1469,12 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
     fn drag_to(&mut self, point: Point) -> bool {
         let point = self.place_of(point);
         if let Some((id, area)) = self.interaction.area {
-            if let Some(to) = self.root.position_in(id, point, &self.theme) {
-                self.interaction.area = Some((id, Area { to, ..area }));
+            if let Some(now) = self.root.click_in(id, point, &self.theme) {
+                let from = area.from;
+                self.interaction.area = Some((id, Area { from, ..now }));
             }
-            return true;
+            // No frame is drawn there.
+            return !self.root.points_only_at_parts(id);
         }
         let Some((id, _)) = self.interaction.drag else {
             return false;
@@ -2100,8 +2111,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         {
             return None;
         }
-        let at = self.root.position_in(id, point, &self.theme)?;
-        let click = Pick::Area(Area { from: at, to: at });
+        let click = Pick::Area(self.root.click_in(id, point, &self.theme)?);
         Some((id, self.root.clicked_part(id, click)?))
     }
 
@@ -3565,11 +3575,35 @@ mod tests {
         assert_eq!(next_focus(&[], None, false), None);
     }
 
+    #[test]
+    fn click_on_what_tab_skips_gives_no_focus() {
+        for (is_skipped, has_focus) in [(true, false), (false, true)] {
+            let view = move |(): &()| {
+                let map = Element::leaf(Block).key("map").on_pick(|_| Some(()));
+                if is_skipped {
+                    map.skipped_by_tab()
+                } else {
+                    map
+                }
+            };
+            let mut text = RecordingCanvas::new();
+            let mut program = Program::new((), |(), ()| (), view, Theme::dark());
+            program.resize(Size::new(60.0, 60.0), &mut text);
+            let place = Point::new(5.0, 5.0);
+
+            program.handle(InputEvent::PointerPressed(place), &mut text);
+            program.handle(InputEvent::PointerReleased(place), &mut text);
+
+            assert_eq!(program.focused.is_some(), has_focus, "{is_skipped}");
+        }
+    }
+
     /// A drag that is at `point`, without where it began.
     fn spot(point: Point) -> crate::element::Drag {
         crate::element::Drag::At(Area {
             from: point,
             to: point,
+            size: Size::ZERO,
         })
     }
 
@@ -4149,6 +4183,7 @@ mod tests {
             let area = Area {
                 from: Point::new(0.25, 0.25),
                 to: Point::new(0.75, 0.75),
+                size: Size::new(100.0, 100.0),
             };
 
             assert_eq!(picked(true), [(0, area), (1, area)]);

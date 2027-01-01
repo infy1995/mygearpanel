@@ -13,13 +13,14 @@ use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, Card, ChoiceButton, Choices,
     ColorField, ColorStrip, ColorSwatch, DevicePicture, EDGE_LIGHTS_BODY_MARGIN, Equalizer,
     GradientBar, GradientStop, Group, Groups, HelpButton, HexField, KEYS_BODY_MARGIN, KeyCaps,
-    Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign, Menu, MenuItem, NavItem, PageHead,
-    PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Sidebar,
-    StatTile, Steps, Surface, SurfaceTone, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar,
-    TimeLine, Toggles,
+    Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign, Menu, MenuItem, NavItem, Note,
+    Outline, PageHead, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout,
+    RingGauge, Shape, ShapeLook, ShapeMap, Sidebar, StatTile, Steps, Surface, SurfaceTone, Switch,
+    Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
 };
 use mygearpanel_ui::{
-    Align, Color, Element, Glyph, Hsv, Length, Rect, ScanCode, Size, Space, TextRole, Typing,
+    Align, Color, Element, Glyph, Hsv, Length, Point, Rect, ScanCode, Size, Space, Step, TextRole,
+    Typing,
 };
 
 use crate::app::{Msg, page};
@@ -67,6 +68,19 @@ const TIGHT_BAR: f32 = 390.0;
 /// not scroll on its own.
 const WORKBENCH: f32 = 560.0;
 const WORKBENCH_BARE: f32 = 290.0;
+
+/// Height of the sample drawings made of shapes: one DIP for each of their units.
+const SHAPES: f32 = 300.0;
+
+/// The left one of the two large parts of these drawings.
+const HALF: [Step; 6] = [
+    Step::Move(-6.0, 10.0),
+    Step::Line(-26.0, 10.0),
+    Step::Curve([-54.0, 10.0, -78.0, 34.0, -78.0, 62.0]),
+    Step::Line(-78.0, 92.0),
+    Step::Line(-6.0, 92.0),
+    Step::Line(-6.0, 10.0),
+];
 
 /// Number of profiles in the sample menu.
 const PROFILES: usize = 3;
@@ -292,6 +306,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("TextField", text_field(gallery)),
             section("PartMap", part_maps()),
             section("PartMap, MapSign, PartTone", part_map_signs()),
+            section("ShapeMap", shape_maps()),
             section("KeyCaps", key_caps()),
             section("TimeLine", time_lines(strings)),
             section("PixelScreen", pixel_screens()),
@@ -1003,6 +1018,98 @@ fn part_maps() -> Element<Msg> {
             .body(EDGE_LIGHTS_BODY_MARGIN)
             .into(),
     ])
+}
+
+/// Returns the shapes of a device with two large parts, a wheel, a button that cannot be set
+/// and a microphone that warns.
+fn sample_shapes() -> Vec<Shape> {
+    let shape = |outline, look, (top, bottom), part| Shape {
+        outline,
+        mirrored: false,
+        look,
+        shade: (Point::new(0.0, top), Point::new(0.0, bottom)),
+        part,
+        warns: false,
+    };
+    let rounded = |[x, y, width, height]: [f32; 4], radius, look, part| {
+        let rect = Rect::new(x, y, width, height);
+        shape(Outline::Rounded(rect, radius), look, (y, y + height), part)
+    };
+    let body = rounded([-86.0, 2.0, 172.0, 296.0], 60.0, ShapeLook::Body, None);
+    let half = shape(Outline::Path(&HALF), ShapeLook::Part, (10.0, 92.0), Some(0));
+    let rib = |y| {
+        let line = Outline::Line(Point::new(-7.0, y), Point::new(7.0, y));
+        shape(line, ShapeLook::Groove, (y, y), None)
+    };
+    vec![
+        body,
+        rounded([-88.0, 110.0, 12.0, 40.0], 5.0, ShapeLook::Quiet, None),
+        rounded([-78.0, 98.0, 156.0, 192.0], 52.0, ShapeLook::Shell, None),
+        half,
+        Shape {
+            mirrored: true,
+            ..half
+        },
+        rounded([-12.0, 22.0, 24.0, 56.0], 12.0, ShapeLook::Groove, None),
+        rounded([-7.0, 27.0, 14.0, 46.0], 7.0, ShapeLook::Raised, Some(1)),
+        rib(40.0),
+        rib(50.0),
+        rib(60.0),
+        Shape {
+            warns: true,
+            ..rounded([-25.0, 252.0, 50.0, 28.0], 14.0, ShapeLook::Raised, Some(3))
+        },
+    ]
+}
+
+/// Returns a drawing made of shapes with every kind of text and sign, the same with the mouse
+/// on a part, and a disabled one.
+fn shape_maps() -> Element<Msg> {
+    let callout = |from, name: &str, value: &str| Note::Callout {
+        from,
+        name: name.to_owned(),
+        value: value.to_owned(),
+    };
+    let row = |name: &str, value: &str, warns| Note::Row {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        warns,
+        only_if_low_and_warns: false,
+    };
+    let number = Note::Number {
+        at: Point::new(0.0, 124.0),
+        values: vec!["1600".to_owned()],
+        unit: "DPI".to_owned(),
+    };
+    let sign = Note::Sign {
+        at: Point::new(0.0, 266.0),
+        glyph: Glyph::MIC_OFF,
+    };
+    let map = ShapeMap::new(Rect::new(-90.0, 0.0, 180.0, 300.0), sample_shapes())
+        .beside(120.0)
+        .rows(-70.0, 70.0)
+        .note(Some(1), callout(Point::new(0.0, 32.0), "Wheel", "300 ms"))
+        .note(
+            Some(0),
+            callout(Point::new(50.0, 80.0), "Main buttons", "Hybrid"),
+        )
+        .note(Some(2), number)
+        .note(
+            Some(0),
+            row("Equalizer", "A name too long for its row", false),
+        )
+        .note(Some(3), row("Microphone", "Muted", true))
+        .note(Some(3), sign);
+    let maps = [
+        map.clone(),
+        map.clone().shown_hovered(0),
+        map.enabled(false),
+    ];
+    let maps = (0_usize..).zip(maps).map(|(index, map)| {
+        let map = map.on_part(|_| None).key(("shapes", index));
+        map.height(Length::Fixed(SHAPES))
+    });
+    equal_row(maps.collect())
 }
 
 /// Returns the scene of A and D, which follows these keys, and a disabled one with long

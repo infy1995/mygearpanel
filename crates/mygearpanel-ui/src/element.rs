@@ -219,6 +219,8 @@ pub struct Area {
     pub from: Point,
     /// Where the mouse is now.
     pub to: Point,
+    /// The size of the element in DIPs, for a drawing whose parts have sizes in DIPs too.
+    pub size: Size,
 }
 
 /// One request to an element whose parts are picked (a map), see
@@ -528,6 +530,12 @@ pub trait Draw {
     fn clicked_part(&self, pick: Pick) -> Option<usize> {
         let _ = pick;
         None
+    }
+
+    /// Returns whether a click takes nothing beside the parts that [`Draw::clicked_part`]
+    /// finds, so the cursor is an arrow there.
+    fn points_only_at_parts(&self) -> bool {
+        false
     }
 
     /// Draws `part` as clicked down until the next call; `None` lets it come back.
@@ -2252,6 +2260,13 @@ impl<Msg> Element<Msg> {
         }
     }
 
+    /// Returns whether a click on element `id` takes nothing beside its parts (see
+    /// [`Draw::points_only_at_parts`]).
+    pub(crate) fn points_only_at_parts(&self, id: WidgetId) -> bool {
+        let content = self.find(id).map(|element| &element.content);
+        matches!(content, Some(Content::Leaf(draw)) if draw.points_only_at_parts())
+    }
+
     /// Passes `part` to element `id` (see [`Draw::set_clicked_part`]).
     pub(crate) fn set_clicked_part(&mut self, id: WidgetId, part: Option<usize>) {
         let is_wanted = self.id == id;
@@ -2315,11 +2330,10 @@ impl<Msg> Element<Msg> {
             .is_some_and(|element| element.on_pick.is_some())
     }
 
-    /// Returns where `point` lies in element `id`, from (0, 0) to (1, 1);
+    /// Returns the frame without a size that a click at `point` draws on element `id`;
     /// a point outside counts as the nearest one inside
     /// (for a leaf: inside its [`Draw::track`]).
-    #[must_use]
-    pub fn position_in(&self, id: WidgetId, point: Point, theme: &Theme) -> Option<Point> {
+    pub(crate) fn click_in(&self, id: WidgetId, point: Point, theme: &Theme) -> Option<Area> {
         let element = self.find(id)?;
         let rect = match &element.content {
             Content::Leaf(draw) => draw.track(element.rect, theme),
@@ -2332,10 +2346,15 @@ impl<Msg> Element<Msg> {
                 0.0
             }
         };
-        Some(Point::new(
+        let at = Point::new(
             part(point.x - rect.x, rect.width),
             part(point.y - rect.y, rect.height),
-        ))
+        );
+        Some(Area {
+            from: at,
+            to: at,
+            size: rect.size(),
+        })
     }
 
     /// Returns the message for `edit` on element `id`, if it is editable
