@@ -25,9 +25,9 @@ use mygearpanel_app::settings_store::DeviceKey;
 use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, ControlCapabilities,
-    DeviceInfo, DeviceKind, Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer, KeyPair,
-    KeyPairs, Lighting, LightingCapabilities, OledSpec, PairRule, PartId, PlayCount, RgbColor,
-    ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
+    DeviceInfo, DeviceKind, DeviceParts, Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer,
+    KeyPair, KeyPairs, Lighting, LightingCapabilities, OledSpec, PairRule, PartId, PlayCount,
+    RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -1466,6 +1466,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         unfinished_curves: Vec::new(),
         restarts: false,
         layout: None,
+        parts: DeviceParts::default(),
         control: None,
         capabilities: Capabilities {
             dpi: None,

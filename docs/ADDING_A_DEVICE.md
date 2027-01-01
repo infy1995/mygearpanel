@@ -180,6 +180,10 @@ and to the dev-dependencies of `mygearpanel-win`. The driver returns the name
 from `Device::short_name`; for a model that it does not know by name it returns `None`, and the
 kind of the device stands for it.
 
+The row of a mouse also says what no setting tells of it: `DeviceParts`, how many buttons are on
+each side and whether there is one for the sensitivity. The driver returns it from
+`Device::parts`, and the drawing of the mouse shows it.
+
 A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
 must show the latter with a measurement (CONTRIBUTING.md, "Stay light").

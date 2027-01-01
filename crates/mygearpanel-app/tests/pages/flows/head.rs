@@ -20,12 +20,12 @@ const KINDS: [SampleState; 4] = [
     SampleState::HeadsetAttention,
 ];
 
-/// Starts the app with the devices of `state` in a window so low that every page scrolls. A
-/// drawing needs the height of the smallest window.
+/// Starts the app with the devices of `state` in a window so low that every page scrolls. The
+/// drawing of a keyboard needs the height of the smallest window.
 fn small(state: SampleState) -> TestApp {
     let mut app = app_with_wireless_keyboard(state, Language::Polish);
-    let has_drawing = app.model().device_views[0].layout.is_some();
-    let height = if has_drawing {
+    let is_keyboard = app.model().device_views[0].layout.is_some();
+    let height = if is_keyboard {
         WINDOW_MIN_SIZE.height
     } else {
         300.0
@@ -124,8 +124,9 @@ fn page_begins_right_below_the_head() {
     for state in KINDS {
         let mut app = small(state);
         // The badges of the headset change nothing.
-        let below = drawing(&app);
-        let tabs_at = if below.height > 0.0 {
+        // The drawing of a keyboard stands above the tabs, the one of a mouse beside them.
+        let tabs_at = if app.model().device_views[0].layout.is_some() {
+            let below = drawing(&app);
             assert_eq!(below.y, HEAD, "{state:?}");
             below.bottom() + app.program.theme().metrics.drawing_gap_below
         } else {

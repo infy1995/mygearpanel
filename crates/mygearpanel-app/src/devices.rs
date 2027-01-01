@@ -70,9 +70,9 @@ use std::{fmt, fs, io, mem};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
-    DeviceInfo, Equalizer, Error, FirmwareVersion, KeyChange, KeyColors, KeyLayer, KeyPairs,
-    KeyboardLayout, Lighting, PartId, Setting, SettingKind, SpareBattery, StoredKeys, StoredMacros,
-    WaitHandle,
+    DeviceInfo, DeviceParts, Equalizer, Error, FirmwareVersion, KeyChange, KeyColors, KeyLayer,
+    KeyPairs, KeyboardLayout, Lighting, PartId, Setting, SettingKind, SpareBattery, StoredKeys,
+    StoredMacros, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -469,6 +469,8 @@ pub struct DeviceView {
     pub restarts: bool,
     /// What it looks like, if it is a keyboard whose layout is known.
     pub layout: Option<&'static KeyboardLayout>,
+    /// What its drawing shows that none of its settings tells ([`Device::parts`]).
+    pub parts: DeviceParts,
     /// What MyGearPanel can run on it besides its lights, or `None` if it cannot
     /// control it ([`Device::computer_control`]). Its layout is known if it can.
     pub control: Option<ControlCapabilities>,
@@ -1362,6 +1364,8 @@ struct Slot {
     company: Company,
     /// What it looks like, if it is a keyboard whose layout is known.
     layout: Option<&'static KeyboardLayout>,
+    /// What it has on it that none of its settings tells.
+    parts: DeviceParts,
     /// The control over it.
     controlled: Controlled,
     /// Last 128×40 OLED bitmap sent to this device; identical frames are skipped.
@@ -3020,6 +3024,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             device_save_due: None,
             company: Company::default(),
             layout: device.keyboard_layout(),
+            parts: device.parts(),
             controlled: old
                 .map_or(&Controlled::default(), |old| &old.controlled)
                 .for_new_slot(control),
@@ -3777,6 +3782,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 restarts: !slot.connected
                     && self.restart.is_some_and(|restart| restart.key == slot.key),
                 layout: slot.layout,
+                parts: slot.parts,
                 control: slot.controlled.can,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
@@ -4332,6 +4338,11 @@ mod tests {
     mod key_pairs;
     mod stored_keys;
 
+    const SIDE_BUTTONS: DeviceParts = DeviceParts {
+        left_buttons: 2,
+        right_buttons: 0,
+        dpi_button: false,
+    };
     const KEY_PRODUCT_ID: u16 = 0x40A9;
     const KEY: DeviceKey = DeviceKey::new(0x046D, KEY_PRODUCT_ID);
     /// Product ID of a second mouse.
@@ -4467,6 +4478,10 @@ mod tests {
 
         fn short_name(&self) -> Option<&'static str> {
             Some("Superlight 2")
+        }
+
+        fn parts(&self) -> DeviceParts {
+            SIDE_BUTTONS
         }
 
         fn supported_settings(&self) -> &[SettingKind] {
@@ -5500,6 +5515,19 @@ mod tests {
 
         assert_eq!(harness.last_view().unwrap().connection, None);
         assert_eq!(short_name(&harness), Some("Superlight 2"));
+    }
+
+    #[test]
+    fn view_of_a_device_has_the_parts_of_its_driver_also_while_it_is_away() {
+        let dir = TempDir::new("parts");
+        let (mut harness, script) = started_mixed_mouse(&dir);
+        let parts = |harness: &Harness| harness.last_view().unwrap().parts;
+        assert_eq!(parts(&harness), SIDE_BUTTONS);
+
+        mouse_reports(&mut harness, &script, DeviceEvent::Disconnected, 10);
+
+        assert_eq!(harness.last_view().unwrap().connection, None);
+        assert_eq!(parts(&harness), SIDE_BUTTONS);
     }
 
     #[test]

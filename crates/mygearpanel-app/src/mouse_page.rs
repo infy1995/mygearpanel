@@ -14,12 +14,16 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Choices, Group, NumberField, Slider, Switch};
+use mygearpanel_ui::widget::{Choices, Group, Note, NumberField, Slider, Switch};
 
-use crate::app::{AppProblem, DpiAxis, HelpTopic, Msg};
+use crate::app::{
+    AppProblem, DeviceTab, DpiAxis, HelpTopic, Model, Msg, shown_dpi_xy, shown_scroll_guard,
+};
 use crate::device_page::TabContent;
 use crate::devices::{DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure};
+use crate::drawings::{self, PartNote, mouse};
 use crate::headset_page;
+use crate::keyboard_page::Drawing;
 use crate::setting_rows::{NumberSteps, slider_row, steps_row, with_help};
 
 /// DPI values offered above the slider, where the device accepts them.
@@ -82,6 +86,64 @@ const fn absence(view: &DeviceView, strings: &Strings) -> &'static str {
     } else {
         strings.not_connected
     }
+}
+
+/// Returns the drawing of the mouse `view`, the same on each of its tabs: what it is set to
+/// stands on it and beside it.
+pub(crate) fn drawing(model: &Model, view: &DeviceView) -> Drawing {
+    let strings = model.strings();
+    let supports = |kind| view.supported.contains(&kind);
+    let sensitivity = drawn_dpi_xy(model, view).map(|(x, y)| {
+        // Axis names are the same in every language.
+        let values = if x == y {
+            vec![x.get().to_string()]
+        } else {
+            vec![format!("X {}", x.get()), format!("Y {}", y.get())]
+        };
+        let note = Note::Number {
+            at: mouse::ON_PALM,
+            values,
+            unit: strings.unit_dpi.to_owned(),
+        };
+        (mouse::DPI, DeviceTab::Sensor, note)
+    });
+    let callout = |part, from, name: &str, value: String| {
+        let name = name.to_owned();
+        let note = Note::Callout { from, name, value };
+        (part, DeviceTab::Buttons, note)
+    };
+    let wheel = supports(SettingKind::ScrollGuard).then(|| {
+        let time = shown_scroll_guard(model, view).guard.ms();
+        let value = time.map_or_else(|| strings.snap_tap_off.to_owned(), |ms| format!("{ms} ms"));
+        callout(mouse::WHEEL, mouse::ON_WHEEL, strings.wheel_bhop, value)
+    });
+    let switches = view.settings.iter().find_map(|setting| match setting {
+        Setting::Switches(SwitchMode::Hybrid) => Some(strings.switches_hybrid),
+        Setting::Switches(SwitchMode::Optical) => Some(strings.switches_optical_short),
+        _ => None,
+    });
+    let main_buttons = switches
+        .filter(|_| supports(SettingKind::Switches))
+        .map(|mode| {
+            let (part, from) = (mouse::MAIN_BUTTONS, mouse::ON_MAIN_BUTTON);
+            callout(part, from, strings.main_buttons_short, mode.to_owned())
+        });
+    let notes = [sensitivity, wheel, main_buttons].into_iter().flatten();
+    let notes = notes.map(|(part, tab, note)| PartNote { part, tab, note });
+    mouse::SHEET.drawing(view, drawings::mouse(view.parts), notes.collect())
+}
+
+/// Returns the X and Y sensitivity for the drawing of `view`: as on its tab, and while a slider
+/// is dragged the one under its thumb.
+fn drawn_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi)> {
+    let (x, y) = shown_dpi_xy(model, view)?;
+    let dragged = model.dragged_dpi.filter(|(key, ..)| *key == view.key);
+    Some(match dragged {
+        Some((_, DpiAxis::Both, dpi)) => (dpi, dpi),
+        Some((_, DpiAxis::X, dpi)) => (dpi, y),
+        Some((_, DpiAxis::Y, dpi)) => (x, dpi),
+        None => (x, y),
+    })
 }
 
 /// Returns how a device is connected, or why it cannot be used now.
@@ -227,9 +289,15 @@ fn dpi_group(
     let slider = |axis: DpiAxis, name: &str, value: Dpi| {
         slider_row(
             name,
-            dpi_slider(&range, value, enabled, move |dpi| {
-                Msg::SetDpi(key, axis, dpi.get())
-            }),
+            dpi_slider(
+                &range,
+                value,
+                enabled,
+                move |dpi| Msg::SetDpi(key, axis, dpi.get()),
+                move |dpi| Msg::DragDpi(dpi.map(|dpi| (key, axis, dpi))),
+            )
+            // A drag ends with the mouse that it is for.
+            .key((key, axis)),
         )
     };
     let mut group = Group::new()
@@ -261,11 +329,14 @@ fn dpi_group(
 /// `on_set` makes the message for a new value. A typed value moves to the
 /// nearest value the device takes; a saved value the device does not take
 /// is shown at its nearest value.
+/// `on_drag` makes the one for the value under the thumb while it is dragged; `None` ends a
+/// drag that changed nothing.
 pub(crate) fn dpi_slider(
     range: &Rc<DpiRange>,
     value: Dpi,
     enabled: bool,
     on_set: impl Fn(Dpi) -> Msg + Copy + 'static,
+    on_drag: impl Fn(Option<Dpi>) -> Msg + 'static,
 ) -> Element<Msg> {
     let set = move |dpi: Dpi| (dpi != value).then(|| on_set(dpi));
     let position = range
@@ -289,10 +360,13 @@ pub(crate) fn dpi_slider(
             })
     };
     let changed = Rc::clone(range);
+    let dragged = Rc::clone(range);
+    let cancelled = on_drag(None);
     let shown = Rc::clone(range);
     Slider::new(position, range.count(), move |position| {
         on_set(changed.get(position).unwrap_or(value))
     })
+    .on_drag(move |position| on_drag(dragged.get(position)), cancelled)
     .enabled(enabled)
     .with_field(field, move |position| {
         shown.get(position).map_or(0, Dpi::get)

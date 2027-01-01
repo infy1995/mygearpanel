@@ -10,9 +10,9 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Dpi, DpiRange, Error,
-    FirmwarePart, FirmwareVersion, LiftOff, PollingRate, Result, ScrollGuard, Setting, SettingKind,
-    Transport, WaitHandle,
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceParts, Dpi, DpiRange,
+    Error, FirmwarePart, FirmwareVersion, LiftOff, PollingRate, Result, ScrollGuard, Setting,
+    SettingKind, Transport, WaitHandle,
 };
 
 use crate::models::{LIGHTSPEED_RECEIVER, MODELS, Model, VENDOR_ID};
@@ -125,6 +125,7 @@ pub struct LogitechMouse<T: Transport> {
     has_known_receiver: bool,
     info: DeviceInfo,
     short_name: Option<&'static str>,
+    parts: DeviceParts,
     features: Features,
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
@@ -164,6 +165,7 @@ impl<T: Transport> LogitechMouse<T> {
             connection,
             has_known_receiver: false,
             short_name: model.short_name,
+            parts: model.parts,
             info: DeviceInfo {
                 vendor_id: VENDOR_ID,
                 product_id: model.product_id(),
@@ -741,6 +743,10 @@ impl<T: Transport> Device for LogitechMouse<T> {
 
     fn short_name(&self) -> Option<&'static str> {
         self.short_name
+    }
+
+    fn parts(&self) -> DeviceParts {
+        self.parts
     }
 
     fn connection(&self) -> Connection {

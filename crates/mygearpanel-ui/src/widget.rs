@@ -85,7 +85,7 @@ pub use progress_bar::ProgressBar;
 pub(crate) use ring::{paint_outer_ring, ring_reach};
 pub use ring_gauge::RingGauge;
 pub(crate) use scroll_bar::ScrollBar;
-pub use shape_map::{Note, Outline, Shape, ShapeLook, ShapeMap};
+pub use shape_map::{CALLOUT_ROOM, Note, Outline, Shape, ShapeLook, ShapeMap};
 pub use sidebar::Sidebar;
 pub use slider::Slider;
 pub use span_row::{Span, SpanRow};

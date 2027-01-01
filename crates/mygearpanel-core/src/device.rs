@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::{
-    Backup, BackupContents, Battery, Capabilities, ComputerControl, Equalizer, Error,
+    Backup, BackupContents, Battery, Capabilities, ComputerControl, DeviceParts, Equalizer, Error,
     FirmwareVersion, InputEvent, KeyChange, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyTable,
     KeyTableChanges, KeyboardLayout, MacroSlot, MacroWriteError, PartId, Result, Setting,
     SettingKind, SpareBattery, StoredKeys, StoredMacros, WaitHandle,
@@ -136,6 +136,12 @@ pub trait Device {
     /// for it. The default is `None`.
     fn short_name(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Returns what the device has on it that none of its settings tells, for the drawing on
+    /// its page. The default is nothing.
+    fn parts(&self) -> DeviceParts {
+        DeviceParts::default()
     }
 
     /// Returns the kinds of settings this device can change.

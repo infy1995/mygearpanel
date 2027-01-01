@@ -1,8 +1,10 @@
-//! The drawing of a keyboard, which stands beside or above the options on every tab.
+//! The drawing of a device, which stands beside or above the options on every tab.
 
 use mygearpanel_app::effects::EdgeLight;
 use mygearpanel_app::selection::{DrawingMsg, PartGroup};
+use mygearpanel_core::{DeviceKind, ScrollGuard};
 use mygearpanel_ui::widget::MapPick;
+use mygearpanel_ui::{Cursor, Step};
 
 use super::frame::{device_pages, shown_in};
 use super::*;
@@ -41,17 +43,26 @@ fn on_another_tab(effect: EffectKind) -> TestApp {
 }
 
 #[test]
-fn every_tab_of_a_device_with_a_layout_has_one_drawing_and_no_other_page_has_one() {
+fn every_tab_of_a_mouse_or_a_known_keyboard_has_one_drawing_and_no_other_page_has_one() {
     let mut seen = [0, 0];
     for (name, model) in device_pages() {
-        let expected = usize::from(model.device_views[model.selected_device].layout.is_some());
+        let view = &model.device_views[model.selected_device];
+        let (has_layout, is_mouse) = (view.layout.is_some(), view.info.kind == DeviceKind::Mouse);
         let program = shown_in(model, WINDOW_SIZE);
         let root = program.root();
 
-        assert_eq!(drawings(root, program.theme()), expected, "{name}");
+        assert_eq!(
+            drawings(root, program.theme()),
+            usize::from(has_layout),
+            "{name}"
+        );
         let has_place = drawing(root).rect().height > 0.0;
-        assert_eq!(has_place, expected == 1, "{name}: where it belongs");
-        seen[expected] += 1;
+        assert_eq!(
+            has_place,
+            has_layout || is_mouse,
+            "{name}: where it belongs"
+        );
+        seen[usize::from(has_place)] += 1;
     }
     assert!(seen.iter().all(|&count| count > 10), "{seen:?}");
 }
@@ -562,5 +573,320 @@ fn nothing_moves_with_a_pick() {
             assert_eq!(app.model().selection.parts().len(), parts);
             assert_eq!(places(&app), before, "{window:?}, {language:?}, all");
         }
+    }
+}
+
+/// Returns the texts on the drawing of the device and beside it, with their places.
+fn texts_of(app: &TestApp) -> Vec<(String, Rect)> {
+    let calls = painted(app).into_iter();
+    let texts = calls.filter_map(|call| match call {
+        DrawCall::Text { text, rect, .. } => Some((text, rect)),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// Returns where `text` stands on the drawing of the device.
+fn drawn_at(app: &TestApp, text: &str) -> Rect {
+    let found = texts_of(app).into_iter().find(|(shown, _)| shown == text);
+    found.unwrap_or_else(|| panic!("no {text}")).1
+}
+
+/// Tells whether `text` stands on the drawing of the device.
+fn draws(app: &TestApp, text: &str) -> bool {
+    texts_of(app).iter().any(|(shown, _)| shown == text)
+}
+
+/// Returns the point of the drawing where the line to the text `name` begins.
+fn beginning_of(app: &TestApp, name: &str) -> Point {
+    let below = drawn_at(app, name).bottom();
+    let lines = painted(app).into_iter().filter_map(|call| match call {
+        DrawCall::Line { from, .. } => Some(from),
+        _ => None,
+    });
+    let found = lines.into_iter().find(|from| (from.y - below).abs() < 0.1);
+    found.expect("a line to the text")
+}
+
+/// Counts the shapes of the drawing that are outlined as under the mouse.
+fn lit(app: &TestApp) -> usize {
+    let color = app.program.theme().colors.text_muted;
+    let place = drawing(app.program.root()).rect();
+    let painted = app.painted();
+    let is_lit = |call: &&DrawCall| match call {
+        DrawCall::Path {
+            stroke: Some(stroke),
+            ..
+        } => stroke.color == color,
+        DrawCall::StrokeRect { rect, stroke, .. } => {
+            stroke.color == color && place.contains(rect.center())
+        }
+        _ => false,
+    };
+    painted.calls().iter().filter(is_lit).count()
+}
+
+/// Returns every tab of `app` by its number.
+fn tabs_in(app: &TestApp) -> std::ops::Range<usize> {
+    let page = app.program.root().children().last().expect("the page");
+    0..page.children()[2].clickable_ids().len()
+}
+
+/// Returns the middle of every shape of the mouse that cannot be set.
+fn middles_of_quiet_buttons(app: &TestApp) -> Vec<Point> {
+    let raised = app.program.theme().colors.drawing_raised;
+    let calls = painted(app).into_iter();
+    let middles = calls.filter_map(|call| match call {
+        DrawCall::Path {
+            steps,
+            fill: Some(Fill::Gradient(gradient)),
+            ..
+        } if gradient.from == raised => {
+            let ends = steps.iter().map(|step| match *step {
+                Step::Move(x, y) | Step::Line(x, y) | Step::Curve([.., x, y]) => (x, y),
+            });
+            let (xs, ys): (Vec<f32>, Vec<f32>) = ends.unzip();
+            let middle = |all: &[f32]| {
+                let most = all.iter().copied().fold(f32::MIN, f32::max);
+                all.iter().copied().fold(f32::MAX, f32::min).midpoint(most)
+            };
+            Some(Point::new(middle(&xs), middle(&ys)))
+        }
+        DrawCall::FillRect {
+            rect,
+            fill: Fill::Gradient(gradient),
+            ..
+        } if gradient.from == raised => Some(rect.center()),
+        _ => None,
+    });
+    middles.collect()
+}
+
+#[test]
+fn dpi_on_the_palm_is_on_every_tab_of_a_mouse_and_opens_sensor() {
+    let mut app = app_with_mouse();
+    let tabs = tabs_in(&app);
+    assert_eq!(tabs, 0..4);
+    for tab in tabs {
+        app.worker(Msg::SelectTab(tab));
+        assert!(draws(&app, "DPI"), "{tab}");
+
+        let at = drawn_at(&app, "1600").center();
+        app.click_at(at);
+
+        assert_eq!(app.model().selected_tab, 0, "{tab}");
+        assert_eq!(app.effects(), [], "{tab}");
+    }
+}
+
+#[test]
+fn dpi_on_the_palm_follows_the_slider() {
+    let mut app = app_with_mouse();
+
+    app.press_slider(0, 1.0);
+    assert!(draws(&app, "44000"), "while the button is held");
+    app.release_slider(0, 1.0);
+
+    assert!(draws(&app, "44000"), "the mouse has not reported it yet");
+    assert!(!draws(&app, "1600"));
+}
+
+#[test]
+fn drag_that_is_given_up_leaves_the_palm_as_it_was() {
+    let mut app = app_with_mouse();
+
+    app.press_slider(0, 1.0);
+    app.key(Key::Escape);
+
+    assert!(draws(&app, "1600"));
+}
+
+#[test]
+fn drag_of_a_mouse_that_goes_away_does_not_carry_on_for_the_other() {
+    let second = mouse();
+    let mut first = second.clone();
+    first.key = "046d:0001".parse().unwrap();
+    let mut app = TestApp::new(vec![first.clone(), second]);
+    app.worker(Msg::SelectDevice(1));
+    app.effects();
+
+    app.press_slider(0, 0.8);
+    app.worker(Msg::DevicesChanged(vec![first]));
+    app.move_slider(0, 1.0);
+    let is_palm_kept = draws(&app, "1600");
+    app.release_slider(0, 1.0);
+
+    let sent = app.effects();
+    let is_setting = |effect: &Effect| matches!(effect, Effect::ApplySetting(..));
+    assert!(!sent.iter().any(is_setting), "{sent:?}");
+    assert!(is_palm_kept, "the palm of the first one");
+}
+
+#[test]
+fn different_axes_show_two_lines_on_the_palm() {
+    let mut mouse = mouse();
+    let (x, y) = (Dpi::new(1600).unwrap(), Dpi::new(800).unwrap());
+    mouse.settings = vec![Setting::DpiXy { x, y }];
+    let app = TestApp::new(vec![mouse]);
+
+    let [x, y, unit] = ["X 1600", "Y 800", "DPI"].map(|text| drawn_at(&app, text));
+
+    assert!(x.bottom() <= y.y && y.bottom() <= unit.y);
+    assert!(!draws(&app, "1600"));
+}
+
+#[test]
+fn mouse_that_told_no_sensitivity_has_nothing_on_its_palm() {
+    let mut mouse = mouse();
+    mouse.settings = Vec::new();
+    let app = TestApp::new(vec![mouse]);
+
+    assert!(!draws(&app, "DPI"));
+}
+
+#[test]
+fn both_main_buttons_light_together_and_open_buttons() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    assert_eq!(
+        drawn_at(&app, strings.switches_hybrid).y,
+        drawn_at(&app, strings.main_buttons_short).bottom()
+    );
+    let at = beginning_of(&app, strings.main_buttons_short);
+    assert_eq!(lit(&app), 0);
+
+    app.event(InputEvent::PointerMoved(at));
+    assert_eq!(lit(&app), 2);
+    app.click_at(at);
+
+    assert_eq!(app.model().selected_tab, 1);
+}
+
+#[test]
+fn wheel_opens_buttons() {
+    let mut app = app_with_mouse();
+    let strings = app.strings();
+    assert!(draws(&app, "300 ms"));
+    let at = beginning_of(&app, strings.wheel_bhop);
+
+    app.event(InputEvent::PointerMoved(at));
+    assert_eq!(lit(&app), 1);
+    app.click_at(at);
+
+    assert_eq!(app.model().selected_tab, 1);
+}
+
+#[test]
+fn text_beside_the_mouse_lights_its_part_and_opens_buttons() {
+    let strings = Language::English.strings();
+    for (text, shapes) in [
+        (strings.wheel_bhop, 1),
+        ("300 ms", 1),
+        (strings.main_buttons_short, 2),
+        (strings.switches_hybrid, 2),
+    ] {
+        let mut app = app_with_mouse();
+        let at = drawn_at(&app, text).center();
+
+        app.event(InputEvent::PointerMoved(at));
+        assert_eq!(lit(&app), shapes, "{text}");
+        app.click_at(at);
+
+        assert_eq!(app.model().selected_tab, 1, "{text}");
+    }
+}
+
+#[test]
+fn wheel_says_at_once_that_its_filter_is_switched_off() {
+    let mut app = app_with_mouse();
+    let key = mouse().key;
+
+    app.worker(Msg::ApplySetting(
+        key,
+        Setting::ScrollGuard(ScrollGuard::OFF),
+    ));
+
+    assert!(draws(&app, app.strings().wheel_bhop));
+    assert!(draws(&app, app.strings().snap_tap_off));
+}
+
+#[test]
+fn side_buttons_and_dpi_button_take_no_click() {
+    let mut mouse = mouse();
+    mouse.parts.right_buttons = 2;
+    mouse.parts.dpi_button = true;
+    let mut app = TestApp::new(vec![mouse]);
+    app.click(app.strings().device);
+    let tab = app.model().selected_tab;
+    let buttons = middles_of_quiet_buttons(&app);
+    assert_eq!(buttons.len(), 5);
+
+    for at in buttons {
+        // Of the button for the sensitivity, beside the main buttons as well.
+        app.event(InputEvent::PointerMoved(at));
+        assert_eq!(lit(&app), 0, "{at:?}");
+        assert_eq!(app.program.cursor(), Cursor::Arrow, "{at:?}");
+        app.click_at(at);
+        assert_eq!(app.model().selected_tab, tab, "{at:?}");
+    }
+}
+
+#[test]
+fn mouse_without_switches_and_scroll_guard_has_no_callouts() {
+    let mut plain = mouse();
+    let has_none = |kind| matches!(kind, SettingKind::Switches | SettingKind::ScrollGuard);
+    plain.supported.retain(|&kind| !has_none(kind));
+    plain.settings.retain(|it| !has_none(it.kind()));
+    for window in WINDOWS {
+        let full = app_in(window, &mouse(), false);
+        let on_buttons = beginning_of(&full, full.strings().main_buttons_short);
+        let mut app = app_in(window, &plain, false);
+
+        assert!(!draws(&app, app.strings().wheel_bhop));
+        assert!(!draws(&app, app.strings().main_buttons_short));
+        // As large and at the same place as the other one.
+        let shapes = |app: &TestApp| {
+            let mut calls = painted(app);
+            calls.retain(|call| matches!(call, DrawCall::Path { .. }));
+            calls
+        };
+        assert_eq!(shapes(&app), shapes(&full), "{window:?}");
+        app.event(InputEvent::PointerMoved(on_buttons));
+        assert_eq!(app.program.cursor(), Cursor::Arrow, "{window:?}");
+    }
+}
+
+#[test]
+fn drawing_of_a_mouse_stays_where_it_is_on_every_tab() {
+    for window in WINDOWS {
+        let mut app = app_in(window, &mouse(), false);
+        let first = painted(&app);
+        for tab in tabs_in(&app) {
+            app.worker(Msg::SelectTab(tab));
+            assert_eq!(painted(&app), first, "{window:?}, {tab}");
+        }
+    }
+}
+
+#[test]
+fn drawing_of_a_mouse_that_is_away_has_no_targets() {
+    let mut app = TestApp::new(devices_in(SampleState::NotConnected));
+    assert!(
+        draws(&app, "1600") && draws(&app, "300 ms"),
+        "the last values"
+    );
+    let points = [
+        drawn_at(&app, "1600").center(),
+        beginning_of(&app, app.strings().wheel_bhop),
+        beginning_of(&app, app.strings().main_buttons_short),
+    ];
+    app.click(app.strings().device);
+    let tab = app.model().selected_tab;
+
+    assert_eq!(drawing(app.program.root()).clickable_ids(), []);
+    for at in points {
+        app.click_at(at);
+        assert_eq!(app.model().selected_tab, tab);
+        assert_eq!(lit(&app), 0);
     }
 }

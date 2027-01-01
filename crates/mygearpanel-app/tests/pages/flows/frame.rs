@@ -1,6 +1,8 @@
 //! The frame of the page of a device: the head and the tabs stay, only the options scroll,
 //! on one panel that ends with the window.
 
+use mygearpanel_core::DeviceKind;
+
 use super::*;
 use crate::layout::sample_pages;
 
@@ -45,7 +47,10 @@ pub(super) fn shown_in(model: Model, window: Size) -> Program<Model, Msg> {
 fn page_without_a_drawing_is_one_panel_at_one_place_that_ends_with_the_window() {
     let theme = Theme::dark();
     let (bar, inset) = (theme.metrics.sidebar_width, theme.spacing.m);
-    let without = |(_, model): &(String, Model)| model.device_views[0].layout.is_none();
+    let without = |(_, model): &(String, Model)| {
+        let view = &model.device_views[0];
+        view.layout.is_none() && view.info.kind != DeviceKind::Mouse
+    };
     for (name, model) in device_pages().filter(without) {
         let mut program = shown_in(model, WINDOW_SIZE);
         for window in WINDOWS {
