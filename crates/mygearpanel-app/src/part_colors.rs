@@ -72,7 +72,8 @@ impl Picking<'_> {
                 button
             };
             // One key for every number, so the keyboard focus stays on it.
-            Element::from(button).key("deselect")
+            let button = Element::from(button).told((strings.deselect_count)(count));
+            button.key("deselect")
         };
         let undo = Button::square(Glyph::UNDO).hint(strings.undo);
         let undo = if self.enabled {

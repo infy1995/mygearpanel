@@ -183,4 +183,5 @@ fn backup_of_a_headset_tells_of_its_curve_and_its_hub_but_not_of_macros() {
     let app = app_with(&failed, DEVICE_TAB);
     let text = format!("{} {}", en.backup_not_restored, en.backup_not_kept);
     assert!(app.shows(&text));
+    assert!(app.tells_at_once(&text));
 }

@@ -59,6 +59,13 @@ impl<Msg> ColorSwatch<Msg> {
         swatch
     }
 
+    /// Returns the [sample](Self::sample) enabled (the default) or as muted as what it belongs to.
+    #[must_use]
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.face.enabled = enabled;
+        self
+    }
+
     /// Returns the swatch with `sign` on it, for a color that means something,
     /// such as black for a light that is off. Its `name` shows while the mouse
     /// rests on it.
@@ -193,6 +200,7 @@ impl Draw for SwatchFace {
         if self.is_sample {
             return Telling {
                 value,
+                enabled: self.enabled,
                 ..Telling::new(Kind::Picture)
             };
         }

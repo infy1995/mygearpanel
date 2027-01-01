@@ -42,6 +42,17 @@ pub(crate) fn is_ready_color(color: RgbColor) -> bool {
     color == BLACK || PRESETS.contains(&color)
 }
 
+/// Returns what a screen reader is told for `color`: the word of a ready color or of no
+/// light, else its code as the picker shows it.
+pub(crate) fn color_name(color: RgbColor, strings: &Strings) -> String {
+    let ready = PRESETS.iter().position(|&preset| preset == color);
+    match ready {
+        Some(at) => strings.color_names[at].to_owned(),
+        None if color == BLACK => strings.color_off.to_owned(),
+        None => format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b),
+    }
+}
+
 /// The names of the parts of a color, the same in every language.
 const CHANNELS: [&str; 3] = ["R", "G", "B"];
 
@@ -269,10 +280,12 @@ impl ColorPicker<'_> {
             HeldKey::Repeats => (field, strip),
             HeldKey::MovesOnce => (field.once_per_press(), strip.once_per_press()),
         };
+        let field = Element::from(field.on_pick(on_pick())).told(strings.color);
+        let strip = Element::from(strip.on_pick(on_pick())).told(strings.color_brightness);
         // The rings reach over the edges, so the gap is wider than that.
         Element::row(vec![
-            field.on_pick(on_pick()).into(),
-            strip.on_pick(on_pick()).into(),
+            field,
+            strip,
             self.numbers(self.preview().unwrap_or(start), strings),
         ])
         .key(&self.target)
@@ -283,11 +296,8 @@ impl ColorPicker<'_> {
     /// Returns a sample of `color` with its code, its red, green and blue part, and for keys
     /// the button that takes the color of one.
     fn numbers(&self, color: RgbColor, strings: &Strings) -> Element<Msg> {
-        let sample = if self.enabled {
-            ColorSwatch::sample(ui_color(color))
-        } else {
-            ColorSwatch::new(ui_color(color))
-        };
+        let sample = ColorSwatch::sample(ui_color(color)).enabled(self.enabled);
+        let sample = Element::from(sample).told(color_name(color, strings));
         let target = self.target.clone();
         let code = HexField::new(ui_color(color))
             .enabled(self.enabled)
@@ -300,13 +310,16 @@ impl ColorPicker<'_> {
             });
         let channels = CHANNELS.into_iter().enumerate().map(|(at, name)| {
             let name = Label::new(name).role(TextRole::Muted);
-            let field = Element::from(self.channel(color, at)).width(Length::Fill);
+            // The ready colors red, green and blue name the parts of a color.
+            let told = strings.color_names[[0, 3, 5][at]];
+            let field = Element::from(self.channel(color, at)).told(told);
+            let field = field.width(Length::Fill);
             let column = Element::column(vec![centered(vec![name.into()]), field]);
             column.spacing(Space::Xs).key(at).width(Length::Fill)
         });
         let channels = Element::row(channels.collect()).spacing(Space::S);
-        let code = Element::from(code).width(Length::Fill);
-        let first = Element::row(vec![sample.into(), code]).spacing(Space::S);
+        let code = Element::from(code).told(strings.color).width(Length::Fill);
+        let first = Element::row(vec![sample, code]).spacing(Space::S);
         let mut column = vec![first, channels];
         // Over the whole column, so it keeps its width whichever of its two texts it says.
         column.extend(
@@ -372,6 +385,7 @@ impl ColorPicker<'_> {
     /// its place also while there are none.
     fn swatches(&self, strings: &Strings) -> [Element<Msg>; 2] {
         let swatch = |color: RgbColor| {
+            let name = color_name(color, strings);
             let swatch = ColorSwatch::new(ui_color(color));
             let swatch = if color == BLACK {
                 swatch.sign(Glyph::OFF, strings.color_off)
@@ -384,12 +398,13 @@ impl ColorPicker<'_> {
             } else {
                 swatch
             };
-            self.held.element(swatch.into())
+            self.held.element(Element::from(swatch).told(name))
         };
         let presets = PRESETS.into_iter().chain([BLACK]).map(swatch);
         // Close together, so nine of them fit in a half.
         let row = |swatches| Element::row(swatches).spacing(Space::Xs);
         let ready = row(presets.collect()).key(strings.lighting_presets);
+        let ready = ready.told_group(strings.lighting_presets);
         // As wide as with all colors, so the row never moves to another line than its name.
         let last = self.last_colors.iter().copied().map(swatch);
         let free = (self.last_colors.len()..MAX_LAST_COLORS).map(|_| swatch(BLACK).only_place());

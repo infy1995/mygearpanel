@@ -12,8 +12,8 @@ use mygearpanel_ui::widget::{DrawingButton, KEYS_BODY_MARGIN, PageHead, PartMap,
 use mygearpanel_ui::{DeskItem, Element, Glyph, Length, Size, Space};
 
 use crate::app::{
-    Model, Msg, asked_of_headset, bar_line, full_name, shown_dpi_xy, shown_light, shown_lighting,
-    shown_on_page,
+    Model, Msg, asked_of_headset, bar_line, bar_state_lines, full_name, shown_dpi_xy, shown_light,
+    shown_lighting, shown_on_page,
 };
 use crate::device_page::{banners, profiles_of, still_map, undo_button, undo_text};
 use crate::devices::DeviceView;
@@ -95,11 +95,15 @@ fn device(
             ..view.clone()
         })
     };
+    let name = full_name(model, index);
+    let state = bar_state_lines(model, index).join("\n");
     let line = Element::from(bar_line(model, index));
+    let line = line.told(name.clone()).told_value(state);
     let below = std::iter::once(line).chain(control(model, &shown));
     let below = Element::column(below.collect())
         .spacing(Space::Xs)
-        .key(("setting", view.key));
+        .key(("setting", view.key))
+        .told_of(name);
     (
         item,
         Element::from(drawing).key(("drawing", view.key)),
@@ -141,7 +145,8 @@ fn control(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
     match view.info.kind {
         DeviceKind::Mouse => {
             let is_separate = model.separate_xy.contains(&view.key);
-            mouse_page::dpi_presets(view, shown_dpi_xy(model, view)?, is_separate)
+            let dpi = shown_dpi_xy(model, view)?;
+            mouse_page::dpi_presets(view, dpi, is_separate, model.strings())
         }
         DeviceKind::Headset => {
             let asked = asked_of_headset(model, view.key);
@@ -160,7 +165,10 @@ fn brightness(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
     if let Some(light) = shown_light(model, view) {
         let can_change = view.can_change();
         return Some(stored_light_page::brightness_slider(
-            view.key, can_change, light,
+            view.key,
+            can_change,
+            light,
+            model.strings(),
         ));
     }
     let shown = shown_lighting(model, view);
@@ -173,5 +181,5 @@ fn brightness(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
     } else {
         keyboard_page::brightness(view).is_some()
     };
-    has_one.then(|| keyboard_page::head_brightness(view, shown.brightness))
+    has_one.then(|| keyboard_page::head_brightness(view, shown.brightness, model.strings()))
 }

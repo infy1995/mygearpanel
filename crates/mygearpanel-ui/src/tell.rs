@@ -136,6 +136,10 @@ pub struct News {
     pub tone: Tone,
     /// What is told.
     pub text: String,
+    /// Which time this is, for what may happen again in the same words
+    /// ([`Element::announced_times`](crate::Element::announced_times)). So a comparison of two
+    /// descriptions finds it.
+    pub count: u32,
 }
 
 /// Tells a [`Node`] from the others, also after the page is built again.
@@ -223,8 +227,9 @@ pub(crate) struct Names<'a> {
     pub has_told_value: bool,
 }
 
-/// Gives `telling` its whole name, `[group, ] own [, device]`, with the unit in the name of a
-/// slider or a number moved to its value. Returns what the hint says beyond the own name.
+/// Gives `telling` its whole name, with the unit in the name of a slider or a number moved to
+/// its value. A choice is `[group, ] [device, ] own`, every other control `own [, device]`.
+/// Returns what the hint says beyond the own name.
 pub(crate) fn name_of(telling: &mut Telling, names: &Names<'_>) -> String {
     let is_choice = telling.kind == Kind::Choice;
     // The label beside a choice is its group.
@@ -247,11 +252,22 @@ pub(crate) fn name_of(telling: &mut Telling, names: &Names<'_>) -> String {
     let unit = unit.filter(|_| !names.has_told_value);
     let value = unit.map(|unit| with_unit(&telling.value, unit));
     let group = names.label.or(names.group).filter(|_| is_choice);
-    let parts = [group, Some(shown), names.device].into_iter().flatten();
+    let parts = if is_choice {
+        [group, names.device, Some(shown)]
+    } else {
+        [Some(shown), names.device, None]
+    };
+    let parts = parts.into_iter().flatten();
+    // A color without a word for it is named by its code, which is its value too. What is
+    // typed into a field stays.
+    let is_code = telling.kind != Kind::Field && telling.value == own;
     let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
     telling.name = parts.join(", ");
     if let Some(value) = value {
         telling.value = value;
+    }
+    if is_code {
+        telling.value.clear();
     }
     help
 }
@@ -446,10 +462,10 @@ mod tests {
         assert_eq!(
             told(&page),
             [
-                (Kind::Choice, "Sensitivity (DPI), 800, K100 (1)", ""),
-                (Kind::Choice, "Sensitivity (DPI), 1600, K100 (1)", ""),
-                (Kind::Choice, "Steps, 800, K100 (1)", ""),
-                (Kind::Choice, "Steps, 1600, K100 (1)", ""),
+                (Kind::Choice, "Sensitivity (DPI), K100 (1), 800", ""),
+                (Kind::Choice, "Sensitivity (DPI), K100 (1), 1600", ""),
+                (Kind::Choice, "Steps, K100 (1), 800", ""),
+                (Kind::Choice, "Steps, K100 (1), 1600", ""),
             ]
         );
         let are_on = page.nodes.iter().map(|node| node.telling.is_on);
@@ -549,16 +565,17 @@ mod tests {
     fn help_button_in_a_switch_is_a_node_of_its_own() {
         let page = described(|| {
             let switch = Switch::new("Noise gate", true).on_toggle(1);
-            let group = Group::new()
-                .switch(switch)
-                .help("Cuts quiet sounds", true, 2);
+            let group =
+                Group::new()
+                    .switch(switch)
+                    .help("Help: Gate", "Cuts quiet sounds", true, 2);
             Element::named(label("Microphone"), group.into())
         });
 
         let expected = [
             (Kind::Text, "Microphone", ""),
             (Kind::Switch, "Noise gate", ""),
-            (Kind::Button, "Cuts quiet sounds", ""),
+            (Kind::Button, "Help: Gate", ""),
         ];
         assert_eq!(told(&page), expected);
         assert_eq!(page.nodes[2].parent, Some(1));
@@ -622,6 +639,7 @@ mod tests {
             ]
         );
         let news = News {
+            count: 0,
             tone: Tone::Asked,
             text: "Delete Work?\nIt is gone then.".to_owned(),
         };

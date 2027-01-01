@@ -156,6 +156,7 @@ pub(crate) fn take_over_group(
         Label::new(strings.keyboard_in_control).into(),
         Element::from(help_button(
             HelpTopic::Control,
+            (strings.help_for)(strings.controlled_by),
             control_hint(view, strings),
             help,
         ))
@@ -669,7 +670,12 @@ fn lights_group(
     // By their names, so one that is open closes with its view.
     let help = match shown {
         LightsView::Colors => {
-            let button = help_button(HelpTopic::KeyColors, strings.key_colors_hint, help);
+            let button = help_button(
+                HelpTopic::KeyColors,
+                (strings.help_for)(strings.effect_colors),
+                strings.key_colors_hint,
+                help,
+            );
             Element::from(button).key("colors help")
         }
         LightsView::Effect => {
@@ -678,14 +684,25 @@ fn lights_group(
             } else {
                 strings.effects_lights_hint
             };
-            Element::from(help_button(HelpTopic::Effects, hint, help)).key("effects help")
+            Element::from(help_button(
+                HelpTopic::Effects,
+                (strings.help_for)(strings.effect),
+                hint,
+                help,
+            ))
+            .key("effects help")
         }
         LightsView::Indicators => {
-            let button = help_button(HelpTopic::Indicators, strings.indicators_hint, help);
+            let button = help_button(
+                HelpTopic::Indicators,
+                (strings.help_for)(strings.indicators),
+                strings.indicators_hint,
+                help,
+            );
             Element::from(button).key("indicators help")
         }
     };
-    let brightness = has_brightness(view).then(|| head_brightness(view, brightness));
+    let brightness = has_brightness(view).then(|| head_brightness(view, brightness, strings));
     let head = views_head(views, shown, brightness, Some(help), strings);
     let group = Group::new().child(head);
     match shown {
@@ -823,7 +840,11 @@ pub(crate) fn has_lighting_brightness(view: &DeviceView) -> bool {
 }
 
 /// Returns the brightness for the first row of the options.
-pub(crate) fn head_brightness(view: &DeviceView, value: Brightness) -> Element<Msg> {
+pub(crate) fn head_brightness(
+    view: &DeviceView,
+    value: Brightness,
+    strings: &Strings,
+) -> Element<Msg> {
     let steps = PercentSteps {
         last: 100,
         zero_is_off: false,
@@ -837,6 +858,7 @@ pub(crate) fn head_brightness(view: &DeviceView, value: Brightness) -> Element<M
         enabled,
         HeldKey::Repeats,
         set,
+        strings,
     ))
 }
 
@@ -890,7 +912,7 @@ fn lighting_group(
     let modes = Choices::new(modes, selected_mode).enabled(enabled);
     if view.layout.is_some() && caps.static_color {
         let brightness =
-            (is_static && has_brightness).then(|| head_brightness(view, state.brightness));
+            (is_static && has_brightness).then(|| head_brightness(view, state.brightness, strings));
         let brightness = brightness.unwrap_or_else(Element::spacer);
         let mut head = vec![modes.into(), brightness];
         if !is_static && view.control.is_none() {
@@ -901,6 +923,7 @@ fn lighting_group(
         head.push(
             Element::from(help_button(
                 HelpTopic::Lighting,
+                (strings.help_for)(strings.lighting),
                 strings.lighting_hint,
                 help,
             ))
@@ -925,7 +948,16 @@ fn lighting_group(
     if caps.static_color {
         group = group.child(colors.view(strings).padding(Space::None, Space::Xs));
     }
-    Some(with_help(group, HelpTopic::Lighting, strings.lighting_hint, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::Lighting,
+            (strings.help_for)(strings.lighting),
+            strings.lighting_hint,
+            help,
+        )
+        .into(),
+    )
 }
 
 /// Returns the tiles of the effects that work on the keyboard `view`, with
@@ -975,7 +1007,12 @@ fn effect_tiles(
             EffectGroup::Own
         };
         let topic = HelpTopic::Effect(kind);
-        let help = help_button(topic, effect_help(kind, strings), state.help);
+        let help = help_button(
+            topic,
+            (strings.help_for)(name),
+            effect_help(kind, strings),
+            state.help,
+        );
         ShownEffect {
             name,
             group,
@@ -1214,13 +1251,15 @@ fn effect_help(kind: EffectKind, strings: &Strings) -> String {
 }
 
 /// Returns the button for the explanation `text` of `topic`; `open` is the topic
-/// whose explanation is open.
+/// whose explanation is open, and `name` is what a screen reader is told in place of the
+/// button.
 pub(crate) fn help_button(
     topic: HelpTopic,
+    name: String,
     text: impl Into<String>,
     open: Option<HelpTopic>,
 ) -> HelpButton<Msg> {
-    HelpButton::new(text, open == Some(topic), Msg::ToggleHelp(topic))
+    HelpButton::new(text, open == Some(topic), Msg::ToggleHelp(topic)).named(name)
 }
 
 /// Returns the labelled `0..=100%` brightness slider and number field.
@@ -1319,7 +1358,14 @@ fn oled_group(
         .child(now_playing)
         .child(metrics.spacing(Space::S))
         .child(interval);
-    with_help(group, HelpTopic::Oled, strings.oled_stay_light_hint, help).into()
+    with_help(
+        group,
+        HelpTopic::Oled,
+        (strings.help_for)(strings.oled_display),
+        strings.oled_stay_light_hint,
+        help,
+    )
+    .into()
 }
 
 /// Returns the translated label for `metric`.

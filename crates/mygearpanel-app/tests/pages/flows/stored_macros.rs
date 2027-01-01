@@ -202,6 +202,7 @@ fn macro_that_was_not_saved_stays_and_can_be_saved_again() {
 
     let failed = format!("{} {}", strings.macro_not_stored, strings.reason_timed_out);
     assert!(says(&app, &failed));
+    assert!(app.tells_at_once(&failed));
     assert!(!says(&app, strings.key_does_nothing_now));
     assert_eq!(app.effects(), [], "it does not try again on its own");
     app.click(strings.save_macro);
@@ -580,6 +581,7 @@ fn removal_that_failed_says_so_and_can_be_tried_again() {
         strings.macros_not_changed, strings.reason_not_connected
     );
     assert!(says(&app, &failed));
+    assert!(app.tells_at_once(&failed));
     assert!(app.can_send(&keys(KeysMsg::AskRemoveMacros(true))));
 }
 

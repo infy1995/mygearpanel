@@ -5,7 +5,8 @@
 //! - `states`: the named states every page is checked in,
 //! - `flows`: whole user flows by mouse and keyboard and the work they ask for,
 //! - `layout`: nothing overlaps, is cut or leaves the window,
-//! - `notices`: what stands where on the page of a device, and what it says above the groups.
+//! - `notices`: what stands where on the page of a device, and what it says above the groups,
+//! - `told`: what a program that reads the page gets.
 
 #[cfg(test)]
 mod flows;
@@ -17,3 +18,5 @@ mod notices;
 mod sizes;
 #[cfg(test)]
 mod states;
+#[cfg(test)]
+mod told;

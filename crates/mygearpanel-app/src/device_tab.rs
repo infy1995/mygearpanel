@@ -93,7 +93,14 @@ fn control_group(
     let choices =
         Choices::new(options, usize::from(is_controlled)).enabled(view.connection.is_some());
     let group = Group::new().title(strings.controlled_by).child(choices);
-    with_help(group, HelpTopic::Control, control_hint(view, strings), help).into()
+    with_help(
+        group,
+        HelpTopic::Control,
+        (strings.help_for)(strings.controlled_by),
+        control_hint(view, strings),
+        help,
+    )
+    .into()
 }
 
 /// Returns the polling rate group with the rates the device reported for the
@@ -141,7 +148,16 @@ fn polling_rate_group(
         strings.rates_depend
     };
     let text = format!("{cost} {more}");
-    Some(with_help(group, HelpTopic::PollingRate, text, help).into())
+    Some(
+        with_help(
+            group,
+            HelpTopic::PollingRate,
+            (strings.help_for)(strings.polling_rate),
+            text,
+            help,
+        )
+        .into(),
+    )
 }
 
 /// Returns the group that says when the keyboard `view` sleeps: a switch and,
@@ -169,7 +185,14 @@ fn sleep_group(
     };
     let options = options(state.time).room_for(vec![options(other)]);
     let group = Group::new().switch(switch).child(options);
-    with_help(group, HelpTopic::Sleep, strings.sleep_help, help).into()
+    with_help(
+        group,
+        HelpTopic::Sleep,
+        (strings.help_for)(strings.sleep),
+        strings.sleep_help,
+        help,
+    )
+    .into()
 }
 
 /// Returns the labelled slider and number field for the `minutes` after which

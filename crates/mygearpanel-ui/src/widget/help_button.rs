@@ -20,6 +20,8 @@ pub struct HelpButton<Msg> {
     is_open: bool,
     sign: Glyph,
     opens_on_hover: bool,
+    /// See [`HelpButton::named`].
+    name: Option<String>,
     on_click: Msg,
 }
 
@@ -32,8 +34,17 @@ impl<Msg> HelpButton<Msg> {
             is_open,
             sign: Glyph::INFO,
             opens_on_hover: false,
+            name: None,
             on_click,
         }
+    }
+
+    /// Returns the button with the `name` that a screen reader is told, such as
+    /// "Help: Lighting". While the explanation is open, it is told as its help.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     /// Returns the button with `sign` in place of the information icon. Say in
@@ -58,7 +69,10 @@ impl<Msg: 'static> From<HelpButton<Msg>> for Element<Msg> {
             is_open: button.is_open,
             sign: button.sign,
         };
-        let element = Self::leaf(face).key("help").on_click(button.on_click);
+        let mut element = Self::leaf(face).key("help").on_click(button.on_click);
+        if let Some(name) = button.name {
+            element = element.told(name);
+        }
         let text = button.text;
         let explanation = move || popup_text(&text);
         if button.opens_on_hover {

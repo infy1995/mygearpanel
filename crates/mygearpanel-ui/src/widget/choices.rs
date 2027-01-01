@@ -115,13 +115,15 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                 } else {
                     button
                 };
-                if !enabled {
-                    return button;
-                }
-                let button = button.on_click(msg);
-                match hint {
+                // Also without a click: the label is all that names it.
+                let button = match hint {
                     Some(hint) => button.popup_on_hover(move || popup_text(&hint), false),
                     None => button,
+                };
+                if enabled {
+                    button.on_click(msg)
+                } else {
+                    button
                 }
             });
         if is_joined {

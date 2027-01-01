@@ -393,6 +393,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 - Widgets only describe; they take every color and size from the `Theme`
   and draw only through `Canvas`, so a `RecordingCanvas` can check in a test
   exactly what they draw.
+- Every `Draw` also says what it is (`Draw::tell`). `Program::describe` makes a
+  flat description of the page from that, only when somebody asks, for a program
+  that reads it to the user; `Program::act` uses a control of it by its id.
 - Blocking work never runs on the UI thread. `update` returns an `Effect`;
   the caller starts it on a worker thread, which reports back with a message
   through a `Proxy` (a channel plus a posted window message that wakes the

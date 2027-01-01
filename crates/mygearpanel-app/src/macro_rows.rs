@@ -333,6 +333,7 @@ impl<'a> MacroRows<'a> {
         let note = |text: &str| Status {
             text: text.to_owned(),
             is_warning: false,
+            is_failure: false,
         };
         if let Some(text) = self.busy_text() {
             return Some(note(text));
@@ -344,6 +345,7 @@ impl<'a> MacroRows<'a> {
             Some(Status {
                 text: text.to_owned(),
                 is_warning: true,
+                is_failure: false,
             })
         };
         let room = self.spec.bytes;
@@ -356,7 +358,11 @@ impl<'a> MacroRows<'a> {
             let text = self.failure_text(strings.macro_not_stored, failure.reason);
             let does_nothing = stored == StoredWork::Set(KeyWork::Nothing);
             let then = does_nothing.then_some(strings.key_does_nothing_now);
-            return warning(&then.map_or(text.clone(), |then| format!("{text} {then}")));
+            let text = then.map_or(text.clone(), |then| format!("{text} {then}"));
+            return warning(&text).map(|status| Status {
+                is_failure: true,
+                ..status
+            });
         }
         let recorded = self.recorded.filter(|recorded| recorded.key == key);
         let ended = recorded.and_then(|recorded| self.ended(recorded.end));

@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use mygearpanel_core::{PairRule, PollingRate};
+use mygearpanel_core::{PairRule, PollingRate, RgbColor};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, CALLOUT_ROOM, Card,
@@ -25,6 +25,7 @@ use mygearpanel_ui::{
 };
 
 use crate::app::{Msg, page};
+use crate::color_picker;
 use crate::keyboard_page::{keyboard_map, map_part};
 use crate::mouse_page;
 use crate::sample::sample_dpi;
@@ -305,10 +306,10 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("Equalizer", equalizers(gallery, strings)),
             section("LevelChart", level_chart(strings)),
             section("ColorSwatch", color_swatches(gallery, strings)),
-            section("ColorField, ColorStrip", color_fields(gallery)),
+            section("ColorField, ColorStrip", color_fields(gallery, strings)),
             section("GradientBar", gradient_bars(gallery)),
-            section("HexField", hex_fields(gallery)),
-            section("TextField", text_field(gallery)),
+            section("HexField", hex_fields(gallery, strings)),
+            section("TextField", text_field(gallery, strings)),
             section("PartMap", part_maps()),
             section("PartMap, MapSign, PartTone", part_map_signs()),
             section("ShapeMap", shape_maps()),
@@ -432,6 +433,7 @@ fn page_heads(strings: &Strings) -> Element<Msg> {
             strings.not_answering, strings.press_any_key
         ))
         .help(
+            (strings.help_for)(strings.not_answering),
             strings.keyboard_asleep,
             false,
             gallery_msg(GalleryMsg::DismissSample),
@@ -579,6 +581,7 @@ fn sample_groups(gallery: &Gallery, strings: &Strings) -> Groups<Msg> {
         Group::new()
             .title(strings.sensitivity)
             .help(
+                (strings.help_for)(strings.sensitivity),
                 strings.dpi_hint,
                 gallery.help,
                 gallery_msg(GalleryMsg::ToggleHelp),
@@ -776,7 +779,8 @@ fn menus(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             false,
             gallery_msg(GalleryMsg::DismissSample),
         );
-        Element::from(menu.enabled(enabled)).key(("more", enabled))
+        let menu = Element::from(menu.enabled(enabled)).told(strings.profile_options);
+        menu.key(("more", enabled))
     };
     let (left, below) = MENU_ROOM;
     let buttons = Element::row(vec![
@@ -936,7 +940,7 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
 }
 
 /// Returns a color field with its strip and their disabled look.
-fn color_fields(gallery: &Gallery) -> Element<Msg> {
+fn color_fields(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let pair = |enabled: bool| {
         let pick = |color, _| gallery_msg(GalleryMsg::PickColor(color));
         let field = ColorField::new(gallery.picked)
@@ -946,7 +950,9 @@ fn color_fields(gallery: &Gallery) -> Element<Msg> {
             .enabled(enabled)
             .on_pick(pick);
         // Both pairs are on one row, so they need keys of their own.
-        Element::row(vec![field.into(), strip.into()])
+        let field = Element::from(field).told(strings.color);
+        let strip = Element::from(strip).told(strings.color_brightness);
+        Element::row(vec![field, strip])
             .spacing(Space::M)
             .key(enabled)
     };
@@ -969,23 +975,25 @@ fn gradient_bars(gallery: &Gallery) -> Element<Msg> {
 }
 
 /// Returns a hex field and its disabled look.
-fn hex_fields(gallery: &Gallery) -> Element<Msg> {
+fn hex_fields(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let field = |enabled| {
-        HexField::new(Color::from_hex(gallery.code))
+        let field = HexField::new(Color::from_hex(gallery.code))
             .enabled(enabled)
             .on_commit(|color| {
                 let code = u32::from_be_bytes([0, color.r, color.g, color.b]);
                 Some(gallery_msg(GalleryMsg::SetCode(code)))
-            })
-            .into()
+            });
+        Element::from(field).told(strings.color)
     };
     Element::row(vec![field(true), field(false)]).spacing(Space::L)
 }
 
 /// Returns a text field.
-fn text_field(gallery: &Gallery) -> Element<Msg> {
+fn text_field(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let on_type = |typing| gallery_msg(GalleryMsg::Type(typing));
-    let field = TextField::new(gallery.text.as_str(), "Search", on_type).sign(Glyph::SEARCH);
+    let field = TextField::new(gallery.text.as_str(), "Search", on_type)
+        .clear_named(strings.clear_text)
+        .sign(Glyph::SEARCH);
     Element::row(vec![Element::from(field).width(Length::Fixed(200.0))])
 }
 
@@ -996,12 +1004,16 @@ fn steps(gallery: &Gallery) -> Element<Msg> {
             gallery_msg(GalleryMsg::SelectLevel(level))
         });
         // Both are on one row, so they need keys of their own.
-        Element::from(bars.enabled(enabled)).key(enabled)
+        Element::from(bars.enabled(enabled))
+            .told("Steps")
+            .key(enabled)
     };
     let unknown = Steps::new(0, LEVELS, |level| {
         gallery_msg(GalleryMsg::SelectLevel(level))
     });
-    let unknown = Element::from(unknown.chosen(false)).key("none chosen");
+    let unknown = Element::from(unknown.chosen(false))
+        .told("Steps")
+        .key("none chosen");
     Element::row(vec![bars(true), bars(false), unknown]).spacing(Space::L)
 }
 
@@ -1018,15 +1030,25 @@ fn color_swatches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             } else {
                 swatch
             };
-            swatch
+            let swatch = swatch
                 .selected(index == gallery.swatch)
-                .on_click(gallery_msg(GalleryMsg::SelectSwatch(index)))
-                .into()
+                .on_click(gallery_msg(GalleryMsg::SelectSwatch(index)));
+            told_swatch(swatch, rgb, strings)
         })
         .collect();
-    items.push(ColorSwatch::new(Color::from_hex(SWATCH_COLORS[0])).into());
-    items.push(ColorSwatch::sample(Color::from_hex(SWATCH_COLORS[gallery.swatch])).into());
+    let first = ColorSwatch::new(Color::from_hex(SWATCH_COLORS[0]));
+    items.push(told_swatch(first, SWATCH_COLORS[0], strings));
+    let chosen = SWATCH_COLORS[gallery.swatch];
+    let sample = ColorSwatch::sample(Color::from_hex(chosen));
+    items.push(told_swatch(sample, chosen, strings));
     Element::row(items).spacing(Space::S)
+}
+
+/// Returns `swatch` of the color `rgb`, told as the picker tells it.
+fn told_swatch(swatch: ColorSwatch<Msg>, rgb: u32, strings: &Strings) -> Element<Msg> {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    let name = color_picker::color_name(RgbColor::new(r, g, b), strings);
+    Element::from(swatch).told(name)
 }
 
 /// Returns a small screen with a picture and a dark one.

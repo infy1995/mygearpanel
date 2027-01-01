@@ -88,6 +88,8 @@ pub(crate) fn view(
     if is_long {
         return titled_row(vec![menu.into()]);
     }
+    // "…" says nothing to a screen reader.
+    let menu = Element::from(menu).told(strings.profile_options);
     let options = names
         .iter()
         .enumerate()
@@ -95,6 +97,7 @@ pub(crate) fn view(
     titled_row(vec![
         Label::new(strings.profile).role(TextRole::Muted).into(),
         Choices::new(options, active).enabled(enabled).into(),
-        menu.into(),
+        menu,
     ])
+    .told_group(strings.profile)
 }

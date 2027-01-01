@@ -95,6 +95,8 @@ pub struct Strings {
     /// Badge beside the name of a device whose battery is low, in place of the level:
     /// "Low battery, 15%".
     pub low_battery_badge: fn(u8) -> String,
+    /// The same as [`Self::low_battery_badge`], as a screen reader is told it.
+    pub low_battery_told: fn(u8) -> String,
     /// In place of "Not connected" beside the name of a wireless keyboard, a wireless mouse or a
     /// headset on its own page, followed by what helps: "Not answering".
     pub not_answering: &'static str,
@@ -1731,6 +1733,8 @@ pub struct Strings {
     /// Hint of the button that says how many keys are selected ("Selected: 4 ✕") and drops
     /// them: "Deselect".
     pub deselect: &'static str,
+    /// What a screen reader is told for the button with the number of selected parts.
+    pub deselect_count: fn(usize) -> String,
     /// Button that takes back the last color: "Undo".
     pub undo: &'static str,
     /// Hint of the button that gives a setting its old value back, with the name of the setting
@@ -1760,4 +1764,25 @@ pub struct Strings {
     /// keyboard's own lighting profile untouched. Brightness scales the static
     /// color."
     pub lighting_hint: &'static str,
+    /// Told in place of the "i" of an explanation, with the title that it explains:
+    /// "Help: Lighting".
+    pub help_for: fn(&str) -> String,
+    /// Told in place of the "…" of the profiles: "Profile options".
+    pub profile_options: &'static str,
+    /// Told in place of the drawing of a device, with its name: "Drawing: K100".
+    pub drawing_of: fn(&str) -> String,
+    /// Told as the level of a row of bars: "Level 4 of 5".
+    pub level_of: fn(usize, usize) -> String,
+    /// Told in place of the field of a color and of its code: "Color".
+    pub color: &'static str,
+    /// Told in place of the strip beside that field: "Color brightness".
+    pub color_brightness: &'static str,
+    /// Told for the ready colors, in their order: "red", "orange" and so on.
+    pub color_names: [&'static str; 8],
+    /// Told in place of the cross that empties a field: "Clear text".
+    pub clear_text: &'static str,
+    /// Told once, after its name, when a device that was silent answers again: "Connected".
+    pub connected: &'static str,
+    /// Told once when the recording of a macro ends: "Recording ended".
+    pub recording_ended: &'static str,
 }

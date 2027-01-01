@@ -41,6 +41,7 @@ use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::canvas::{DrawCall, Fill};
 use mygearpanel_ui::element::{Adjust, Interaction, WidgetId};
 use mygearpanel_ui::shell::SessionState;
+use mygearpanel_ui::tell::Tone;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::{
     Color, Element, InputEvent, Key, Pick, Point, Program, RecordingCanvas, Rect, Size,
@@ -149,6 +150,13 @@ impl TestApp {
 
     fn shows(&self, text: &str) -> bool {
         self.texts().iter().any(|shown| shown == text)
+    }
+
+    /// Tells whether `text` is among the news that a screen reader tells at once.
+    fn tells_at_once(&self, text: &str) -> bool {
+        let nodes = self.program.describe().nodes.into_iter();
+        let mut news = nodes.filter_map(|node| node.news);
+        news.any(|news| news.tone == Tone::Urgent && news.text == text)
     }
 
     /// Tells whether the page offers to take back the last color.

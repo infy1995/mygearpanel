@@ -36,6 +36,7 @@ pub(crate) const PL: Strings = Strings {
     battery_not_connected,
     battery_last,
     low_battery_badge,
+    low_battery_told,
     not_answering: "Nie odpowiada",
     press_any_key: "naciśnij dowolny klawisz",
     move_mouse: "porusz myszą",
@@ -845,6 +846,7 @@ pub(crate) const PL: Strings = Strings {
     part_play: "Graj",
     part_next: "Dalej",
     deselect: "Odznacz",
+    deselect_count,
     undo: "Cofnij",
     back_to: |setting, value| format!("Wróć do: {setting}, {value}"),
     switch_on: "wł.",
@@ -858,6 +860,25 @@ pub(crate) const PL: Strings = Strings {
     color_off: "Zgaszone",
     lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
                     stały kolor.",
+    help_for,
+    profile_options: "Opcje profilu",
+    drawing_of,
+    level_of,
+    color: "Kolor",
+    color_brightness: "Jasność koloru",
+    color_names: [
+        "czerwony",
+        "pomarańczowy",
+        "żółty",
+        "zielony",
+        "błękitny",
+        "niebieski",
+        "fioletowy",
+        "biały",
+    ],
+    clear_text: "Wyczyść tekst",
+    connected: "Połączono",
+    recording_ended: "Nagrywanie zakończone",
 };
 
 fn profile_named(name: &str) -> String {
@@ -924,6 +945,14 @@ fn frequency(hertz: u16) -> String {
 
 fn low_battery_badge(percent: u8) -> String {
     format!("Niski poziom, {percent}%")
+}
+
+fn low_battery_told(percent: u8) -> String {
+    format!("Bateria: niski poziom, {percent}%")
+}
+
+fn deselect_count(count: usize) -> String {
+    format!("Odznacz, zaznaczone: {count}")
 }
 
 fn battery_last(percent: u8) -> String {
@@ -1116,6 +1145,18 @@ fn press_to_switch_on(shortcut: &str) -> String {
 
 fn press_to_switch_off(shortcut: &str) -> String {
     format!("Naciśnij {shortcut}, żeby wyłączyć.")
+}
+
+fn help_for(title: &str) -> String {
+    format!("Pomoc: {title}")
+}
+
+fn drawing_of(name: &str) -> String {
+    format!("Rysunek: {name}")
+}
+
+fn level_of(level: usize, count: usize) -> String {
+    format!("Poziom {level} z {count}")
 }
 
 fn press_shortcut(shortcut: &str) -> String {

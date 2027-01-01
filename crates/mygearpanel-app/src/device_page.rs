@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
 use mygearpanel_i18n::Strings;
+use mygearpanel_ui::tell::Tone;
 use mygearpanel_ui::widget::{Badge, Banner, Button, Group, Groups, PageHead, PartMap, Tabs};
 use mygearpanel_ui::{Align, Element, Glyph, Length, Replay, Space};
 
@@ -116,6 +117,9 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
         .width(Length::Fill)
         .scrollable()
         .scroll_name(shown_on_page(model));
+    // The same for every tab, so it is named here.
+    let name = (model.strings().drawing_of)(&device.name);
+    let drawing = drawing.map(|(element, room)| (element.told(name), room));
     Element::workbench(head(model, device), drawing, bar, options)
 }
 
@@ -130,7 +134,8 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     }
     let low = view.filter(|view| has_low_battery(model, view));
     head = if let Some(battery) = low.and_then(|view| view.battery) {
-        head.badge(Badge::warning((strings.low_battery_badge)(battery.percent)))
+        let badge = Badge::warning((strings.low_battery_badge)(battery.percent));
+        head.badge(badge.told((strings.low_battery_told)(battery.percent)))
     } else {
         // Until the worker has reported the device there is nothing to say about it.
         match view {
@@ -142,6 +147,7 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
                     head.shorter(format!("{state} · {helps}"))
                         .shorter(state)
                         .help(
+                            (strings.help_for)(state),
                             reason,
                             model.open_help == Some(topic),
                             Msg::ToggleHelp(topic),
@@ -155,6 +161,7 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     if view.is_some_and(headset_page::is_mic_muted) {
         head = head.badge(Badge::quiet(Glyph::MIC_OFF, strings.mic_muted));
     }
+    let news = view.and_then(|view| connection_news(model, view));
     let mut end = Vec::new();
     if let Some(view) = view
         && view.supported.iter().any(|&kind| has_undo(kind))
@@ -185,7 +192,11 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     }
     // The same control of another device is another control: the keyboard focus must not
     // move there.
-    Element::from(head).key(&device.ids)
+    let head = Element::from(head).key(&device.ids);
+    match news {
+        Some((tone, text)) => head.announced(tone, Some(text)),
+        None => head,
+    }
 }
 
 /// Returns what the step back of the setting of `view` changed last says, if there is one.
@@ -193,12 +204,38 @@ pub(crate) fn undo_text(model: &Model, view: &DeviceView) -> Option<String> {
     back_to(view, undoable(model, view)?, model.strings())
 }
 
+/// Returns what the head of the page of `view` tells by itself: that the device does not
+/// answer ([`silence`]), and once it does again, that it is back.
+fn connection_news(model: &Model, view: &DeviceView) -> Option<(Tone, String)> {
+    let strings = model.strings();
+    let name = crate::app::full_name(model, model.selected_device);
+    match silence(view, is_left_alone(model, view), strings) {
+        Some((helps, _)) => {
+            // A sentence each, so what helps starts with a capital.
+            let mut rest = helps.chars();
+            let first = rest.next().into_iter().flat_map(char::to_uppercase);
+            let helps: String = first.chain(rest).collect();
+            let state = strings.not_answering.to_lowercase();
+            Some((Tone::Polite, format!("{name}: {state}. {helps}")))
+        }
+        None => view.connection.map(|_| {
+            let state = strings.connected.to_lowercase();
+            (Tone::Over, format!("{name}: {state}"))
+        }),
+    }
+}
+
 /// Returns the button that gives the setting of a device changed last its old value back, with
 /// its hint. Without `undo` only its place is there, so nothing moves when it comes or goes.
 pub(crate) fn undo_button(undo: Option<(DeviceKey, String)>) -> Element<Msg> {
     let button = Button::square(Glyph::UNDO);
     match undo {
-        Some((device, text)) => button.hint(text).on_click(Msg::UndoSetting(device)).into(),
+        Some((device, text)) => {
+            // Told with its whole hint: on the desk the first line is only the device.
+            let button = button.hint(text.clone()).on_click(Msg::UndoSetting(device));
+            // On the desk the hint has two lines; a name has one.
+            Element::from(button).told(text.replace('\n', ", "))
+        }
         None => Element::from(button).only_place(),
     }
 }
@@ -255,6 +292,7 @@ fn failure_banners(model: &Model) -> impl Iterator<Item = (DeviceKey, Banner<Msg
     model.failures.iter().filter(shows).map(move |shown| {
         let device = shown.failure.device;
         let banner = Banner::danger(failure_message(model, shown))
+            .announced_times(shown.times)
             .action(strings.dismiss, Msg::DismissFailure(device));
         (device, banner)
     })

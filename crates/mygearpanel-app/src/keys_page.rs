@@ -14,6 +14,7 @@ use mygearpanel_core::{
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::canvas::TextAlign;
+use mygearpanel_ui::tell::Tone;
 use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::{
     Button, ChoiceButton, Choices, Group, Icon, IconTone, KeyCaps, Label, MapPart, MapSign,
@@ -260,6 +261,8 @@ pub(crate) struct Status {
     pub text: String,
     /// Whether something is wrong.
     pub is_warning: bool,
+    /// Whether it is a failure, which a screen reader is told at once.
+    pub is_failure: bool,
 }
 
 /// How the button looks that stores a macro. Its place is always there.
@@ -485,7 +488,13 @@ impl KeysPage<'_> {
     }
 
     fn help_button(&self) -> Element<Msg> {
-        help_button(HelpTopic::Keys, self.keys.help.as_str(), self.help).into()
+        help_button(
+            HelpTopic::Keys,
+            (self.strings.help_for)(self.strings.keys),
+            self.keys.help.as_str(),
+            self.help,
+        )
+        .into()
     }
 
     /// Returns the line with the `picked` part, drawn as a key, and what it does
@@ -607,6 +616,9 @@ impl KeysPage<'_> {
             _ => button.once_per_press().leaves_focus_near(),
         };
         let text = match &stored.status {
+            Some(status) if status.is_failure => {
+                warning(&status.text).announced(Tone::Urgent, None)
+            }
             Some(status) if status.is_warning => warning(&status.text),
             Some(status) => muted(&status.text),
             None => Element::spacer().height(Length::Hug),
@@ -778,6 +790,7 @@ impl KeysPage<'_> {
         ];
         let times = times.into_iter().filter_map(|(name, time, change)| {
             let field = self.time_field(time?, move |time| KeysMsg::ChangePress(change(time)));
+            let field = field.told(name);
             let label = Element::from(Label::new(name)).width_from_theme(time_name_width);
             Some(Element::row(vec![label, field]).spacing(Space::S).key(name))
         });
@@ -835,13 +848,19 @@ impl KeysPage<'_> {
     /// they would take more than two lines beside the drawing. `help` explains them.
     fn playback_line(&self, mode: PlayMode, modes: &[PlayMode], help: &str) -> Element<Msg> {
         let strings = self.strings;
-        let help = help_button(HelpTopic::Macro, help, self.help);
+        let help = help_button(
+            HelpTopic::Macro,
+            (strings.help_for)(strings.macro_playback),
+            help,
+            self.help,
+        );
         let name = titled_row(vec![Label::new(strings.macro_playback).into(), help.into()]);
         let modes = modes.iter().map(|&offered| self.mode_choice(mode, offered));
         let modes = Element::wrapping_row(modes.collect()).spacing(Space::S);
         Element::column(vec![name, modes])
             .spacing(Space::Xs)
             .key(strings.macro_playback)
+            .told_group(strings.macro_playback)
     }
 
     /// Returns the button for the `offered` way to play a macro, which plays as `mode`
@@ -859,7 +878,7 @@ impl KeysPage<'_> {
         let PlayMode::Times(count) = offered else {
             return button;
         };
-        let field = self.count_field(count);
+        let field = self.count_field(count).told(self.strings.macro_times);
         let field = if is_chosen { field } else { field.only_place() };
         Element::row(vec![button, field]).spacing(Space::S)
     }
@@ -871,14 +890,15 @@ impl KeysPage<'_> {
             (asked != count).then_some(Msg::Keys(KeysMsg::SetMode(PlayMode::Times(asked))))
         };
         let shown = u32::from(count.get());
-        NumberField::new(shown)
+        let field = NumberField::new(shown)
             .digits(COUNT_DIGITS)
             .unit("×")
             .enabled(self.is_enabled())
             .once_per_press()
             .on_commit(change)
-            .on_step(move |steps| change(shown.saturating_add_signed(steps)))
-            .into()
+            .on_step(move |steps| change(shown.saturating_add_signed(steps)));
+        // The sign says "times" only to the eye.
+        Element::from(field).told_value(shown.to_string())
     }
 
     /// Returns the line that chooses the `pauses` of a macro.
@@ -923,6 +943,8 @@ impl KeysPage<'_> {
             .icon(Glyph::STOP)
             .on_click(Msg::Keys(KeysMsg::StopRecording));
         let recording = row(Label::new(strings.recording_hint), vec![stop.into()]);
+        // Both are news of one place, so the end is told only after the start was.
+        let recording = recording.announced(Tone::Polite, Some(strings.recording_hint.to_owned()));
         if self.keys.is_recording {
             return recording;
         }
@@ -945,7 +967,9 @@ impl KeysPage<'_> {
             record.into()
         });
         // The hint takes two lines in a small window.
-        row(Label::new(keys).trimmed(), buttons).room_for(vec![recording])
+        let ended = Some(strings.recording_ended.to_owned());
+        let keys = row(Label::new(keys).trimmed(), buttons).announced(Tone::Over, ended);
+        keys.room_for(vec![recording])
     }
 
     /// Returns the switches for the `shortcuts` that the lock is for.
@@ -960,7 +984,12 @@ impl KeysPage<'_> {
                 .width(Length::Fill)
         });
         let (topic, text) = (HelpTopic::ShortcutLock, strings.shortcut_lock_hint);
-        let help = help_button(topic, text, self.help);
+        let help = help_button(
+            topic,
+            (strings.help_for)(strings.shortcut_lock_what),
+            text,
+            self.help,
+        );
         let title = titled_row(vec![
             Label::new(strings.shortcut_lock_what)
                 .role(TextRole::SectionTitle)
@@ -994,13 +1023,25 @@ pub(crate) fn debounce_group(
     })
     .chosen(level.is_some())
     .enabled(view.can_change());
+    let mut steps = Element::from(steps).told(strings.debounce_of_all_keys);
+    if level.is_some() {
+        let count = usize::from(levels);
+        steps = steps.told_value((strings.level_of)(position + 1, count));
+    }
     let row = titled_row(vec![
         muted(strings.debounce_faster),
-        steps.into(),
+        steps,
         muted(strings.debounce_safer),
     ]);
     let group = Group::new().title(strings.debounce_of_all_keys).child(row);
-    with_help(group, HelpTopic::Debounce, strings.debounce_help, help).into()
+    with_help(
+        group,
+        HelpTopic::Debounce,
+        (strings.help_for)(strings.debounce_of_all_keys),
+        strings.debounce_help,
+        help,
+    )
+    .into()
 }
 
 /// Returns what is wrong, what that means, and the buttons that settle it.
@@ -1012,7 +1053,8 @@ fn problem_lines(problem: &Problem) -> Element<Msg> {
     // The text of the question is shorter, but its buttons stay on the same line.
     let texts = problem.texts.iter().map(|text| Label::new(*text).into());
     let text = Element::from(Label::new(problem.text)).room_for(texts.collect());
-    let failure = problem.failure.as_deref().map(warning);
+    let failure = problem.failure.as_deref();
+    let failure = failure.map(|text| warning(text).announced(Tone::Urgent, None));
     let button = |button: &RowButton| {
         let face = if button.is_primary {
             Button::primary(button.name)

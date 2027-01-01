@@ -445,10 +445,17 @@ fn options_group(
         .title(format!("{} (%)", strings.low_battery_level))
         .child(levels)
         .child(Label::new(strings.charge_notice).role(TextRole::SectionTitle))
-        .child(notices)
+        .child(Element::from(notices).told_group(strings.charge_notice))
         .child(switch);
     let text = strings.low_battery_level_hint;
-    with_help(group, HelpTopic::LowBattery, text, help).into()
+    with_help(
+        group,
+        HelpTopic::LowBattery,
+        (strings.help_for)(strings.low_battery_level),
+        text,
+        help,
+    )
+    .into()
 }
 
 #[cfg(test)]
