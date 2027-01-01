@@ -2,11 +2,11 @@
 
 use mygearpanel_app::effects::EdgeLight;
 use mygearpanel_app::selection::{DrawingMsg, PartGroup};
-use mygearpanel_core::{DeviceKind, ScrollGuard};
+use mygearpanel_core::{DeviceKind, HeadsetSettingKind, ScrollGuard};
 use mygearpanel_ui::widget::MapPick;
 use mygearpanel_ui::{Cursor, Step};
 
-use super::frame::{device_pages, shown_in};
+use super::frame::{device_pages, pages_without_a_drawing, shown_in};
 use super::*;
 
 /// Returns the drawing of the device on the page.
@@ -43,11 +43,12 @@ fn on_another_tab(effect: EffectKind) -> TestApp {
 }
 
 #[test]
-fn every_tab_of_a_mouse_or_a_known_keyboard_has_one_drawing_and_no_other_page_has_one() {
+fn every_tab_of_a_device_but_an_unknown_keyboard_has_one_drawing_and_no_other_page_has_one() {
     let mut seen = [0, 0];
-    for (name, model) in device_pages() {
+    for (name, model) in device_pages().chain(pages_without_a_drawing()) {
         let view = &model.device_views[model.selected_device];
-        let (has_layout, is_mouse) = (view.layout.is_some(), view.info.kind == DeviceKind::Mouse);
+        let has_layout = view.layout.is_some();
+        let is_drawn = has_layout || view.info.kind != DeviceKind::Keyboard;
         let program = shown_in(model, WINDOW_SIZE);
         let root = program.root();
 
@@ -57,11 +58,7 @@ fn every_tab_of_a_mouse_or_a_known_keyboard_has_one_drawing_and_no_other_page_ha
             "{name}"
         );
         let has_place = drawing(root).rect().height > 0.0;
-        assert_eq!(
-            has_place,
-            has_layout || is_mouse,
-            "{name}: where it belongs"
-        );
+        assert_eq!(has_place, is_drawn, "{name}: where it belongs");
         seen[usize::from(has_place)] += 1;
     }
     assert!(seen.iter().all(|&count| count > 10), "{seen:?}");
@@ -888,5 +885,334 @@ fn drawing_of_a_mouse_that_is_away_has_no_targets() {
         app.click_at(at);
         assert_eq!(app.model().selected_tab, tab);
         assert_eq!(lit(&app), 0);
+    }
+}
+
+/// Returns the point of the headset at `x` and `y` of the units of its drawing.
+fn on_headset(app: &TestApp, x: f32, y: f32) -> Point {
+    let calls = painted(app).into_iter();
+    let mut paths = calls.filter_map(|call| match call {
+        DrawCall::Path { steps, .. } => Some(steps),
+        _ => None,
+    });
+    // The band, above the pad. It is 384 wide.
+    let band = paths.nth(1).expect("the band");
+    let (Step::Move(left, side), Step::Curve([.., right, _])) = (band[0], band[2]) else {
+        panic!("not the band: {band:?}");
+    };
+    let scale = (right - left) / 384.0;
+    Point::new(left.midpoint(right) + x * scale, side + (y - 192.0) * scale)
+}
+
+/// The tabs of a headset that its drawing opens, by their number.
+const SOUND: usize = 0;
+const MICROPHONE: usize = 1;
+const CONTROLS: usize = 2;
+
+/// A point of each part of the headset that no other one covers, and the tab that it opens.
+const ON_PARTS: [(usize, f32, f32); 5] = [
+    (SOUND, 225.0, 300.0),
+    (SOUND, -225.0, 300.0),
+    (CONTROLS, 237.0, 350.0),
+    (CONTROLS, 244.5, 296.0),
+    (MICROPHONE, 73.0, 435.0),
+];
+
+/// Returns the names of the rows of the headset with all parts, from top to bottom.
+fn names_of_rows(strings: &Strings) -> [&'static str; 4] {
+    [
+        strings.noise_cancellation,
+        strings.wheel,
+        strings.button,
+        strings.microphone,
+    ]
+}
+
+/// Returns the headset of `state` in the window `window`.
+fn headset_in(window: Size, state: SampleState) -> TestApp {
+    app_in(window, &devices_in(state)[0], false)
+}
+
+/// Returns the middle of the row on the drawing whose ground tells that it is under the mouse.
+fn lit_row(app: &TestApp) -> Option<Point> {
+    let color = app.program.theme().colors.control_hover;
+    let place = drawing(app.program.root()).rect();
+    let painted = app.painted();
+    painted.calls().iter().find_map(|call| match call {
+        DrawCall::FillRect { rect, fill, .. }
+            if *fill == Fill::Solid(color) && place.contains(rect.center()) =>
+        {
+            Some(rect.center())
+        }
+        _ => None,
+    })
+}
+
+/// Returns the texts of the drawing from top to bottom.
+fn rows_of(app: &TestApp) -> Vec<String> {
+    texts_of(app).into_iter().map(|(text, _)| text).collect()
+}
+
+#[test]
+fn row_and_part_of_the_headset_light_together() {
+    let mut app = TestApp::new(devices_in(SampleState::Headset));
+    let names = names_of_rows(app.strings());
+    let rows = [0, 0, 1, 2, 3].map(|row| names[row]);
+    for ((_, x, y), name) in ON_PARTS.into_iter().zip(rows) {
+        let row = drawn_at(&app, name);
+        // Both plates of the cups are one part.
+        let shapes = if name == names[0] { 2 } else { 1 };
+        for at in [on_headset(&app, x, y), row.center()] {
+            app.event(InputEvent::PointerMoved(at));
+
+            let ground = lit_row(&app).expect(name);
+            assert!((ground.y - row.bottom()).abs() < 5.0, "{name}: {ground:?}");
+            assert_eq!(lit(&app), shapes, "{name}");
+        }
+    }
+}
+
+#[test]
+fn each_row_and_part_opens_its_tab() {
+    let mut app = TestApp::new(devices_in(SampleState::Headset));
+    let names = names_of_rows(app.strings());
+    let on_parts = ON_PARTS.map(|(tab, x, y)| (tab, on_headset(&app, x, y)));
+    let on_rows = [SOUND, CONTROLS, CONTROLS, MICROPHONE];
+    let on_rows = on_rows.into_iter().zip(names);
+    let on_rows = on_rows.map(|(tab, name)| (tab, drawn_at(&app, name).center()));
+    let points: Vec<(usize, Point)> = on_rows.chain(on_parts).collect();
+    for (tab, at) in points {
+        app.click(app.strings().device);
+
+        app.click_at(at);
+
+        assert_eq!(app.model().selected_tab, tab, "{at:?}");
+        assert_eq!(app.effects(), [], "{at:?}");
+    }
+}
+
+#[test]
+fn headset_without_noise_cancellation_starts_with_equalizer_and_limiter() {
+    let app = TestApp::new(devices_in(SampleState::HeadsetSimple));
+    let strings = app.strings();
+
+    let expected = [
+        strings.equalizer_short,
+        strings.preset_bass,
+        strings.volume_limiter,
+        strings.snap_tap_on,
+        strings.microphone,
+        strings.snap_tap_on,
+    ];
+
+    assert_eq!(rows_of(&app), expected);
+}
+
+#[test]
+fn headset_tells_that_its_noise_cancellation_is_off() {
+    let mut headset = devices_in(SampleState::Headset).remove(0);
+    for setting in &mut headset.settings {
+        if let Setting::Headset(HeadsetSetting::NoiseCancellation(on)) = setting {
+            *on = false;
+        }
+    }
+    let app = TestApp::new(vec![headset]);
+
+    let first = &rows_of(&app)[..2];
+
+    let strings = app.strings();
+    assert_eq!(first, [strings.noise_cancellation, strings.mute_led_off]);
+}
+
+#[test]
+fn headset_shows_no_value_that_it_has_not_told() {
+    let mut headset = devices_in(SampleState::Headset).remove(0);
+    headset.settings.clear();
+    let mut app = TestApp::new(vec![headset]);
+    assert_eq!(rows_of(&app), [""; 0]);
+    let tab = app.model().selected_tab;
+
+    for (_, x, y) in ON_PARTS {
+        let at = on_headset(&app, x, y);
+        app.event(InputEvent::PointerMoved(at));
+        assert_eq!(app.program.cursor(), Cursor::Arrow);
+        app.click_at(at);
+        assert_eq!(app.model().selected_tab, tab);
+    }
+}
+
+#[test]
+fn headset_never_has_more_than_four_rows() {
+    let full = devices_in(SampleState::Headset).remove(0);
+    let optional = [
+        SettingKind::Headset(HeadsetSettingKind::NoiseCancellation),
+        SettingKind::Headset(HeadsetSettingKind::Wheel),
+        SettingKind::Headset(HeadsetSettingKind::Button),
+        SettingKind::Headset(HeadsetSettingKind::MicMuted),
+    ];
+    for without in 0..16_u8 {
+        let mut headset = full.clone();
+        let is_out = |kind: SettingKind| {
+            let index = optional.iter().position(|&it| it == kind);
+            index.is_some_and(|index| without & (1 << index) != 0)
+        };
+        headset.supported.retain(|&kind| !is_out(kind));
+        headset.settings.retain(|setting| !is_out(setting.kind()));
+        let app = TestApp::new(vec![headset]);
+
+        let rows = rows_of(&app);
+
+        assert!((2..=8).contains(&rows.len()), "{without}: {rows:?}");
+        let limiter = app.strings().volume_limiter;
+        // It gives way to the wheel and the button.
+        let has_room = without & 0b111 == 0b111;
+        assert_eq!(draws(&app, limiter), has_room, "{without}");
+    }
+}
+
+#[test]
+fn fourth_row_with_a_microphone_that_is_on_is_left_out_in_a_low_drawing() {
+    let (low, high) = (WINDOW_MIN_SIZE, Size::new(1280.0, 680.0));
+    for (state, in_low) in [
+        (SampleState::Headset, false),
+        (SampleState::HeadsetAttention, true),
+        // As the third row it always has room.
+        (SampleState::HeadsetSimple, true),
+    ] {
+        for (window, expected) in [(low, in_low), (high, true)] {
+            let app = headset_in(window, state);
+            let has_row = draws(&app, app.strings().microphone);
+            assert_eq!(has_row, expected, "{state:?}, {window:?}");
+        }
+    }
+}
+
+#[test]
+fn muted_microphone_carries_the_sign_of_the_bar() {
+    let signs = |state| {
+        let app = TestApp::new(devices_in(state));
+        let warning = app.program.theme().colors.warning;
+        let calls = painted(&app).into_iter();
+        let signs = calls.filter(move |call| match call {
+            DrawCall::Icon { glyph, color, .. } => (*glyph, *color) == (Glyph::MIC_OFF, warning),
+            _ => false,
+        });
+        let is_warning = app.strings().mic_muted;
+        (signs.count(), draws(&app, is_warning))
+    };
+
+    assert_eq!(signs(SampleState::HeadsetAttention), (1, true));
+    assert_eq!(signs(SampleState::Headset), (0, false));
+}
+
+#[test]
+fn muting_moves_nothing_else_on_the_drawing() {
+    for window in WINDOWS {
+        let app = |muted| {
+            let mut headset = devices_in(SampleState::Headset).remove(0);
+            for setting in &mut headset.settings {
+                if let Setting::Headset(HeadsetSetting::MicMuted(is_muted)) = setting {
+                    *is_muted = muted;
+                }
+            }
+            app_in(window, &headset, false)
+        };
+        let others = |app: &TestApp| {
+            let mut texts = texts_of(app);
+            // The row of the microphone is the last one.
+            texts.truncate(6);
+            let calls = painted(app).into_iter();
+            let paths = calls.filter(|call| matches!(call, DrawCall::Path { .. }));
+            (texts, paths.collect::<Vec<DrawCall>>())
+        };
+
+        assert_eq!(others(&app(true)), others(&app(false)), "{window:?}");
+    }
+}
+
+#[test]
+fn headset_that_is_off_keeps_its_values_and_has_no_targets_and_no_microphone_row() {
+    let on = TestApp::new(devices_in(SampleState::Headset));
+    let mut muted = devices_in(SampleState::HeadsetAttention);
+    muted[0].connection = None;
+    for devices in [devices_in(SampleState::HeadsetOff), muted] {
+        let mut app = TestApp::new(devices);
+        assert_eq!(rows_of(&app), rows_of(&on)[..6]);
+        let is_icon = |call: &DrawCall| matches!(call, DrawCall::Icon { .. });
+        assert!(!painted(&app).iter().any(is_icon), "no sign");
+        app.click(app.strings().device);
+        let tab = app.model().selected_tab;
+
+        assert_eq!(drawing(app.program.root()).clickable_ids(), []);
+        for (_, x, y) in ON_PARTS {
+            app.click_at(on_headset(&app, x, y));
+            assert_eq!(app.model().selected_tab, tab);
+            assert_eq!(lit(&app), 0);
+        }
+    }
+}
+
+#[test]
+fn drawing_of_a_headset_stays_where_it_is_on_every_tab() {
+    for state in [SampleState::Headset, SampleState::HeadsetSimple] {
+        for window in WINDOWS {
+            let mut app = headset_in(window, state);
+            let first = painted(&app);
+            for tab in tabs_in(&app) {
+                app.worker(Msg::SelectTab(tab));
+                assert_eq!(painted(&app), first, "{state:?}, {window:?}, {tab}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rows_of_the_headset_do_not_touch_its_cups() {
+    for state in [SampleState::HeadsetAttention, SampleState::HeadsetSimple] {
+        for window in WINDOWS {
+            let app = headset_in(window, state);
+            // The cushions come closer to the middle than anything else of a cup.
+            let (left, right) = (
+                on_headset(&app, -116.0, 371.0).x,
+                on_headset(&app, 116.0, 371.0).x,
+            );
+            let microphone = on_headset(&app, 73.0, 418.0).y;
+            for (text, place) in texts_of(&app) {
+                let is_between = left < place.x && place.right() < right;
+                assert!(is_between, "{text}, {state:?}, {window:?}: {place:?}");
+                assert!(
+                    place.bottom() <= microphone,
+                    "{text}, {state:?}, {window:?}: {place:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wheel_and_button_explain_their_less_clear_choices() {
+    for language in Language::ALL {
+        let strings = language.strings();
+        for (topic, names) in [
+            (
+                HelpTopic::Wheel,
+                [strings.mic_monitoring_short, strings.noise_gate_short],
+            ),
+            (
+                HelpTopic::Button,
+                [strings.equalizer_short, strings.noise_gate_short],
+            ),
+        ] {
+            let mut app = app_in(WINDOW_SIZE, &devices_in(SampleState::Headset)[0], false);
+            app.worker(Msg::SetLanguage(language));
+            app.worker(Msg::SelectTab(2));
+
+            click_help(&mut app, topic);
+
+            let text = explanation(&app).expect("it is open");
+            for name in names {
+                assert!(text.contains(name), "{name}: {text}");
+            }
+        }
     }
 }

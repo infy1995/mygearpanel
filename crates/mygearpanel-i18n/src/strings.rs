@@ -206,10 +206,11 @@ pub struct Strings {
     pub pairs_not_read_asleep: &'static str,
     /// Of a pair that is stored on one of its keys only, or not the same on both.
     pub pair_stored_in_part: &'static str,
-    /// All pairs are switched on, as the keyboard told last: "On".
+    /// All pairs are switched on, as the keyboard told last; on the drawing of a headset its
+    /// microphone or its volume limiter: "On".
     pub snap_tap_on: &'static str,
     /// The same when they are switched off, and beside the drawing of a mouse for the filter of
-    /// its wheel: "Off".
+    /// its wheel, on the one of a headset for its volume limiter: "Off".
     pub snap_tap_off: &'static str,
     /// The same when it never told: "Not known yet".
     pub snap_tap_not_known: &'static str,
@@ -376,6 +377,8 @@ pub struct Strings {
     /// Slider for how loud the wearer hears their own voice, also a function of the wheel:
     /// "Mic monitoring".
     pub mic_monitoring: &'static str,
+    /// The same as a function of the wheel, where there is little room: "Monitoring".
+    pub mic_monitoring_short: &'static str,
     /// Explains mic monitoring:
     /// "Mic monitoring is how loud you hear your own voice."
     pub mic_monitoring_hint: &'static str,
@@ -390,6 +393,8 @@ pub struct Strings {
     /// Switch for the noise gate, also a function of the wheel and the button:
     /// "Noise gate".
     pub noise_gate: &'static str,
+    /// The same as a function of the wheel or the button, where there is little room: "Gate".
+    pub noise_gate_short: &'static str,
     /// Slider for how loud a sound must be to pass the noise gate: "Threshold".
     pub noise_gate_level: &'static str,
     /// Explains the noise gate:
@@ -403,10 +408,14 @@ pub struct Strings {
     pub wheel_bass: &'static str,
     /// Function of the wheel: "Treble".
     pub wheel_treble: &'static str,
+    /// Explains the functions of the wheel that their short names do not:
+    /// "“Monitoring” is how loud you hear your own voice. ..."
+    pub wheel_help: &'static str,
     /// Group with what the button does: "Button".
     pub button: &'static str,
-    /// Function of the button: "Next equalizer preset".
-    pub button_next_preset: &'static str,
+    /// Explains the functions of the button that their short names do not:
+    /// "“Equalizer” chooses the next equalizer preset. ..."
+    pub button_help: &'static str,
     /// Group with when the headset switches itself off: "Turn off when idle".
     pub auto_shut_off: &'static str,
     /// The headset does not switch itself off: "Never".
@@ -429,7 +438,8 @@ pub struct Strings {
     pub volume_limiter: &'static str,
     /// Group with the brightness of the microphone mute light: "Mute light".
     pub mute_led: &'static str,
-    /// Choice for the mute light being off: "Off".
+    /// Choice for the mute light being off, and on the drawing of a headset its noise
+    /// cancellation: "Off".
     pub mute_led_off: &'static str,
     /// Choice for low mute light brightness: "Low".
     pub mute_led_low: &'static str,
@@ -453,6 +463,9 @@ pub struct Strings {
     pub bluetooth_call_mute_game: &'static str,
     /// Group with an equalizer; its values are in decibels: "Equalizer (dB)".
     pub equalizer: &'static str,
+    /// The same between the cups of the drawing of a headset, over the name of its preset. Also
+    /// the function of the button that goes to the next preset: "Equalizer".
+    pub equalizer_short: &'static str,
     /// Equalizer preset with the sound its maker tuned; a name, not translated.
     pub preset_signature: &'static str,
     /// Flat equalizer preset (all bands at 0 dB).

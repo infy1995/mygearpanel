@@ -1323,6 +1323,8 @@ fn headset_states(language: Language) -> Vec<(&'static str, Model)> {
     vec![
         ("headset-help-switch", help(0, HelpTopic::HearingBoost)),
         ("headset-help-title", help(1, HelpTopic::Microphone)),
+        ("headset-help-wheel", help(2, HelpTopic::Wheel)),
+        ("headset-help-button", help(2, HelpTopic::Button)),
         ("headset-sound-custom", model(Page::Main, language, custom)),
         ("headset-microphone-muted", muted(SampleState::Headset)),
         ("headset-sound", tab(SampleState::Headset, 0)),

@@ -536,6 +536,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rows_of_a_headset_fit_between_its_cups() {
+        // The smallest window leaves this much between them.
+        const ROOM: f32 = 134.0;
+        let mut theme = Theme::dark();
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            for strings in Language::ALL.map(Language::strings) {
+                let names = [
+                    strings.noise_cancellation,
+                    strings.equalizer_short,
+                    strings.volume_limiter,
+                    strings.wheel,
+                    strings.button,
+                    strings.microphone,
+                ];
+                let values = [
+                    "100%",
+                    strings.mute_led_off,
+                    strings.snap_tap_on,
+                    strings.snap_tap_off,
+                    strings.mic_muted,
+                    strings.preset_signature,
+                    strings.preset_bass_and_treble,
+                    strings.mic_monitoring_short,
+                    strings.wheel_game_chat,
+                    strings.wheel_treble,
+                    strings.noise_gate_short,
+                    strings.equalizer_short,
+                    strings.noise_cancellation,
+                ];
+                let names = names.map(|text| (text, TextRole::Caption)).into_iter();
+                let values = values.map(|text| (text, TextRole::SectionTitle));
+                for (text, role) in names.chain(values) {
+                    let style = theme.text_style(role);
+                    let width = system.measure_text(text, &style, f32::INFINITY).width;
+                    assert!(width > 0.0 && width <= ROOM, "{text}, {family:?}: {width}");
+                }
+            }
+        }
+    }
+
     /// Returns the whole name of every model.
     fn whole_names() -> Vec<&'static str> {
         let mut names: Vec<&str> = mygearpanel_logitech::MODELS

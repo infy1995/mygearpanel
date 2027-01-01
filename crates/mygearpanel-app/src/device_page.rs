@@ -468,7 +468,7 @@ fn still_drawing(
     match view.info.kind {
         DeviceKind::Mouse => Some(mouse_page::drawing(model, view)),
         DeviceKind::Keyboard => still_lights(model, view, profiles),
-        DeviceKind::Headset => None,
+        DeviceKind::Headset => Some(headset_page::drawing(model, view)),
     }
 }
 

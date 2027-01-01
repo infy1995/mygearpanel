@@ -7,16 +7,18 @@
 use mygearpanel_core::{
     AutoShutOff, BluetoothCallAttenuation, ButtonFunction, Capabilities, Equalizer,
     EqualizerPresets, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode,
-    HubLight, Level, MicPreset, MuteLedBrightness, Setting, WheelFunction,
+    HubLight, Level, MicPreset, MuteLedBrightness, Setting, SettingKind, WheelFunction,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::theme::{Glyph, TextRole};
-use mygearpanel_ui::widget::{self, Badge, Choices, Group, Label, Switch};
+use mygearpanel_ui::widget::{self, Badge, Choices, Group, Label, Note, Switch};
 
-use crate::app::{DeviceTab, HelpTopic, Msg};
+use crate::app::{DeviceTab, HelpTopic, Model, Msg, asked_of_headset};
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
+use crate::drawings::{self, HeadsetShapes, PartNote, headset};
+use crate::keyboard_page::Drawing;
 use crate::setting_rows::{
     HeldKey, PercentSteps, named_row, percent_of_step, percent_row, step_of_percent,
     stepped_percent_row, with_help,
@@ -102,6 +104,146 @@ pub(crate) fn reported(view: &DeviceView) -> impl Iterator<Item = HeadsetSetting
 /// headset is off that is not known.
 pub(crate) fn is_mic_muted(view: &DeviceView) -> bool {
     view.connection.is_some() && reported(view).any(|it| it == HeadsetSetting::MicMuted(true))
+}
+
+/// Returns the drawing of the headset `view`, the same on each of its tabs: what it is set to
+/// stands between its cups.
+pub(crate) fn drawing(model: &Model, view: &DeviceView) -> Drawing {
+    let strings = model.strings();
+    let supports = |kind| view.supported.contains(&SettingKind::Headset(kind));
+    let settings = shown_settings(view, &asked_of_headset(model, view.key));
+    let rows = rows(view, &settings, strings);
+    let has_microphone =
+        supports(HeadsetSettingKind::MicMuted) || supports(HeadsetSettingKind::MicSensitivity);
+    let is_muted = is_mic_muted(view);
+    let parts = HeadsetShapes {
+        microphone: has_microphone.then_some(is_muted),
+        wheel: supports(HeadsetSettingKind::Wheel),
+        button: supports(HeadsetSettingKind::Button),
+        cups: rows.first().map(|row| row.part),
+    };
+    let sign = is_muted.then_some(PartNote {
+        part: headset::MICROPHONE,
+        tab: DeviceTab::Microphone,
+        note: Note::Sign {
+            at: headset::ON_MICROPHONE,
+            glyph: Glyph::MIC_OFF,
+        },
+    });
+    let notes = rows.into_iter().chain(sign).collect();
+    headset::SHEET.drawing(view, drawings::headset(parts), notes)
+}
+
+/// Returns the rows between the cups of the headset `view`, at most four, for those of
+/// `settings` that it has told.
+fn rows(view: &DeviceView, settings: &[HeadsetSetting], strings: &Strings) -> Vec<PartNote> {
+    let supports = |kind| view.supported.contains(&SettingKind::Headset(kind));
+    let has_noise_cancellation = supports(HeadsetSettingKind::NoiseCancellation);
+    // The limiter gives way to them.
+    let has_controls = supports(HeadsetSettingKind::Wheel) || supports(HeadsetSettingKind::Button);
+    let balance = settings.iter().find_map(|setting| match setting {
+        HeadsetSetting::NoiseCancellationBalance(level) => Some(format!("{}%", level.get())),
+        _ => None,
+    });
+    let row = |setting: &HeadsetSetting| {
+        let (part, tab, name, value) = match *setting {
+            HeadsetSetting::NoiseCancellation(on) => {
+                let value = if on {
+                    balance.clone()?
+                } else {
+                    strings.mute_led_off.to_owned()
+                };
+                let name = strings.noise_cancellation;
+                (headset::CUPS, DeviceTab::Sound, name, value)
+            }
+            HeadsetSetting::GamePreset(preset) if !has_noise_cancellation => {
+                let value = game_preset_name(preset, strings).to_owned();
+                let name = strings.equalizer_short;
+                (headset::CUPS, DeviceTab::Sound, name, value)
+            }
+            HeadsetSetting::VolumeLimiter(on) if !has_noise_cancellation && !has_controls => {
+                let value = if on {
+                    strings.snap_tap_on
+                } else {
+                    strings.snap_tap_off
+                };
+                let (part, name) = (headset::LIMITER, strings.volume_limiter);
+                (part, DeviceTab::Sound, name, value.to_owned())
+            }
+            HeadsetSetting::Wheel(function) => {
+                let value = wheel_name(function, strings).to_owned();
+                (headset::WHEEL, DeviceTab::Controls, strings.wheel, value)
+            }
+            HeadsetSetting::Button(function) => {
+                let value = button_name(function, strings).to_owned();
+                (headset::BUTTON, DeviceTab::Controls, strings.button, value)
+            }
+            // While the headset is off nobody knows it.
+            HeadsetSetting::MicMuted(is_muted) if view.connection.is_some() => {
+                let value = if is_muted {
+                    strings.mic_muted
+                } else {
+                    strings.snap_tap_on
+                };
+                let (part, tab) = (headset::MICROPHONE, DeviceTab::Microphone);
+                (part, tab, strings.microphone, value.to_owned())
+            }
+            _ => return None,
+        };
+        let note = Note::Row {
+            name: name.to_owned(),
+            value,
+            warns: *setting == HeadsetSetting::MicMuted(true),
+            only_if_low_and_warns: false,
+        };
+        Some(PartNote { part, tab, note })
+    };
+    let mut rows: Vec<PartNote> = settings.iter().filter_map(row).collect();
+    // The parts are numbered from top to bottom.
+    rows.sort_by_key(|row| row.part);
+    if let Some(PartNote {
+        part: headset::MICROPHONE,
+        note: Note::Row {
+            only_if_low_and_warns,
+            ..
+        },
+        ..
+    }) = rows.get_mut(3)
+    {
+        *only_if_low_and_warns = true;
+    }
+    rows
+}
+
+const fn game_preset_name(preset: GamePreset, strings: &Strings) -> &'static str {
+    match preset {
+        GamePreset::Custom => strings.preset_custom,
+        GamePreset::Signature => strings.preset_signature,
+        GamePreset::Flat => strings.preset_flat,
+        GamePreset::Bass => strings.preset_bass,
+        GamePreset::BassAndTreble => strings.preset_bass_and_treble,
+        GamePreset::Smiley => strings.preset_smiley,
+        GamePreset::Vocal => strings.preset_vocal,
+        GamePreset::Focus => strings.preset_focus,
+    }
+}
+
+const fn wheel_name(function: WheelFunction, strings: &Strings) -> &'static str {
+    match function {
+        WheelFunction::MicMonitoring => strings.mic_monitoring_short,
+        WheelFunction::GameChatMix => strings.wheel_game_chat,
+        WheelFunction::Bass => strings.wheel_bass,
+        WheelFunction::Treble => strings.wheel_treble,
+        WheelFunction::NoiseGate => strings.noise_gate_short,
+    }
+}
+
+const fn button_name(function: ButtonFunction, strings: &Strings) -> &'static str {
+    match function {
+        ButtonFunction::NoiseCancellation => strings.noise_cancellation,
+        ButtonFunction::NextPreset => strings.equalizer_short,
+        ButtonFunction::NoiseGate => strings.noise_gate_short,
+    }
 }
 
 /// Returns the content of `tab` of the headset `view`, showing `settings`.
@@ -504,16 +646,7 @@ impl<'a> Page<'a> {
         if offered.is_empty() {
             return None;
         }
-        let label = |preset| match preset {
-            GamePreset::Custom => strings.preset_custom,
-            GamePreset::Signature => strings.preset_signature,
-            GamePreset::Flat => strings.preset_flat,
-            GamePreset::Bass => strings.preset_bass,
-            GamePreset::BassAndTreble => strings.preset_bass_and_treble,
-            GamePreset::Smiley => strings.preset_smiley,
-            GamePreset::Vocal => strings.preset_vocal,
-            GamePreset::Focus => strings.preset_focus,
-        };
+        let label = |preset| game_preset_name(preset, strings);
         let presets = self.with_custom(Equalizer::Game, offered, current, GamePreset::Custom);
         Some(self.choices(&presets, current, true, label, HeadsetSetting::GamePreset))
     }
@@ -550,13 +683,7 @@ impl<'a> Page<'a> {
             HeadsetSetting::Wheel(function) => Some(function),
             _ => None,
         })?;
-        let label = |function| match function {
-            WheelFunction::MicMonitoring => strings.mic_monitoring,
-            WheelFunction::GameChatMix => strings.wheel_game_chat,
-            WheelFunction::Bass => strings.wheel_bass,
-            WheelFunction::Treble => strings.wheel_treble,
-            WheelFunction::NoiseGate => strings.noise_gate,
-        };
+        let label = |function| wheel_name(function, strings);
         let choices = self.choices(
             &WHEEL_FUNCTIONS,
             current,
@@ -564,7 +691,8 @@ impl<'a> Page<'a> {
             label,
             HeadsetSetting::Wheel,
         );
-        Some(Group::new().title(strings.wheel).child(choices).into())
+        let group = Group::new().title(strings.wheel).child(choices);
+        Some(with_help(group, HelpTopic::Wheel, strings.wheel_help, self.help).into())
     }
 
     fn button(&self) -> Option<Element<Msg>> {
@@ -573,11 +701,7 @@ impl<'a> Page<'a> {
             HeadsetSetting::Button(function) => Some(function),
             _ => None,
         })?;
-        let label = |function| match function {
-            ButtonFunction::NoiseCancellation => strings.noise_cancellation,
-            ButtonFunction::NextPreset => strings.button_next_preset,
-            ButtonFunction::NoiseGate => strings.noise_gate,
-        };
+        let label = |function| button_name(function, strings);
         let choices = self.choices(
             &BUTTON_FUNCTIONS,
             current,
@@ -585,7 +709,8 @@ impl<'a> Page<'a> {
             label,
             HeadsetSetting::Button,
         );
-        Some(Group::new().title(strings.button).child(choices).into())
+        let group = Group::new().title(strings.button).child(choices);
+        Some(with_help(group, HelpTopic::Button, strings.button_help, self.help).into())
     }
 
     fn power(&self) -> Option<Element<Msg>> {
