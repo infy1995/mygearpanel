@@ -69,6 +69,7 @@ mod frame;
 mod head;
 mod held_keys;
 mod key_recording;
+mod key_test;
 mod macro_correction;
 mod macro_playback;
 mod macro_replay;

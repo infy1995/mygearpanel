@@ -17,6 +17,7 @@
 //! - [`key_actions`]: what a key does instead of its own work,
 //! - [`key_editor`]: which key the user changes on the drawing,
 //! - [`key_recording`]: a macro recorded from the keys that the window gets,
+//! - [`key_test`]: which keys of a keyboard were pressed in a test of them,
 //! - [`keyboard_macros`]: our copy of the macros that keyboards store,
 //! - [`low_battery`]: the rule that reports a device once when it runs low,
 //! - [`macro_drafts`]: the macros for keyboards that store them, until they are saved,
@@ -84,6 +85,7 @@ pub mod key_actions;
 pub mod key_editor;
 mod key_names;
 pub mod key_recording;
+pub mod key_test;
 pub mod keyboard_macros;
 pub mod keyboard_page;
 mod keys_page;
