@@ -879,6 +879,45 @@ pub(crate) const PL: Strings = Strings {
     clear_text: "Wyczyść tekst",
     connected: "Połączono",
     recording_ended: "Nagrywanie zakończone",
+    spoken_months: [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia",
+    ],
+    gradient_colors: "Kolory przejścia",
+    gradient_handle,
+    edge_light,
+    chart_told,
+    macro_line: "Oś czasu makra",
+    macro_told,
+    punctuation_names: [
+        "Grawis",
+        "Minus",
+        "Równa się",
+        "Lewy nawias kwadratowy",
+        "Prawy nawias kwadratowy",
+        "Ukośnik wsteczny",
+        "Średnik",
+        "Apostrof",
+        "Przecinek",
+        "Kropka",
+        "Ukośnik",
+        "Gwiazdka",
+        "Plus",
+    ],
+    in_words,
+    levels_told,
+    period_to: "do",
+    macro_picked,
 };
 
 fn profile_named(name: &str) -> String {
@@ -1149,6 +1188,50 @@ fn press_to_switch_off(shortcut: &str) -> String {
 
 fn help_for(title: &str) -> String {
     format!("Pomoc: {title}")
+}
+
+fn gradient_handle(number: usize, count: usize, color: &str) -> String {
+    format!("Kolor {number} z {count}, {color}")
+}
+
+fn edge_light(number: usize) -> String {
+    format!("Światło na krawędzi {number}")
+}
+
+fn chart_told(now: Option<u8>, lowest: u8, from: &str, to: &str) -> String {
+    let now = now.map_or_else(String::new, |now| format!("teraz {now}%, "));
+    format!("{now}najniżej {lowest}%, od {from} do {to}")
+}
+
+fn macro_told(keys: &[&str], more: usize, millis: u32) -> String {
+    let mut told = format!("klawisze: {}", keys.join(", "));
+    if more > 0 {
+        told = format!("{told} i jeszcze {more}");
+    }
+    // The form goes with the number as it is shown, which is rounded.
+    let shown = crate::seconds(millis, ',');
+    let time = shown.strip_suffix(",00").unwrap_or(&shown);
+    // A fraction takes "sekundy"; a whole number by its end, but for one.
+    let unit = match time.parse::<u32>() {
+        Err(_) => "sekundy",
+        Ok(1) => "sekunda",
+        Ok(n) if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => "sekundy",
+        Ok(_) => "sekund",
+    };
+    format!("{told}; {time} {unit}")
+}
+
+fn in_words(shown: &str) -> String {
+    let words = shown.replace("Ok. ", "Około ").replace("ok. ", "około ");
+    words.replace("min. ", "co najmniej ")
+}
+
+fn levels_told(from: u8, to: u8) -> String {
+    format!("od {from}% do {to}%")
+}
+
+fn macro_picked(number: usize, count: usize, key: &str) -> String {
+    format!("naciśnięcie {number} z {count}, {key}")
 }
 
 fn drawing_of(name: &str) -> String {

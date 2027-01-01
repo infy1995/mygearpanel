@@ -27,6 +27,7 @@ use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
+use crate::key_names::{key_part, told_name};
 use crate::keyboard_page::{
     Drawing, PickingMap, TabState, button_when, help_button, keyboard_map, map_part,
 };
@@ -69,6 +70,8 @@ pub(crate) struct KeysView {
     pub faces: BTreeMap<PartId, KeyFace>,
     /// The parts with a dot: those with work of their own.
     pub marked: BTreeSet<PartId>,
+    /// What is told of a key after its name: what it does, for those that are not as usual.
+    pub told: BTreeMap<PartId, String>,
     /// What the drawing is for and how to use it.
     pub help: String,
     /// What the group says while nothing is picked.
@@ -392,6 +395,10 @@ impl KeysPage<'_> {
                 let shown = map_part(self.layout, &KeyboardPart { place, ..*part }, self.strings)
                     .marked(self.keys.marked.contains(&part.id))
                     .selected(self.keys.picked.is_some() && editor.part() == Some(part.id));
+                let shown = match self.keys.told.get(&part.id) {
+                    Some(work) => shown.says(work),
+                    None => shown,
+                };
                 let Some(face) = self.keys.faces.get(&part.id) else {
                     return shown;
                 };
@@ -403,6 +410,7 @@ impl KeysPage<'_> {
             cursor: editor.cursor(),
             has_pick: editor.part().is_some(),
             enabled: self.keys.can_pick && !self.keys.is_recording,
+            clicked_only: editor.is_choosing(),
         };
         map.view("keys", |pick| Msg::Keys(KeysMsg::Pick(pick)))
     }
@@ -730,6 +738,20 @@ impl KeysPage<'_> {
     /// Returns the time line of a macro, on which a press is picked to correct it, but not
     /// while it is recorded.
     fn time_line(&self, line: &MacroLine, picked: Option<PickedPress>) -> Element<Msg> {
+        let name = self.strings.macro_line;
+        let element = self.time_line_element(line, picked);
+        let picked = picked.filter(|_| !self.keys.is_recording);
+        let picked = picked.map(|press| press.index);
+        let spoken = |id| {
+            let part = key_part(self.layout, id)?;
+            Some(told_name(self.layout, part, self.strings))
+        };
+        element
+            .told(name)
+            .told_value(line.told(self.strings, picked, spoken))
+    }
+
+    fn time_line_element(&self, line: &MacroLine, picked: Option<PickedPress>) -> Element<Msg> {
         let shown = line.time_line(self.strings);
         if self.keys.is_recording {
             return shown.enabled(!line.is_empty()).into();
@@ -933,8 +955,8 @@ impl KeysPage<'_> {
     /// again, if it `can_record`.
     fn recording_line(&self, line: &MacroLine, can_record: bool) -> Element<Msg> {
         let strings = self.strings;
-        let row = |text: Label, buttons: Vec<Element<Msg>>| {
-            let mut row = vec![Element::from(text).width(Length::Fill)];
+        let row = |text: Element<Msg>, buttons: Vec<Element<Msg>>| {
+            let mut row = vec![text.width(Length::Fill)];
             row.extend(buttons);
             let row = Element::row(row).spacing(Space::S).width(Length::Fill);
             macro_row(strings.macro_recording, row)
@@ -942,16 +964,17 @@ impl KeysPage<'_> {
         let stop = Button::primary(strings.stop_recording)
             .icon(Glyph::STOP)
             .on_click(Msg::Keys(KeysMsg::StopRecording));
-        let recording = row(Label::new(strings.recording_hint), vec![stop.into()]);
+        let recording = row(Label::new(strings.recording_hint).into(), vec![stop.into()]);
         // Both are news of one place, so the end is told only after the start was.
         let recording = recording.announced(Tone::Polite, Some(strings.recording_hint.to_owned()));
         if self.keys.is_recording {
             return recording;
         }
         let keys = if line.is_empty() {
-            strings.macro_is_empty.to_owned()
+            Element::from(Label::new(strings.macro_is_empty).trimmed())
         } else {
-            line.keys()
+            // The time line below says what the keys are.
+            Element::from(Label::new(line.keys()).trimmed()).untold()
         };
         let mut buttons = Vec::new();
         if self.is_enabled() && self.shows_animations && !line.is_empty() {
@@ -968,7 +991,7 @@ impl KeysPage<'_> {
         });
         // The hint takes two lines in a small window.
         let ended = Some(strings.recording_ended.to_owned());
-        let keys = row(Label::new(keys).trimmed(), buttons).announced(Tone::Over, ended);
+        let keys = row(keys, buttons).announced(Tone::Over, ended);
         keys.room_for(vec![recording])
     }
 
@@ -1325,6 +1348,7 @@ mod tests {
             is_recording: false,
             problem: None,
             marked: BTreeSet::new(),
+            told: BTreeMap::new(),
             help: String::new(),
             nothing_picked: NothingPicked::Line("nothing is picked"),
             layer: None,

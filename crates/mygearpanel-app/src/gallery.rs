@@ -1176,6 +1176,7 @@ fn shape_maps() -> Element<Msg> {
         only_if_low_and_warns: false,
     };
     let number = Note::Number {
+        name: "Sensor".to_owned(),
         at: Point::new(0.0, 124.0),
         values: vec!["1600".to_owned()],
         unit: "DPI".to_owned(),

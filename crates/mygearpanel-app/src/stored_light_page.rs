@@ -669,7 +669,9 @@ impl<'a> Page<'a> {
     fn moving(self, map: PartMap, scene: Option<StoredScene<'static>>) -> PartMap {
         match scene {
             Some(scene) if self.is_connected && scene.light.is_on => {
-                map.moving(stored_preview(scene))
+                // A picture that another one follows is of an effect that moves.
+                let moves = stored_picture(scene, Duration::ZERO).next_in.is_some();
+                map.moving(stored_preview(scene)).moving_colors(|_| moves)
             }
             _ => map,
         }

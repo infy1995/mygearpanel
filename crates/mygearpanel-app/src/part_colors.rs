@@ -38,11 +38,12 @@ impl Picking<'_> {
     /// Returns `map`, lit and with the picked parts outlined, as the drawing to pick on.
     pub fn drawing(self, map: PartMap) -> Drawing {
         let map = PickingMap {
-            map,
+            map: map.several(),
             cursor: self.selection.cursor(),
             // Escape first gives up taking a color.
             has_pick: !self.selection.parts().is_empty() && !self.takes_color,
             enabled: self.enabled,
+            clicked_only: self.takes_color,
         };
         map.view("keyboard", |pick| Msg::Drawing(DrawingMsg::Pick(pick)))
     }

@@ -10,6 +10,9 @@ use std::time::Duration;
 use mygearpanel_core::{
     KeyUsage, KeyboardLayout, KeyboardPart, PartId, PartKind, PartLabel, Shortcut,
 };
+use mygearpanel_i18n::Strings;
+
+use crate::key_names::told_name;
 
 /// How long a key is held before it repeats.
 pub const REPEAT_AFTER: Duration = Duration::from_millis(500);
@@ -186,6 +189,20 @@ impl KeyPress {
         let mut names: Vec<String> = held.map(|key| key.name().to_owned()).collect();
         names.push(code_name(self.code, layout));
         names.join(" + ")
+    }
+
+    /// Returns [`name`](Self::name) as a screen reader is told: the key as it is called on
+    /// the drawing, where a punctuation mark is a word.
+    #[must_use]
+    pub(crate) fn told_name(self, layout: &KeyboardLayout, strings: &Strings) -> String {
+        let name = self.name(layout);
+        let part = layout
+            .parts()
+            .find(|part| code_of(part.id) == Some(self.code));
+        match (part, name.strip_suffix(&code_name(self.code, layout))) {
+            (Some(part), Some(held)) => format!("{held}{}", told_name(layout, part, strings)),
+            _ => name,
+        }
     }
 }
 

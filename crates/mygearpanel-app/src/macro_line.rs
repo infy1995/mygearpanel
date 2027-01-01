@@ -92,13 +92,50 @@ impl MacroLine {
         self.presses.is_empty()
     }
 
-    /// Returns the names of the first keys, e.g. `Ctrl · C`.
-    pub fn keys(&self) -> String {
+    /// Returns the names of the keys of the first presses.
+    fn first_keys(&self) -> Vec<&str> {
         let names = self.presses.iter().map(|press| {
             let row = self.rows.get(press.row);
             row.map_or("", |row| row.name.as_str())
         });
-        let mut names: Vec<&str> = names.take(NAMED_KEYS).collect();
+        names.take(NAMED_KEYS).collect()
+    }
+
+    /// Returns what the time line shows, as a sentence to be heard, the `picked` press
+    /// first, so that the arrow keys on it are heard at once; empty without a press.
+    /// `spoken` returns the whole name of a key of the drawing.
+    pub fn told(
+        &self,
+        strings: &Strings,
+        picked: Option<usize>,
+        spoken: impl Fn(PartId) -> Option<String>,
+    ) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        let name = |press: &Press| {
+            let row = self.rows.get(press.row);
+            let full = row.and_then(|row| spoken(row.part?));
+            full.unwrap_or_else(|| row.map_or_default(|row| row.name.clone()))
+        };
+        let names: Vec<String> = self.presses.iter().take(NAMED_KEYS).map(name).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let more = self.presses.len().saturating_sub(NAMED_KEYS);
+        let millis = u32::try_from(self.length().as_millis()).unwrap_or(u32::MAX);
+        let all = (strings.macro_told)(&names, more, millis);
+        let picked = picked.and_then(|at| Some((at, self.presses.get(at)?)));
+        match picked {
+            Some((at, press)) => {
+                let picked = (strings.macro_picked)(at + 1, self.presses.len(), &name(press));
+                format!("{picked}; {all}")
+            }
+            None => all,
+        }
+    }
+
+    /// Returns the names of the first keys, e.g. `Ctrl · C`.
+    pub fn keys(&self) -> String {
+        let mut names = self.first_keys();
         if self.presses.len() > NAMED_KEYS {
             names.push("...");
         }

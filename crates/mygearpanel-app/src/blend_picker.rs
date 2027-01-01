@@ -17,7 +17,7 @@ use mygearpanel_ui::widget::{
 use mygearpanel_ui::{Color, Element, Space};
 
 use crate::app::{self, Effect, Model, Msg};
-use crate::color_picker::{ColorPicker, ColorPlace, ColorTarget, CurrentColor};
+use crate::color_picker::{ColorPicker, ColorPlace, ColorTarget, CurrentColor, color_name};
 use crate::control::ControlChange;
 use crate::gradient::{Gradient, GradientDirection, GradientTheme};
 use crate::keyboard_page::ui_color;
@@ -540,7 +540,7 @@ impl<'a> KeysPicker<'a> {
             Element::from(button).key(name).once_per_press()
         };
         titled_row(vec![
-            self.bar(),
+            self.bar(strings),
             button(Glyph::ADD, strings.blend_add, BlendChange::Add),
             // With two colors left it is off, and the one before it is not.
             button(Glyph::DELETE, strings.blend_remove, BlendChange::Remove).leaves_focus_near(),
@@ -549,7 +549,7 @@ impl<'a> KeysPicker<'a> {
     }
 
     /// Returns the bar with the colors.
-    fn bar(&self) -> Element<Msg> {
+    fn bar(&self, strings: &Strings) -> Element<Msg> {
         let stops = |gradient: &Gradient| {
             let stops = gradient.stops().iter();
             stops
@@ -561,7 +561,13 @@ impl<'a> KeysPicker<'a> {
         };
         let chosen = self.edit.chosen_of(self.blend());
         let target = self.one_color.target.clone();
+        let count = self.blend().stops().len();
+        let names = self.blend().stops().iter().enumerate();
+        let names = names.map(|(index, &(_, color))| {
+            (strings.gradient_handle)(index + 1, count, &color_name(color, strings))
+        });
         let bar = GradientBar::new(stops(self.blend()), chosen)
+            .told_colors(names.collect())
             .can_add(self.blend().can_add())
             .enabled(self.one_color.enabled)
             .on_change(move |change, how| {
@@ -575,11 +581,11 @@ impl<'a> KeysPicker<'a> {
             Some((gradient, chosen)) => bar.looks(stops(&gradient), chosen),
             None => bar,
         };
-        match self.one_color.held {
+        let bar = Element::from(match self.one_color.held {
             HeldKey::Repeats => bar,
             HeldKey::MovesOnce => bar.once_per_press(),
-        }
-        .into()
+        });
+        bar.told(strings.gradient_colors)
     }
 
     /// Returns the choice of the direction. One is marked while the keys show it.

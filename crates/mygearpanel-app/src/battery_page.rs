@@ -141,13 +141,13 @@ impl Outlook {
     }
 
     /// Returns the large text.
-    fn text(self, strings: &Strings) -> String {
+    fn text(self, strings: &Strings, months: &[&str; 12]) -> String {
         match self {
             Self::NotConnected => strings.not_connected.to_owned(),
             Self::Charging(_) => strings.battery_charges.to_owned(),
             Self::Full => strings.battery_full.to_owned(),
             Self::Lasts { hours, .. } => (strings.hours_of_use)(whole(hours)),
-            Self::Until { now, time, .. } => until_text(now, time, strings),
+            Self::Until { now, time, .. } => until_text(now, time, strings, months),
             Self::Unknown(_) => strings.not_enough_data.to_owned(),
         }
     }
@@ -176,12 +176,12 @@ impl Outlook {
 }
 
 /// Returns until which day a battery lasts that is empty at `time`.
-fn until_text(now: u64, time: u64, strings: &Strings) -> String {
+fn until_text(now: u64, time: u64, strings: &Strings, months: &[&str; 12]) -> String {
     let days = (time / SECONDS_PER_DAY).saturating_sub(now / SECONDS_PER_DAY);
     match days {
         0 | 1 => strings.lasts_until_tomorrow.to_owned(),
         2..=6 => (strings.lasts_until)(strings.until_weekdays[weekday(time)]),
-        7..=FORECAST_DAYS => (strings.lasts_until)(&Date::of(time).day_and_month(&strings.months)),
+        7..=FORECAST_DAYS => (strings.lasts_until)(&Date::of(time).day_and_month(months)),
         _ => strings.lasts_over_a_month.to_owned(),
     }
 }
@@ -207,13 +207,17 @@ fn time_group(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> 
     let readings = readings(state.past);
     let low_at = state.preferences.low_battery(view.key);
     let outlook = Outlook::of(view, state.past, low_at);
+    let line = |text: String, role| {
+        let told = (strings.in_words)(&text);
+        Element::from(Label::new(text).role(role)).told(told)
+    };
     let time_left = Element::column(vec![
-        Label::new(outlook.text(strings))
-            .role(TextRole::Display)
-            .into(),
-        Label::new(outlook.note(view, strings))
-            .role(TextRole::Muted)
-            .into(),
+        // A voice reads a short month wrongly.
+        Element::from(Label::new(outlook.text(strings, &strings.months)).role(TextRole::Display))
+            .told((strings.in_words)(
+                &outlook.text(strings, &strings.spoken_months),
+            )),
+        line(outlook.note(view, strings), TextRole::Muted),
     ])
     .spacing(Space::Xs);
     Group::new()
@@ -223,8 +227,23 @@ fn time_group(view: &DeviceView, state: BatteryState<'_>, strings: &Strings) -> 
         .child(chart(state, low_at, strings))
         .child(
             Element::row(vec![
-                fact(strings.last_charge, charge_text(state.past, strings)),
-                fact(strings.drain_rate, drain_text(readings, strings)),
+                fact(
+                    strings.last_charge,
+                    Element::from(Label::new(charge_text(
+                        state.past,
+                        strings,
+                        &strings.months,
+                    )))
+                    .told(charge_text(
+                        state.past,
+                        strings,
+                        &strings.spoken_months,
+                    )),
+                ),
+                fact(
+                    strings.drain_rate,
+                    Label::new(drain_text(readings, strings)).into(),
+                ),
             ])
             .spacing(Space::L),
         )
@@ -243,11 +262,13 @@ fn chart_row(state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
         .position(|&range| range == state.view.range() && past.is_none());
     let mut row = vec![Choices::new(ranges, selected.unwrap_or(BatteryRange::ALL.len())).into()];
     if let Some(past) = past {
-        let period = period_text(state.view.span(past.now), strings);
+        let span = state.view.span(past.now);
+        let period = period_text(span, &strings.months, "–");
+        let told = period_text(span, &strings.spoken_months, strings.period_to);
         let back = Msg::ShowBatteryRange(state.view.range());
         row.extend([
             Element::spacer(),
-            Label::new(period).role(TextRole::Muted).into(),
+            Element::from(Label::new(period).role(TextRole::Muted)).told(told),
             Button::secondary(strings.now).on_click(back).into(),
         ]);
     }
@@ -259,6 +280,7 @@ fn chart_row(state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
 fn chart(state: BatteryState<'_>, low_at: u8, strings: &Strings) -> Element<Msg> {
     let view = state.view;
     let chart = Element::from(battery_chart(state.past, view, low_at, strings));
+    let chart = chart.told(strings.battery);
     let Some(past) = state.past.filter(|past| !past.readings.is_empty()) else {
         return chart;
     };
@@ -335,22 +357,31 @@ fn cycle_row(row: &CycleRow, longest: u64, strings: &Strings) -> Element<Msg> {
     } else {
         TextRole::ControlSelected
     };
-    let two_lines = |text: String, caption: String| {
+    // Each line is shown as the first text and told as the second one.
+    let two_lines = |(text, told): (String, String), (caption, caption_told): (String, String)| {
         Element::column(vec![
-            Label::new(text).role(role).into(),
-            Label::new(caption).role(TextRole::Caption).into(),
+            Element::from(Label::new(text).role(role)).told(told),
+            Element::from(Label::new(caption).role(TextRole::Caption)).told(caption_told),
         ])
         .spacing(Space::Xs)
     };
     let start = Date::of(cycle.start).day_and_month(&strings.months);
     let levels = format!("{}% → {}%", cycle.from, cycle.to);
+    let levels_told = (strings.levels_told)(cycle.from, cycle.to);
+    let told_start = Date::of(cycle.start).day_and_month(&strings.spoken_months);
+    let days = days_text(*seconds, strings);
+    let used = use_text(cycle, strings);
+    let used_told = (strings.in_words)(&used);
     #[expect(clippy::cast_precision_loss, reason = "a part of a bar needs no more")]
     let bar = ProgressBar::new(*seconds as f32 / longest.max(1) as f32);
     Element::row(vec![
-        two_lines((strings.since)(&start), levels)
-            .width_from_theme(|theme| theme.metrics.bar_name_width),
+        two_lines(
+            ((strings.since)(&start), (strings.since)(&told_start)),
+            (levels, levels_told),
+        )
+        .width_from_theme(|theme| theme.metrics.bar_name_width),
         bar.into(),
-        two_lines(days_text(*seconds, strings), use_text(cycle, strings))
+        two_lines((days.clone(), days), (used, used_told))
             .width_from_theme(|theme| theme.metrics.bar_value_width),
     ])
     .spacing(Space::M)
@@ -377,17 +408,14 @@ fn use_text(cycle: &Cycle, strings: &Strings) -> String {
 }
 
 /// Returns a value below its name.
-fn fact(name: &str, value: String) -> Element<Msg> {
-    Element::column(vec![
-        Label::new(name).role(TextRole::Caption).into(),
-        Label::new(value).into(),
-    ])
-    .spacing(Space::Xs)
-    .width(Length::Fill)
+fn fact(name: &str, value: Element<Msg>) -> Element<Msg> {
+    Element::column(vec![Label::new(name).role(TextRole::Caption).into(), value])
+        .spacing(Space::Xs)
+        .width(Length::Fill)
 }
 
 /// Returns when the battery was charged last, and to which level.
-fn charge_text(past: Option<&BatteryPast>, strings: &Strings) -> String {
+fn charge_text(past: Option<&BatteryPast>, strings: &Strings, months: &[&str; 12]) -> String {
     let charge = past.and_then(|past| Some((last_charge(&past.readings)?, past.now)));
     let Some((charge, now)) = charge else {
         return strings.no_charge_yet.to_owned();
@@ -397,7 +425,7 @@ fn charge_text(past: Option<&BatteryPast>, strings: &Strings) -> String {
         0 => strings.today.to_owned(),
         1 => strings.yesterday.to_owned(),
         2..=6 => strings.weekday_names[weekday(charge.time)].to_owned(),
-        _ => Date::of(charge.time).day_and_month(&strings.months),
+        _ => Date::of(charge.time).day_and_month(months),
     };
     (strings.charged_to)(&day, charge.percent)
 }
@@ -491,7 +519,10 @@ mod tests {
 
     fn texts(outlook: Outlook, view: &DeviceView, language: Language) -> (String, String) {
         let strings = language.strings();
-        (outlook.text(strings), outlook.note(view, strings))
+        (
+            outlook.text(strings, &strings.months),
+            outlook.note(view, strings),
+        )
     }
 
     fn pair(large: &str, small: &str) -> (String, String) {
@@ -537,7 +568,8 @@ mod tests {
     #[test]
     fn until_text_names_the_day() {
         let day = |days: u64, language: Language| {
-            until_text(NOW, NOW + days * SECONDS_PER_DAY, language.strings())
+            let strings = language.strings();
+            until_text(NOW, NOW + days * SECONDS_PER_DAY, strings, &strings.months)
         };
 
         for (days, text) in [
@@ -611,6 +643,16 @@ mod tests {
 
             assert_eq!(texts(outlook, &view, Language::English), shown);
         }
+    }
+
+    #[test]
+    fn day_a_battery_lasts_to_is_told_with_its_whole_month() {
+        let strings = Language::Polish.strings();
+        let time = NOW + 10 * SECONDS_PER_DAY;
+
+        let told = until_text(NOW, time, strings, &strings.spoken_months);
+
+        assert_eq!(told, "Wystarczy do 8 stycznia");
     }
 
     #[test]
@@ -800,7 +842,11 @@ mod tests {
                     reading(end, 100, PowerState::Battery),
                 ],
             };
-            charge_text(Some(&past), Language::English.strings())
+            charge_text(
+                Some(&past),
+                Language::English.strings(),
+                &Language::English.strings().months,
+            )
         };
 
         assert_eq!(day(20), "Today, to 100%");
@@ -808,6 +854,9 @@ mod tests {
         assert_eq!(day(48), "Sunday, to 100%");
         assert_eq!(day(7 * 24), "22 Dec, to 100%");
         let strings = Language::Polish.strings();
-        assert_eq!(charge_text(None, strings), "Jeszcze nie było");
+        assert_eq!(
+            charge_text(None, strings, &strings.months),
+            "Jeszcze nie było"
+        );
     }
 }

@@ -23,7 +23,7 @@ use crate::device_page::TabContent;
 use crate::devices::{DeviceView, PairChange};
 use crate::key_actions::key_parts;
 use crate::key_names::{
-    arrow_of, full_name, is_on_number_pad, is_typing_key, key_part, name_after,
+    arrow_of, full_name, is_on_number_pad, is_typing_key, key_part, name_after, told_name,
 };
 use crate::keyboard_page::{
     Drawing, PickingMap, TabState, button_when, help_button, keyboard_map, map_part, part_label,
@@ -470,10 +470,20 @@ impl PairsPage<'_> {
             None => shown.is_some_and(|pair| pair.keys.contains(&key)),
         };
         let is_in_pair = |key| self.pairs.is_some_and(|pairs| pairs.with(key).is_some());
+        let partner = |key| {
+            let pair = self.pairs?.with(key)?;
+            let other = pair.keys.into_iter().find(|&other| other != key)?;
+            let other = key_part(self.layout, other)?;
+            Some(told_name(self.layout, other, self.strings))
+        };
         let parts = key_parts(self.layout).map(|part| {
-            map_part(self.layout, part, self.strings)
+            let shown = map_part(self.layout, part, self.strings)
                 .marked(is_in_pair(part.id))
-                .selected(is_shown(part.id))
+                .selected(is_shown(part.id));
+            match partner(part.id) {
+                Some(other) => shown.says(&(self.strings.pair_with)(&other)),
+                None => shown,
+            }
         });
         let map = PickingMap {
             map: keyboard_map(self.layout, parts.collect()),
@@ -481,6 +491,7 @@ impl PairsPage<'_> {
             // Escape gives up choosing.
             has_pick: true,
             enabled: new.is_some() && self.is_enabled(),
+            clicked_only: true,
         };
         let (map, room) = map.view("pairs", |pick| Msg::Pairs(PairsMsg::Pick(pick)));
         let map = match new.map(|new| new.keys) {

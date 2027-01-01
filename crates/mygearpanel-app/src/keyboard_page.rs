@@ -21,7 +21,9 @@ use mygearpanel_ui::{Color, DrawingRoom, Element, Length, Rect, Size, Space, Tex
 
 use crate::app::{HelpTopic, Msg};
 use crate::blend_picker::{BlendEdit, BlendShown, KeysPicker};
-use crate::color_picker::{ColorPick, ColorPicker, ColorPlace, ColorTarget, CurrentColor};
+use crate::color_picker::{
+    ColorPick, ColorPicker, ColorPlace, ColorTarget, CurrentColor, color_name,
+};
 use crate::control::{ControlChange, ControlConfig};
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
@@ -31,7 +33,7 @@ use crate::effects::{
 use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
-use crate::key_names::full_name;
+use crate::key_names::{full_name, told_name};
 use crate::light_preview::{
     Presses, effect_tile, preview as moving_lights, still_lights, tile_map,
 };
@@ -391,14 +393,15 @@ pub(crate) fn lights_map(
     layout: &'static KeyboardLayout,
     frame: Option<&LightFrame>,
     picked: &BTreeSet<PartId>,
-    strings: &Strings,
+    strings: &'static Strings,
 ) -> PartMap {
     let parts = layout.parts().map(|part| {
         map_part(layout, part, strings)
             .light(frame.map(|frame| ui_color(frame.color(part.id))))
             .selected(picked.contains(&part.id))
     });
-    keyboard_map(layout, parts.collect())
+    let map = keyboard_map(layout, parts.collect());
+    map.told_colors(move |color| color_name(RgbColor::new(color.r, color.g, color.b), strings))
 }
 
 pub(crate) const fn ui_color(color: RgbColor) -> Color {
@@ -433,6 +436,8 @@ pub(crate) struct PickingMap {
     pub has_pick: bool,
     /// Whether parts can be picked now.
     pub enabled: bool,
+    /// Whether a click on a part does something else than pick it.
+    pub clicked_only: bool,
 }
 
 impl PickingMap {
@@ -444,6 +449,11 @@ impl PickingMap {
         }
         let (proportion, has_pick) = (self.map.proportion(), self.has_pick);
         let map = self.map.cursor(self.cursor);
+        let map = if self.clicked_only {
+            map.clicked_only()
+        } else {
+            map
+        };
         let map = map.on_pick(move |pick| (pick != MapPick::Clear || has_pick).then(|| msg(pick)));
         (map.key(key), proportion.into())
     }
@@ -463,11 +473,15 @@ pub(crate) fn map_rect(place: Place) -> Rect {
 /// holds the key. What has a common sign shows it in place of its name.
 pub(crate) fn map_part(layout: &KeyboardLayout, part: &KeyboardPart, strings: &Strings) -> MapPart {
     let face = face_of(part, strings).pressed_by(scan_code_of(part));
-    // The lights on the edge are no parts with a name of their own.
+    // The lights on the edge are no parts with a name of their own, so they are told with
+    // a number.
     if part.kind == PartKind::Edge {
-        face
+        let mut edges = layout.parts().filter(|other| other.kind == PartKind::Edge);
+        let number = edges.position(|other| other.id == part.id).unwrap_or(0) + 1;
+        face.says(&(strings.edge_light)(number))
     } else {
         face.titled(full_name(layout, part, strings))
+            .called(told_name(layout, part, strings))
     }
 }
 
@@ -554,7 +568,7 @@ fn lights_drawing(
     layout: &'static KeyboardLayout,
     lights: ControlledLights<'_>,
     state: TabState<'_>,
-    strings: &Strings,
+    strings: &'static Strings,
 ) -> Drawing {
     let ControlledLights {
         control,
@@ -573,6 +587,15 @@ fn lights_drawing(
         let mut frame = frame.clone();
         cover(&mut frame);
         lights_map(layout, Some(&frame), picked, strings)
+    };
+    // An effect that moves runs on the keyboard, or on the drawing that shows it.
+    let is_real = matches!(lights.presses, Presses::Real(_)) && !is_preview;
+    let runs = enabled && (is_real || lights.shows_effect());
+    let keys_move = runs && !drawn.effect.kind.is_still();
+    let edge_moves = match drawn.edge {
+        EdgeLight::Own => false,
+        EdgeLight::Rainbow => runs,
+        EdgeLight::LikeKeys => keys_move,
     };
     let map = match lights.presses {
         // The device worker sends the next picture, but not in a color that the
@@ -597,6 +620,15 @@ fn lights_drawing(
             }
         }
     };
+    let map = map.moving_colors(move |index| {
+        let part = layout.parts().nth(index);
+        // The rainbow at the edge paints all that is no key, also the wheel and the logo.
+        if part.is_some_and(|part| !crate::effects::is_key_part(layout, part)) {
+            edge_moves
+        } else {
+            keys_move
+        }
+    });
     picking(lights, layout, state, enabled).drawing(map)
 }
 

@@ -38,6 +38,8 @@ What a page offers depends on the device.
 - **Out of the way**: MyGearPanel starts with Windows without a window and keeps
   running when you close its window, so your devices keep their settings. Both
   can be switched off in Settings.
+- **Works with a screen reader**: Narrator and others read and use every page,
+  also the keys of a keyboard.
 - **In English and Polish**: adding a language is described in
   [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 - **Open source**: GPL-3.0-or-later.

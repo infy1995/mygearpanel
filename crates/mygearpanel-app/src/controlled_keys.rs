@@ -52,7 +52,12 @@ impl ControlledKeys<'_> {
         let changed = key_parts(self.layout).filter(|part| self.is_changed(part.id));
         let picked = key_parts(self.layout).find(|part| Some(part.id) == self.editor.part());
         let is_connected = self.device.connection.is_some();
+        let told = key_parts(self.layout).filter(|part| self.is_changed(part.id));
+        let told = told
+            .map(|part| (part.id, self.told_work(part.id)))
+            .collect();
         KeysView {
+            told,
             can_pick: is_connected,
             can_change: is_connected,
             is_recording: self.is_recording,
@@ -63,6 +68,19 @@ impl ControlledKeys<'_> {
             faces: BTreeMap::new(),
             picked: picked.map(|part| self.picked(part)),
             problem: None,
+        }
+    }
+
+    /// Returns what a screen reader is told that the changed `part` does: what turning the
+    /// wheel does if the user changed that, else its work.
+    fn told_work(&self, part: PartId) -> String {
+        let turns = self.control.wheel;
+        if self.is_wheel(part) && turns != ControlConfig::default().wheel {
+            wheel_action_name(turns, self.strings).to_owned()
+        } else if let Some(KeyAction::Press(press)) = self.control.action_of(self.layout, part) {
+            press.told_name(self.layout, self.strings)
+        } else {
+            self.work_name(part)
         }
     }
 

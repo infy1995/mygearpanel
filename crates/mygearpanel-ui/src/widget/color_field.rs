@@ -129,7 +129,7 @@ impl<Msg: Clone + 'static> From<ColorField<Msg>> for Element<Msg> {
                     let new = moved(color, right, down);
                     (new != color).then(|| on_pick(new, Picking::Stepped))
                 }
-                Pick::Toggle | Pick::Clear => None,
+                Pick::Toggle | Pick::Part(_) | Pick::Cursor(_) | Pick::Clear => None,
             })
             .on_drag(
                 move |drag| match drag {

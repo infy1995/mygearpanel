@@ -1,10 +1,12 @@
 //! A drawing of a device made of shapes, whose parts are clicked: a mouse, a headset.
 
 use crate::canvas::{Canvas, Fill, LinearGradient, Stroke, TextAlign, TextMeasure, TextStyle};
+use std::collections::BTreeSet;
+
 use crate::element::{Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::path::{Placing, Step, contains};
-use crate::tell::{Kind, Telling};
+use crate::tell::{Kind, PartTelling, Telling};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 use crate::widget::part_map::{ONE_LINE, paint_name};
 
@@ -172,6 +174,8 @@ pub enum Note {
     },
     /// Large values above their unit. It takes clicks.
     Number {
+        /// What they are of, which only a screen reader is told.
+        name: String,
         /// The middle of the line that a single value stands on.
         at: Point,
         /// The values, one below the other.
@@ -202,6 +206,8 @@ pub struct ShapeMap {
     rows: (f32, f32),
     shown_hovered: Option<usize>,
     enabled: bool,
+    /// Whether its parts are clicked, see [`ShapeMap::on_part`].
+    picks: bool,
 }
 
 impl ShapeMap {
@@ -216,6 +222,7 @@ impl ShapeMap {
             rows: (0.0, 0.0),
             shown_hovered: None,
             enabled: true,
+            picks: false,
         }
     }
 
@@ -258,12 +265,13 @@ impl ShapeMap {
     /// Returns the drawing as an element that sends what `on_part` makes of a click on a part.
     /// Tab passes it, so what a click does must also be reached in another way.
     pub fn on_part<Msg: 'static>(
-        self,
+        mut self,
         on_part: impl Fn(usize) -> Option<Msg> + 'static,
     ) -> Element<Msg> {
         if !self.enabled {
             return self.into();
         }
+        self.picks = true;
         let map = self.clone();
         Element::from(self)
             .on_pick(move |pick| on_part(map.clicked_part(pick)?))
@@ -293,6 +301,80 @@ impl ShapeMap {
             scale,
             mirrored: false,
         })
+    }
+
+    /// Returns what is told of the drawing in `rect`: each part that takes a click, named
+    /// by its notes, then the notes of no such part. A note without room is told too.
+    fn told_parts(&self, rect: Rect) -> Vec<PartTelling> {
+        let Some(placing) = self.placing(rect) else {
+            return Vec::new();
+        };
+        let words = |note: &Note| match note {
+            Note::Callout { name, value, .. } | Note::Row { name, value, .. } => {
+                Some(format!("{name}, {value}"))
+            }
+            Note::Number {
+                name, values, unit, ..
+            } => Some(format!("{name}, {} {unit}", values.join(", "))),
+            Note::Sign { .. } => None,
+        };
+        let with_room: Vec<_> = self.placed_notes(placing).collect();
+        let shapes = self.shapes.iter().filter_map(|shape| shape.part);
+        let written = self.notes.iter().filter_map(|(part, _)| *part);
+        let clicked: BTreeSet<usize> = if self.picks && self.enabled {
+            shapes.chain(written).collect()
+        } else {
+            BTreeSet::new()
+        };
+        // The number of a node is that of its part, so a click finds it.
+        let count = clicked.last().map_or(0, |&last| last + 1);
+        let mut parts: Vec<_> = (0..count)
+            .map(|part| {
+                let notes = self.notes.iter().filter(|(of, _)| *of == Some(part));
+                let name: Vec<_> = notes.filter_map(|(_, note)| words(note)).collect();
+                let shapes = self.shapes.iter().filter(|shape| shape.part == Some(part));
+                let shapes = shapes.map(|shape| {
+                    let (bounds, placing) = (shape.outline.bounds(), shape.placing(placing));
+                    let one = placing.point(bounds.x, bounds.y);
+                    let other = placing.point(bounds.right(), bounds.bottom());
+                    let (x, y) = (one.x.min(other.x), one.y.min(other.y));
+                    Rect::new(x, y, (one.x - other.x).abs(), (one.y - other.y).abs())
+                });
+                let own = with_room.iter().filter(|(of, ..)| *of == Some(part));
+                let own = own.map(|&(.., place)| place);
+                let around = shapes.chain(own.filter(|place| place.width > 0.0));
+                let is_clicked = clicked.contains(&part);
+                PartTelling {
+                    // A number that no part has keeps its place and tells nothing.
+                    kind: if is_clicked {
+                        Kind::Part
+                    } else {
+                        Kind::Nothing
+                    },
+                    name: name.join(", "),
+                    rect: around.reduce(around_both).unwrap_or_default(),
+                    is_on: None,
+                    has_cursor: false,
+                }
+            })
+            .collect();
+        let others = self
+            .notes
+            .iter()
+            .filter(|(part, _)| part.is_none_or(|part| !clicked.contains(&part)));
+        parts.extend(others.filter_map(|(_, note)| {
+            let mut places = with_room.iter();
+            let place = places.find(|(_, shown, _)| std::ptr::eq(*shown, note));
+            Some(PartTelling {
+                kind: Kind::Text,
+                name: words(note)?,
+                // A note that there is no room for is nowhere.
+                rect: place.map_or_default(|&(.., place)| place),
+                is_on: None,
+                has_cursor: false,
+            })
+        }));
+        parts
     }
 
     /// Returns the notes there is room for, each with its part and its place. The place of
@@ -618,14 +700,18 @@ impl Draw for ShapeMap {
         }
     }
 
-    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+    fn tell(&self, rect: Rect, _theme: &Theme) -> Telling {
         Telling {
             enabled: self.enabled,
+            parts: self.told_parts(rect),
             ..Telling::new(Kind::Picture)
         }
     }
 
     fn clicked_part(&self, pick: Pick) -> Option<usize> {
+        if let Pick::Part(part) = pick {
+            return self.enabled.then_some(part);
+        }
         let Pick::Area(area) = pick else {
             return None;
         };
@@ -657,6 +743,14 @@ fn paint_value<'a>(
     }
     canvas.text_trimmed(value, place, style);
     None
+}
+
+/// Returns the rectangle around `one` and `other`.
+fn around_both(one: Rect, other: Rect) -> Rect {
+    let (x, y) = (one.x.min(other.x), one.y.min(other.y));
+    let right = one.right().max(other.right());
+    let bottom = one.bottom().max(other.bottom());
+    Rect::new(x, y, right - x, bottom - y)
 }
 
 /// Returns where `placing` puts `rect`, in DIPs.
@@ -752,6 +846,7 @@ mod tests {
 
     fn number(values: &[&str]) -> Note {
         Note::Number {
+            name: "Sensor".to_owned(),
             at: Point::new(0.0, 150.0),
             values: values.iter().map(|&value| value.to_owned()).collect(),
             unit: "DPI".to_owned(),
@@ -1367,5 +1462,23 @@ mod tests {
 
         // The program paints the window first.
         assert_eq!(shown.calls(), &hovered.calls()[1..]);
+    }
+
+    #[test]
+    fn note_of_no_part_is_told_where_it_stands() {
+        let shown = row("shown", false, false);
+        // A low drawing has no room for this one.
+        let left_out = row("left out", true, false);
+        let map = map().note(None, shown).note(None, left_out);
+
+        let page = program(map).describe();
+
+        let text = |value: &str| {
+            let mut nodes = page.nodes.iter();
+            let node = nodes.find(|node| node.telling.name.ends_with(value));
+            node.expect(value).rect
+        };
+        assert!((text("shown").height - ROW_HEIGHT).abs() < 0.01);
+        assert_eq!(text("left out"), Rect::default());
     }
 }

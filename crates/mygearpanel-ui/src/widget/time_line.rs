@@ -188,6 +188,7 @@ impl TimeLine {
                 })
             }
             Pick::Toggle if self.picked.is_none() => (!self.bars.is_empty()).then_some(0),
+            Pick::Part(_) | Pick::Cursor(_) => self.picked,
             Pick::Toggle | Pick::Clear => None,
         }
     }

@@ -1785,4 +1785,33 @@ pub struct Strings {
     pub connected: &'static str,
     /// Told once when the recording of a macro ends: "Recording ended".
     pub recording_ended: &'static str,
+    /// The months in words, as they stand after a day of the month: "January".
+    pub spoken_months: [&'static str; 12],
+    /// Told for the bar with the colors of a gradient: "Gradient colors".
+    pub gradient_colors: &'static str,
+    /// Told for one color of it, with its number, their count and its name:
+    /// "Color 2 of 3, red".
+    pub gradient_handle: fn(usize, usize, &str) -> String,
+    /// Told for a light on the edge of a keyboard, which has no name: "Edge light 3".
+    pub edge_light: fn(usize) -> String,
+    /// What the chart of a battery shows: the level now, if the chart reaches now, the
+    /// lowest one, and its first and last day.
+    pub chart_told: fn(Option<u8>, u8, &str, &str) -> String,
+    /// Told for the time line of a macro: "Timeline of the macro".
+    pub macro_line: &'static str,
+    /// The names of the punctuation keys `` ` - = [ ] \ ; ' , . / * + `` in this order, for a
+    /// screen reader.
+    pub punctuation_names: [&'static str; 13],
+    /// Returns a shown text with its abbreviations as words, for a screen reader.
+    pub in_words: fn(&str) -> String,
+    /// What a screen reader is told of the levels that a charge cycle went between.
+    pub levels_told: fn(u8, u8) -> String,
+    /// What a screen reader is told between the first and the last day of a span: "to".
+    pub period_to: &'static str,
+    /// What that shows: the keys pressed, how many more follow, and how long it takes in
+    /// milliseconds.
+    pub macro_told: fn(&[&str], usize, u32) -> String,
+    /// Told before that while a press is picked, with its number, their count and its key:
+    /// "press 2 of 9, Win".
+    pub macro_picked: fn(usize, usize, &str) -> String,
 }
