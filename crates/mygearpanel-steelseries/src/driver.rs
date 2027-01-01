@@ -218,6 +218,7 @@ impl<T: Transport> Device for SteelSeriesKeyboard<T> {
             }
             Setting::Dpi(_)
             | Setting::DpiXy { .. }
+            | Setting::DpiLevels(_)
             | Setting::PollingRate(_)
             | Setting::LiftOff(_)
             | Setting::Surface(_)

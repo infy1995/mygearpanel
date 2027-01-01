@@ -711,6 +711,9 @@ the Battery tab shows only what it measured itself.
     left out alone. getDpi tells a DPI or lift-off distance that is left out, for example
     because the slot is off, still before the switch. The rate over the cable is left out,
     because its byte is not confirmed.
+  - Taken over too: the DPI slots that are on, as the DPI levels, with the slot in use marked;
+    they are in the same sector. A slot with a DPI that the mouse does not offer is left out.
+    If the slot in use is off, missing or left out, no levels are taken over.
   - Buttons are not taken over; the driver tells that some are not the factory
     ones, and the page of the mouse says so until the user hides it or the app ends.
   - The profile counts only with format 7, 255 bytes, an active profile from 1 to the number

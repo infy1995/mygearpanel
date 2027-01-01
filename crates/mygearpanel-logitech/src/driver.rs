@@ -11,9 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceParts, Dpi, DpiRange,
-    Error, FirmwarePart, FirmwareVersion, LiftOff, OwnSettings, PollingRate, Result, ScrollGuard,
-    Setting, SettingKind, Transport, WaitHandle,
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceParts, Dpi,
+    DpiLevels, DpiRange, Error, FirmwarePart, FirmwareVersion, LiftOff, OwnSettings, PollingRate,
+    Result, ScrollGuard, Setting, SettingKind, Transport, WaitHandle,
 };
 
 use crate::models::{LIGHTSPEED_RECEIVER, MODELS, Model, VENDOR_ID};
@@ -356,10 +356,14 @@ impl<T: Transport> LogitechMouse<T> {
                 } else {
                     "; left out: buttons"
                 };
+                let levels = self.levels_of(&profile);
+                let count = levels.map_or(0, |levels| levels.levels().len());
                 self.inbox.notes.push(format!(
-                    "stored profile: format {PROFILE_FORMAT}, {SECTOR_LEN} bytes, checksum right{left_out}"
+                    "stored profile: format {PROFILE_FORMAT}, {SECTOR_LEN} bytes, checksum right; levels: {count}{left_out}"
                 ));
                 let mut own = self.own_settings_of(&profile);
+                own.settings
+                    .extend(levels.map(|it| (Setting::DpiLevels(it), None)));
                 // After the switch to host mode the getters may tell other values.
                 let mut missing = vec![SettingKind::Dpi, SettingKind::DpiXy, SettingKind::LiftOff];
                 missing.retain(|kind| own.settings.iter().all(|(own, _)| own.kind() != *kind));
@@ -456,6 +460,17 @@ impl<T: Transport> LogitechMouse<T> {
                 .collect(),
             left_out_buttons: !profile.has_factory_buttons,
         }
+    }
+
+    /// Returns the DPI slots of a stored profile that are on and that the mouse takes from the
+    /// computer too. `None` if the slot in use is none of them.
+    fn levels_of(&self, profile: &StoredProfile) -> Option<DpiLevels> {
+        let slots = profile.slots.into_iter().flatten();
+        let levels: Vec<_> = slots
+            .filter(|&(x, y)| self.check_dpi(SettingKind::DpiLevels, &[x, y]).is_ok())
+            .collect();
+        let used = levels.iter().position(|&dpi| Some(dpi) == profile.dpi)?;
+        DpiLevels::new(&levels, used).ok()
     }
 
     /// Asks for the supported ones of `kinds`; one that the mouse refuses is left out.
@@ -764,7 +779,8 @@ impl<T: Transport> LogitechMouse<T> {
                 self.ensure_host_mode()?;
                 self.set_scroll_guard(guard)
             }
-            Setting::Lighting(_)
+            Setting::DpiLevels(_)
+            | Setting::Lighting(_)
             | Setting::Brightness(_)
             | Setting::Sleep(_)
             | Setting::Debounce(_)
@@ -951,7 +967,8 @@ impl<T: Transport> Device for LogitechMouse<T> {
             SettingKind::Switches => Ok(Some(Setting::Switches(self.read_modes()?.switches))),
             // No request for it is known.
             SettingKind::ScrollGuard => Ok(None),
-            SettingKind::Lighting
+            SettingKind::DpiLevels
+            | SettingKind::Lighting
             | SettingKind::Brightness
             | SettingKind::Sleep
             | SettingKind::Debounce

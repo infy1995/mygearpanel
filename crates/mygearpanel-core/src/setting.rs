@@ -6,7 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Error, HeadsetSetting, HeadsetSettingKind, Result, StoredLight};
+use crate::{DpiRange, Error, HeadsetSetting, HeadsetSettingKind, Result, StoredLight};
 
 /// Mouse sensitivity in dots per inch, guaranteed to be within
 /// [`Dpi::MIN`]..=[`Dpi::MAX`].
@@ -59,6 +59,198 @@ impl Dpi {
 impl fmt::Display for Dpi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} DPI", self.0)
+    }
+}
+
+/// The sensitivities a user steps between, X and Y of each, rising by X and then by Y, and the
+/// one in use.
+///
+/// As text, in the settings file, the one in use is in brackets, and Y is there only where it
+/// differs.
+///
+/// # Examples
+///
+/// ```
+/// use mygearpanel_core::DpiLevels;
+///
+/// let levels: DpiLevels = "400 [800] 1600,1700".parse()?;
+/// assert_eq!(levels.in_use().0.get(), 800);
+/// assert_eq!(levels.choose(2).to_string(), "400 800 [1600,1700]");
+/// # Ok::<(), mygearpanel_core::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DpiLevels {
+    /// The places from `count` on are [`DpiLevels::UNUSED`], so that equal levels are equal.
+    levels: [(Dpi, Dpi); Self::MAX],
+    count: usize,
+    used: usize,
+}
+
+impl DpiLevels {
+    /// The highest number of levels.
+    pub const MAX: usize = 5;
+    /// What is in a place without a level.
+    const UNUSED: (Dpi, Dpi) = (Dpi(Dpi::MIN), Dpi(Dpi::MIN));
+    /// A new level is a multiple of this, as far as the mouse takes it.
+    const ROUNDED_TO: u32 = 50;
+
+    /// Creates the levels from X and Y of each, in any order; number `used` of them is the one
+    /// in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidValue`] if there are more than [`DpiLevels::MAX`] levels or
+    /// `used` is none of them.
+    pub fn new(levels: &[(Dpi, Dpi)], used: usize) -> Result<Self> {
+        let count = levels.len();
+        if count > Self::MAX || used >= count {
+            return Err(Self::invalid(format!(
+                "level {used} of {count} cannot be in use, with at most {} levels",
+                Self::MAX
+            )));
+        }
+        let mut all = [Self::UNUSED; Self::MAX];
+        all[..count].copy_from_slice(levels);
+        Ok(Self::sorted(all, count, used))
+    }
+
+    /// Returns X and Y of every level, the lowest first.
+    #[must_use]
+    pub fn levels(&self) -> &[(Dpi, Dpi)] {
+        &self.levels[..self.count]
+    }
+
+    /// Returns the number of the level in use, counted from 0.
+    #[must_use]
+    pub const fn used(&self) -> usize {
+        self.used
+    }
+
+    /// Returns X and Y of the level in use.
+    #[must_use]
+    pub const fn in_use(&self) -> (Dpi, Dpi) {
+        self.levels[self.used]
+    }
+
+    /// Returns the levels with number `index` in use; unchanged if there is none.
+    #[must_use]
+    pub const fn choose(mut self, index: usize) -> Self {
+        if index < self.count {
+            self.used = index;
+        }
+        self
+    }
+
+    /// Returns the levels with `x` and `y` for the one in use, which moves to its new place.
+    #[must_use]
+    pub fn change(mut self, x: Dpi, y: Dpi) -> Self {
+        self.levels[self.used] = (x, y);
+        Self::sorted(self.levels, self.count, self.used)
+    }
+
+    /// Returns the levels with a new one in use: in the middle between the one in use and the
+    /// next higher one, or twice the highest. `None` if there are [`DpiLevels::MAX`] levels or
+    /// `range` has no value free there.
+    #[must_use]
+    #[expect(clippy::should_implement_trait, reason = "no sum of two values")]
+    pub fn add(mut self, range: &DpiRange) -> Option<Self> {
+        if self.count == Self::MAX {
+            return None;
+        }
+        let low = self.in_use().0;
+        let high = self.levels().iter().map(|&(x, _)| x).find(|&x| x > low);
+        let wanted = high.map_or(low.get() * 2, |high| u32::midpoint(low.get(), high.get()));
+        let rounded = (wanted + Self::ROUNDED_TO / 2) / Self::ROUNDED_TO * Self::ROUNDED_TO;
+        // Close levels may have only a finer value free between them, and with large steps the
+        // nearest value may be the one in use.
+        let free = [
+            range.nearest(rounded),
+            range.nearest(wanted),
+            range.next(low)?,
+        ];
+        let dpi = free
+            .into_iter()
+            .find(|&dpi| dpi > low && high.is_none_or(|high| dpi < high))?;
+        self.levels[self.count] = (dpi, dpi);
+        Some(Self::sorted(self.levels, self.count + 1, self.count))
+    }
+
+    /// Returns the levels without the one in use; the next lower one is used then, or the next
+    /// higher one. `None` if it is the last one.
+    #[must_use]
+    pub fn remove(mut self) -> Option<Self> {
+        if self.count == 1 {
+            return None;
+        }
+        self.levels
+            .copy_within(self.used + 1..self.count, self.used);
+        self.count -= 1;
+        self.levels[self.count] = Self::UNUSED;
+        self.used = self.used.saturating_sub(1);
+        Some(self)
+    }
+
+    /// Sorts the first `count` of `levels`; number `used` stays in use at its new place.
+    fn sorted(mut levels: [(Dpi, Dpi); Self::MAX], count: usize, used: usize) -> Self {
+        let filled = &mut levels[..count];
+        let places = filled.iter().zip(0..);
+        let in_use = (&filled[used], used);
+        let lower = places.filter(|&place| place < in_use).count();
+        filled.sort_unstable();
+        Self {
+            levels,
+            count,
+            used: lower,
+        }
+    }
+
+    fn invalid(reason: String) -> Error {
+        Error::InvalidValue {
+            setting: SettingKind::DpiLevels,
+            reason,
+        }
+    }
+}
+
+impl fmt::Display for DpiLevels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, &(x, y)) in self.levels().iter().enumerate() {
+            let space = if index == 0 { "" } else { " " };
+            let (open, close) = if index == self.used {
+                ("[", "]")
+            } else {
+                ("", "")
+            };
+            write!(f, "{space}{open}{}", x.get())?;
+            if x != y {
+                write!(f, ",{}", y.get())?;
+            }
+            f.write_str(close)?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for DpiLevels {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let invalid = || Self::invalid(format!("{text:?} is not like 400 [800] 1600,1700"));
+        let dpi = |text: &str| Dpi::new(text.parse().ok()?).ok();
+        let mut levels = Vec::new();
+        let mut used = None;
+        for part in text.split_whitespace() {
+            let marked = part
+                .strip_prefix('[')
+                .and_then(|part| part.strip_suffix(']'));
+            if marked.is_some() && used.replace(levels.len()).is_some() {
+                return Err(invalid());
+            }
+            let part = marked.unwrap_or(part);
+            let (x, y) = part.split_once(',').unwrap_or((part, part));
+            levels.push(dpi(x).zip(dpi(y)).ok_or_else(invalid)?);
+        }
+        Self::new(&levels, used.ok_or_else(invalid)?)
     }
 }
 
@@ -676,6 +868,9 @@ pub enum Setting {
         /// Vertical sensitivity.
         y: Dpi,
     },
+    /// The sensitivities the user steps between. The app keeps them and sends the one in use
+    /// as [`Setting::Dpi`] or [`Setting::DpiXy`], so a driver has nothing to do for them.
+    DpiLevels(DpiLevels),
     /// Report rate of the connection in use.
     PollingRate(PollingRate),
     /// Lift-off distance.
@@ -707,6 +902,7 @@ impl Setting {
         match self {
             Self::Dpi(_) => SettingKind::Dpi,
             Self::DpiXy { .. } => SettingKind::DpiXy,
+            Self::DpiLevels(_) => SettingKind::DpiLevels,
             Self::PollingRate(_) => SettingKind::PollingRate,
             Self::LiftOff(_) => SettingKind::LiftOff,
             Self::Surface(_) => SettingKind::Surface,
@@ -730,6 +926,8 @@ pub enum SettingKind {
     Dpi,
     /// See [`Setting::DpiXy`].
     DpiXy,
+    /// See [`Setting::DpiLevels`].
+    DpiLevels,
     /// See [`Setting::PollingRate`].
     PollingRate,
     /// See [`Setting::LiftOff`].
@@ -759,6 +957,7 @@ impl fmt::Display for SettingKind {
         let name = match self {
             Self::Dpi => "DPI",
             Self::DpiXy => "DPI (X/Y)",
+            Self::DpiLevels => "DPI levels",
             Self::PollingRate => "polling rate",
             Self::LiftOff => "lift-off distance",
             Self::Surface => "surface mode",
@@ -811,6 +1010,213 @@ mod tests {
         let dpi = Dpi::new(1600).unwrap();
 
         assert_eq!(dpi.to_string(), "1600 DPI");
+    }
+
+    /// Returns levels with the same DPI on both axes, number `used` of them in use.
+    fn levels(values: &[u32], used: usize) -> DpiLevels {
+        let same = |&value| (Dpi::new(value).unwrap(), Dpi::new(value).unwrap());
+        DpiLevels::new(&values.iter().map(same).collect::<Vec<_>>(), used).unwrap()
+    }
+
+    /// Returns a range like that of a mouse: 100 to 44 000 DPI in steps of 50.
+    fn range() -> DpiRange {
+        DpiRange::new(vec![crate::DpiSegment {
+            from: 100,
+            to: 44_000,
+            step: 50,
+        }])
+        .unwrap()
+    }
+
+    #[test]
+    fn levels_are_sorted_and_keep_their_mark() {
+        assert_eq!(levels(&[3200, 400, 1600], 2).to_string(), "400 [1600] 3200");
+        // Of two equal ones the same one stays in use.
+        assert_eq!(levels(&[800, 800, 400], 1).to_string(), "400 800 [800]");
+        assert_eq!(levels(&[800, 800, 400], 0).to_string(), "400 [800] 800");
+
+        let (x, low, high) = (
+            Dpi::new(800).unwrap(),
+            Dpi::new(400).unwrap(),
+            Dpi::new(900).unwrap(),
+        );
+        let apart = DpiLevels::new(&[(x, high), (x, low)], 0).unwrap();
+        assert_eq!(apart.levels(), [(x, low), (x, high)]);
+        assert_eq!((apart.used(), apart.in_use()), (1, (x, high)));
+    }
+
+    #[test]
+    fn levels_without_one_in_use_or_with_six_are_rejected() {
+        let level = (Dpi::new(800).unwrap(), Dpi::new(800).unwrap());
+
+        for (count, used) in [(0, 0), (2, 2), (6, 0)] {
+            assert!(
+                matches!(
+                    DpiLevels::new(&vec![level; count], used),
+                    Err(Error::InvalidValue {
+                        setting: SettingKind::DpiLevels,
+                        ..
+                    })
+                ),
+                "{count} levels, {used} in use"
+            );
+        }
+    }
+
+    #[test]
+    fn chosen_level_is_in_use_and_a_missing_one_changes_nothing() {
+        let before = levels(&[400, 800, 1600], 0);
+
+        assert_eq!(before.choose(2), levels(&[400, 800, 1600], 2));
+        assert_eq!(before.choose(3), before);
+    }
+
+    #[test]
+    fn changed_level_moves_past_another_with_its_mark() {
+        let before = levels(&[400, 800, 1600], 1);
+        let change = |value| {
+            let dpi = Dpi::new(value).unwrap();
+            before.change(dpi, dpi)
+        };
+
+        assert_eq!(change(900), levels(&[400, 900, 1600], 1));
+        assert_eq!(change(2000), levels(&[400, 1600, 2000], 2));
+        assert_eq!(change(100), levels(&[100, 400, 1600], 0));
+        // Both stay when the values are the same for a moment.
+        assert_eq!(change(1600).levels().len(), 3);
+    }
+
+    #[test]
+    fn added_level_lies_between_or_doubles() {
+        let before = levels(&[400, 1600, 3200], 1);
+
+        let between = before.add(&range()).unwrap();
+        let doubled = before.choose(2).add(&range()).unwrap();
+
+        assert_eq!(between, levels(&[400, 1600, 2400, 3200], 2));
+        assert_eq!(doubled, levels(&[400, 1600, 3200, 6400], 3));
+        // 875 is rounded to 900, and 88 000 to the highest DPI of the mouse.
+        let rounded = levels(&[800, 950], 0).add(&range()).unwrap();
+        assert_eq!(rounded, levels(&[800, 900, 950], 1));
+        let limited = levels(&[30_000], 0).add(&range()).unwrap();
+        assert_eq!(limited, levels(&[30_000, 44_000], 1));
+    }
+
+    #[test]
+    fn level_is_added_after_all_with_the_same_x() {
+        let dpi = |value| Dpi::new(value).unwrap();
+        let before = [
+            (dpi(800), dpi(800)),
+            (dpi(800), dpi(900)),
+            (dpi(1600), dpi(1600)),
+        ];
+
+        let after = DpiLevels::new(&before, 0).unwrap().add(&range()).unwrap();
+
+        assert_eq!(after.to_string(), "800 800,900 [1200] 1600");
+    }
+
+    #[test]
+    fn added_level_is_not_rounded_where_only_a_finer_value_is_free() {
+        let fine = DpiRange::new(vec![crate::DpiSegment {
+            from: 100,
+            to: 44_000,
+            step: 5,
+        }])
+        .unwrap();
+
+        for (before, after) in [
+            ("[800] 850", "800 [825] 850"),
+            ("[400] 440", "400 [420] 440"),
+            ("[800] 805", ""),
+        ] {
+            let added = before.parse::<DpiLevels>().unwrap().add(&fine);
+            assert_eq!(added, after.parse().ok(), "{before}");
+        }
+    }
+
+    #[test]
+    fn added_level_is_the_next_value_of_a_coarse_range() {
+        let coarse = DpiRange::new(vec![crate::DpiSegment {
+            from: 100,
+            to: 1100,
+            step: 500,
+        }])
+        .unwrap();
+
+        for (before, after) in [("[100]", "100 [600]"), ("[100] 600", ""), ("[1100]", "")] {
+            let added = before.parse::<DpiLevels>().unwrap().add(&coarse);
+            assert_eq!(added, after.parse().ok(), "{before}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_added_to_five_levels_or_without_a_free_value() {
+        for full in [
+            levels(&[400, 800, 1600, 2400, 3200], 0),
+            levels(&[800, 850], 0),
+            levels(&[800, 44_000], 1),
+        ] {
+            assert_eq!(full.add(&range()), None, "{full}");
+        }
+    }
+
+    #[test]
+    fn removed_level_gives_way_to_the_lower_one() {
+        let before = levels(&[400, 800, 1600], 1);
+
+        assert_eq!(before.remove(), Some(levels(&[400, 1600], 0)));
+        assert_eq!(before.choose(2).remove(), Some(levels(&[400, 800], 1)));
+        // Without a lower one the next higher one is used.
+        assert_eq!(before.choose(0).remove(), Some(levels(&[800, 1600], 0)));
+    }
+
+    #[test]
+    fn last_level_stays() {
+        assert_eq!(levels(&[800], 0).remove(), None);
+    }
+
+    #[test]
+    fn levels_survive_their_text() {
+        for text in [
+            "[800]",
+            "400 [800] 1600,1700 3200",
+            "400 800 1200 1600 [2400,2500]",
+            "800 [800]",
+        ] {
+            assert_eq!(text.parse::<DpiLevels>().unwrap().to_string(), text);
+        }
+        let unsorted = "1600 [800,800]".parse::<DpiLevels>().unwrap();
+        assert_eq!(unsorted, levels(&[800, 1600], 0));
+    }
+
+    #[test]
+    fn broken_text_of_levels_is_refused() {
+        for text in [
+            "",
+            "800",
+            "[400] [800]",
+            "400 [800",
+            "400 800]",
+            "400 [] 800",
+            "400 [fast]",
+            "400 [800,]",
+            "400 [800,900,1000]",
+            "[10]",
+            "[800] 50001",
+            "[400] 800 1200 1600 2400 3200",
+        ] {
+            assert!(
+                matches!(
+                    text.parse::<DpiLevels>(),
+                    Err(Error::InvalidValue {
+                        setting: SettingKind::DpiLevels,
+                        ..
+                    })
+                ),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
@@ -934,6 +1340,7 @@ mod tests {
     #[test]
     fn setting_kind_display_names_dpi_xy_and_lift_off() {
         assert_eq!(SettingKind::DpiXy.to_string(), "DPI (X/Y)");
+        assert_eq!(SettingKind::DpiLevels.to_string(), "DPI levels");
         assert_eq!(SettingKind::LiftOff.to_string(), "lift-off distance");
         assert_eq!(SettingKind::Surface.to_string(), "surface mode");
         assert_eq!(SettingKind::Switches.to_string(), "switch mode");
@@ -976,6 +1383,8 @@ mod tests {
         assert_eq!(Setting::Sleep(SleepTime::NEVER).kind(), SettingKind::Sleep);
         let debounce = Setting::Debounce(DebounceLevel::new(2).unwrap());
         assert_eq!(debounce.kind(), SettingKind::Debounce);
+        let levels = Setting::DpiLevels(levels(&[800], 0));
+        assert_eq!(levels.kind(), SettingKind::DpiLevels);
         let light = "on wave 100 3 right rainbow".parse().unwrap();
         assert_eq!(Setting::StoredLight(light).kind(), SettingKind::StoredLight);
     }

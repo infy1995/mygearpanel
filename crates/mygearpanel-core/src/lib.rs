@@ -3,7 +3,7 @@
 //! This crate knows nothing about specific vendors or the operating system.
 //! It defines the shared vocabulary every other crate speaks:
 //!
-//! - [`Setting`] and its validated value types ([`Dpi`], [`PollingRate`],
+//! - [`Setting`] and its validated value types ([`Dpi`], [`DpiLevels`], [`PollingRate`],
 //!   [`LiftOff`], [`SurfaceMode`], [`SwitchMode`], [`ScrollGuard`], [`Lighting`],
 //!   [`RgbColor`], [`Brightness`], [`Direction`], [`SleepTime`], [`DebounceLevel`]): *what* can be changed on a device,
 //! - [`StoredLight`]: the light that a keyboard computes itself, changed as one
@@ -77,7 +77,7 @@ pub use keyboard::{
 };
 pub use parts::DeviceParts;
 pub use setting::{
-    Brightness, DebounceLevel, Direction, Dpi, LiftOff, Lighting, PollingRate, RgbColor,
+    Brightness, DebounceLevel, Direction, Dpi, DpiLevels, LiftOff, Lighting, PollingRate, RgbColor,
     ScrollGuard, Setting, SettingKind, SleepTime, SurfaceMode, SwitchMode,
 };
 pub use stored_keys::{

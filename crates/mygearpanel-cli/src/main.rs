@@ -645,6 +645,7 @@ fn format_setting(setting: Setting) -> String {
     match setting {
         Setting::Dpi(dpi) => dpi.to_string(),
         Setting::DpiXy { x, y } => format!("X {x}, Y {y}"),
+        Setting::DpiLevels(levels) => levels.to_string(),
         Setting::PollingRate(rate) => rate.to_string(),
         Setting::LiftOff(lift_off) => lift_off.to_string(),
         Setting::Surface(mode) => mode.to_string(),

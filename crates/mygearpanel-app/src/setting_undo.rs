@@ -67,7 +67,8 @@ pub(crate) fn back_to(view: &DeviceView, before: Setting, strings: &Strings) -> 
         Setting::Headset(setting) => {
             headset_page::value_text(setting, &view.capabilities, strings)?
         }
-        Setting::PollingRate(_)
+        Setting::DpiLevels(_)
+        | Setting::PollingRate(_)
         | Setting::Lighting(_)
         | Setting::Brightness(_)
         | Setting::StoredLight(_) => return None,
@@ -130,7 +131,8 @@ pub(crate) const fn has_undo(kind: SettingKind) -> bool {
         | SettingKind::ScrollGuard
         | SettingKind::Sleep
         | SettingKind::Debounce => true,
-        SettingKind::PollingRate
+        SettingKind::DpiLevels
+        | SettingKind::PollingRate
         | SettingKind::Lighting
         | SettingKind::Brightness
         | SettingKind::StoredLight => false,

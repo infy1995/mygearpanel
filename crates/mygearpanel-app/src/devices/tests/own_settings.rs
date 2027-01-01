@@ -91,6 +91,24 @@ fn first_control_keeps_what_the_mouse_had() {
 }
 
 #[test]
+fn import_saves_the_levels_of_the_mouse() {
+    let dir = TempDir::new("own-levels");
+    let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+    let (device, script) = mouse_with_memory(Connection::Wireless);
+    let levels = Setting::DpiLevels("800 [2400,3200] 6400".parse().unwrap());
+    let mut own = memory();
+    own.settings.push((levels, None));
+    script.lock().unwrap().own = [Ok(own)].into();
+    harness.will_find(vec![device]);
+
+    harness.worker.start(harness.start);
+
+    assert_eq!(sorted(applied(&script)), sent_of_memory());
+    assert_eq!(harness.saved(SettingKind::DpiLevels, None), Some(levels));
+    assert!(harness.last_view().unwrap().settings.contains(&levels));
+}
+
+#[test]
 fn first_control_on_the_cable_keeps_the_rate_of_the_receiver() {
     let dir = TempDir::new("own-cable");
     let mut harness = Harness::new(&dir.file(), SettingsStore::default());

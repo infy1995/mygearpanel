@@ -1970,6 +1970,7 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
     let (x, y) = match setting {
         Setting::Dpi(dpi) => (dpi, dpi),
         Setting::DpiXy { x, y } => (x, y),
+        Setting::DpiLevels(levels) => levels.in_use(),
         Setting::PollingRate(_)
         | Setting::LiftOff(_)
         | Setting::Surface(_)
@@ -2055,6 +2056,7 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
         }
         Setting::Dpi(_)
         | Setting::DpiXy { .. }
+        | Setting::DpiLevels(_)
         | Setting::PollingRate(_)
         | Setting::LiftOff(_)
         | Setting::Surface(_)
