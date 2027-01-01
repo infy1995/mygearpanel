@@ -521,7 +521,7 @@ pub(crate) const PL: Strings = Strings {
     wheel_zoom: "Powiększenie",
     wheel_nothing: "Nic",
     g_keys: "Klawisze G",
-    keys_hint: "Kliknij klawisz na rysunku i wybierz, co ma robić; kropka oznacza zmienione klawisze. G1–G6 działają jak klawisze F13–F18, dopóki ich nie zmienisz: zwykłe klawiatury ich nie mają, więc nadają się na skróty w innych programach. Programy uruchomione jako administrator nie dostają ani klawiszy G, ani zmienionych klawiszy. Makro wciska nagrane klawisze. Są one zapisane jako tekst w pliku ustawień, więc nie nagrywaj haseł. Niektóre gry zabraniają makr. Aby wybrać, co obejmuje blokada skrótów, kliknij kłódkę albo inny klawisz, który blokuje; jeśli żaden tego nie robi, ustaw klawiszowi „Blokada skrótów” w grupie „Klawiatura”.",
+    keys_hint: "Kliknij klawisz na rysunku i wybierz, co ma robić; kropka oznacza zmienione klawisze. Zmiany działają tylko wtedy, gdy MyGearPanel jest uruchomiony. G1–G6 działają jak klawisze F13–F18, dopóki ich nie zmienisz: zwykłe klawiatury ich nie mają, więc nadają się na skróty w innych programach. Programy uruchomione jako administrator nie dostają ani klawiszy G, ani zmienionych klawiszy. Makro wciska nagrane klawisze. Są one zapisane jako tekst w pliku ustawień, więc nie nagrywaj haseł. Niektóre gry zabraniają makr. Aby wybrać, co obejmuje blokada skrótów, kliknij kłódkę albo inny klawisz, który blokuje; jeśli żaden tego nie robi, ustaw klawiszowi „Blokada skrótów” w grupie „Klawiatura”.",
     pick_a_key: "Kliknij klawisz, pokrętło albo kłódkę, aby zmienić, co robi.",
     choose_key_hint: "Teraz kliknij na rysunku klawisz, który ma być wciskany.",
     key_cannot_be_chosen: "Tego klawisza nie można wybrać. Kliknij inny.",
