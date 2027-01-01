@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Glyph, Space, Theme};
 use crate::widget::{Label, Surface, SurfaceTone};
 
@@ -123,6 +124,13 @@ impl Draw for HelpFace {
             theme.metrics.icon_size,
             color,
         );
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            is_on: self.is_open.then_some(true),
+            ..Telling::new(Kind::Button)
+        }
     }
 }
 

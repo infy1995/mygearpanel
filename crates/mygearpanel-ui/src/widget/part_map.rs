@@ -10,6 +10,7 @@ use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Area, Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{SINK, ScanCode};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
 
@@ -1286,6 +1287,13 @@ impl Draw for PartMap {
         if let Some((index, part)) = named.and_then(|at| Some((at, self.parts.get(at)?))) {
             let lifted = is_lifted(&part);
             Self::paint_name(part, (cell(index), lifted), (rect, scale), canvas, theme);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            enabled: self.enabled,
+            ..Telling::new(Kind::Picture)
         }
     }
 }

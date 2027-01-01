@@ -10,6 +10,7 @@ use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
 use crate::held_key::{SINK, ScanCode};
 use crate::program::SMOOTH_PICTURE;
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, TextRole, Theme};
 
 /// Largest width of the scene, in DIPs: in a wider place it stands in the middle.
@@ -81,6 +82,9 @@ enum Working {
 /// the app. The key that works is filled with the accent color, held or in the
 /// example; one that is held in vain is only a little lighter. During a replay (see
 /// [`Element::replay`]) it shows its [example](PairScene::example) instead.
+///
+/// Its text changes without a rebuild, so [`Program::revision`](crate::Program::revision) does
+/// not grow with it: a screen reader gets the one of the moment when it asks.
 ///
 /// Give it a key of its own for its pair ([`Element::key`]): the ball then goes on from
 /// where it is when the page is built again.
@@ -345,6 +349,15 @@ impl Draw for PairScene {
             _ => colors.text,
         };
         canvas.text(self.text(now.1), text, &text_style(color, theme));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.names.join(", "),
+            value: self.text(self.now().1).to_owned(),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Picture)
+        }
     }
 }
 

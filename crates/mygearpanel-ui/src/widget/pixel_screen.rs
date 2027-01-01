@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Space, Theme};
 
 /// Width and height of one dot, in DIPs.
@@ -123,6 +124,10 @@ impl Draw for PixelScreen {
             );
             canvas.fill_rect(line, 0.0, Fill::Solid(colors.text));
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::new(Kind::Picture)
     }
 }
 

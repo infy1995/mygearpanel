@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Adjust, Drag, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Range, Telling, with_unit};
 use crate::theme::{Color, Colors, Space, Theme};
 use crate::widget::NumberField;
 
@@ -39,6 +40,17 @@ pub struct Slider<Msg> {
     longest: Option<fn(&Theme) -> f32>,
     on_change: Rc<dyn Fn(usize) -> Msg>,
     on_drag: Option<Preview<Msg>>,
+    /// What its field shows; without one the position is the value.
+    shown: Option<Shown>,
+}
+
+/// What the field beside a slider shows.
+struct Shown {
+    /// The number in the field, which may lie between two positions.
+    number: u32,
+    unit: Option<String>,
+    /// Returns the number at a position.
+    at: Rc<dyn Fn(usize) -> u32>,
 }
 
 /// What a [`Slider`] tells while it is dragged, and when the drag changes nothing.
@@ -58,6 +70,7 @@ impl<Msg> Slider<Msg> {
             longest: None,
             on_change: Rc::new(on_change),
             on_drag: None,
+            shown: None,
         }
     }
 
@@ -107,11 +120,18 @@ impl<Msg: 'static> Slider<Msg> {
     /// value under the thumb while dragging; `value_at` gives the value of
     /// a position.
     pub fn with_field(
-        self,
+        mut self,
         field: NumberField<Msg>,
         value_at: impl Fn(usize) -> u32 + 'static,
     ) -> Element<Msg> {
         let scale = Scale::new(self.count, self.page);
+        let value_at = Rc::new(value_at);
+        let (number, unit) = field.shown();
+        self.shown = Some(Shown {
+            number,
+            unit,
+            at: value_at.clone(),
+        });
         let field = field.live(move |fraction| value_at(scale.at_fraction(fraction)));
         // Only a row that wraps lets the field follow a slider that does not take all the room.
         let row = if self.longest.is_some() {
@@ -203,6 +223,7 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
             position,
             scale,
             enabled,
+            shown: slider.shown,
         })
         .key("slider")
         .width(Length::Fill);
@@ -249,11 +270,33 @@ pub(super) const fn thumb_color(enabled: bool, colors: &Colors, state: State) ->
 }
 
 /// What a [`Slider`] looks like.
-#[derive(Debug, Clone, Copy)]
 struct Face {
     position: usize,
     scale: Scale,
     enabled: bool,
+    /// See [`Slider::shown`].
+    shown: Option<Shown>,
+}
+
+impl Face {
+    /// Returns the values of the slider as its field shows them.
+    fn range(&self) -> Range {
+        let value_at = |position: usize| {
+            let value = self.shown.as_ref().map(|shown| (shown.at)(position));
+            f64::from(value.unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX)))
+        };
+        let last = self.scale.last;
+        let position = self.position.min(last);
+        // The steps of a list can differ: the one from here counts.
+        let from = position.min(last.saturating_sub(1));
+        let number = self.shown.as_ref().map(|shown| f64::from(shown.number));
+        Range {
+            value: number.unwrap_or_else(|| value_at(position)),
+            min: value_at(0),
+            max: value_at(last),
+            step: value_at((from + 1).min(last)) - value_at(from),
+        }
+    }
 }
 
 impl Draw for Face {
@@ -308,6 +351,21 @@ impl Draw for Face {
         canvas.stroke_rect(path, radius, Stroke::solid(color, metrics.slider_ring));
         let (dot, radius) = circle(metrics.slider_dot / 2.0);
         canvas.fill_rect(dot, radius, Fill::Solid(color));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        let range = self.range();
+        let unit = self.shown.as_ref().and_then(|shown| shown.unit.as_ref());
+        let number = range.value.to_string();
+        Telling {
+            value: match unit {
+                Some(unit) => with_unit(&number, unit),
+                None => number,
+            },
+            range: Some(range),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Slider)
+        }
     }
 
     fn track(&self, rect: Rect, theme: &Theme) -> Rect {

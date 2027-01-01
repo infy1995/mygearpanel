@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, FontWeight, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::Telling;
 use crate::theme::{Glyph, TextRole, Theme};
 
 /// The space above and below the line of text.
@@ -35,6 +36,11 @@ impl Badge {
             sign: Some(glyph),
             text: text.into(),
         }
+    }
+
+    /// Returns the text on the badge.
+    pub(super) fn text(&self) -> &str {
+        &self.text
     }
 
     fn style(&self, theme: &Theme) -> TextStyle {
@@ -83,6 +89,10 @@ impl Draw for Badge {
         let width = rect.right() - theme.spacing.s - x;
         let line = Rect::new(x, rect.y + ROOM, width, rect.height - 2.0 * ROOM);
         canvas.text(&self.text, line, &self.style(theme));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::text(&self.text)
     }
 }
 

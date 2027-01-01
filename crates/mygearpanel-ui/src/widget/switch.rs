@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, TextMeasure, TextStyle};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Space, TextRole, Theme};
 use crate::widget::HelpButton;
 use crate::widget::face::OutlinedFace;
@@ -65,6 +66,11 @@ impl<Msg> Switch<Msg> {
         self
     }
 
+    /// Returns the label.
+    pub(super) fn label(&self) -> &str {
+        &self.face.label
+    }
+
     /// Returns the switch with `help` after its label. It stays usable while
     /// the switch is disabled.
     #[must_use]
@@ -113,6 +119,10 @@ impl Draw for LabelSpace {
     }
 
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
+    }
 }
 
 /// What a [`Switch`] paints.
@@ -202,6 +212,15 @@ impl Draw for SwitchFace {
             ..rect
         };
         canvas.text(&self.label, label, &self.text_style(theme));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.label.clone(),
+            is_on: Some(self.on),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Switch)
+        }
     }
 }
 

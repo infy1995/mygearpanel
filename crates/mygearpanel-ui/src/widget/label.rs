@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, TextAlign, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{TextRole, Theme};
 
 /// A piece of text whose look comes from its [`TextRole`].
@@ -14,6 +15,8 @@ pub struct Label {
     role: TextRole,
     align: TextAlign,
     trimmed: bool,
+    /// See [`Label::untold`].
+    is_untold: bool,
 }
 
 impl Label {
@@ -24,6 +27,7 @@ impl Label {
             role: TextRole::Body,
             align: TextAlign::Start,
             trimmed: false,
+            is_untold: false,
         }
     }
 
@@ -48,6 +52,13 @@ impl Label {
         self.trimmed = true;
         self
     }
+
+    /// Returns the label saying nothing to a screen reader, because what is beside it says
+    /// the same.
+    pub(super) const fn untold(mut self) -> Self {
+        self.is_untold = true;
+        self
+    }
 }
 
 impl Draw for Label {
@@ -66,6 +77,24 @@ impl Draw for Label {
             canvas.text_trimmed(&self.text, rect, &style);
         } else {
             canvas.text(&self.text, rect, &style);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        if self.is_untold {
+            return Telling::nothing();
+        }
+        let text = Telling::text(&self.text);
+        match self.role {
+            TextRole::PageTitle => Telling {
+                kind: Kind::Heading(1),
+                ..text
+            },
+            TextRole::SectionTitle => Telling {
+                kind: Kind::Heading(2),
+                ..text
+            },
+            _ => text,
         }
     }
 }

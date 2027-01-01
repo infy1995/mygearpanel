@@ -4,6 +4,7 @@ use crate::canvas::{Canvas, Fill, LinearGradient, Stroke, TextAlign, TextMeasure
 use crate::element::{Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::path::{Placing, Step, contains};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 use crate::widget::part_map::{ONE_LINE, paint_name};
 
@@ -614,6 +615,13 @@ impl Draw for ShapeMap {
             // In the place of the value, so its name can still be read.
             place.y += VALUE_LINE + 2.0 * theme.spacing.xs;
             paint_name(value, (place, rect), canvas, theme);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            enabled: self.enabled,
+            ..Telling::new(Kind::Picture)
         }
     }
 

@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, Stroke};
 use crate::element::{Draw, State};
 use crate::geometry::Rect;
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Theme};
 
 /// A control that is only outlined while it rests: a secondary button, a field, a switch
@@ -102,6 +103,14 @@ impl Draw for FramedFace {
             };
             let ring = Stroke::solid(color, theme.metrics.focus_width);
             paint_edge(rect, radius, ring, canvas);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            is_on: Some(self.selected),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Choice)
         }
     }
 }

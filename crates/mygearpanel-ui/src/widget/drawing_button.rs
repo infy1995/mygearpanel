@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::Rect;
+use crate::tell::{Kind, Telling};
 use crate::theme::Theme;
 use crate::widget::help_button::popup_text;
 
@@ -56,6 +57,10 @@ impl Draw for Ground {
                 Fill::Solid(color),
             );
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::new(Kind::Button)
     }
 }
 

@@ -4,6 +4,7 @@ use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::path::{Placing, Step};
+use crate::tell::Telling;
 use crate::theme::{Color, Theme};
 
 /// What a [`DevicePicture`] shows.
@@ -90,6 +91,10 @@ impl Draw for DevicePicture {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         self.paint_in(rect, theme.colors.text, canvas, theme);
     }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
+    }
 }
 
 impl<Msg> From<DevicePicture> for Element<Msg> {
@@ -138,6 +143,10 @@ impl Draw for PlugPicture {
         for y in [23.0, 37.0] {
             canvas.line(at(174.0, y), at(192.0, y), stroke);
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
     }
 }
 

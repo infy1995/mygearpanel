@@ -14,6 +14,7 @@ use mygearpanel_core::{PollingRate, Setting};
 use mygearpanel_i18n::Language;
 use mygearpanel_ui::canvas::{DrawCall, Fill, TextAlign, TextStyle};
 use mygearpanel_ui::element::{Draw, Interaction, State as ElementState};
+use mygearpanel_ui::tell::Telling;
 use mygearpanel_ui::widget::{Button, Card, Choices, Icon, Label};
 use mygearpanel_ui::{
     Align, Canvas, Element, Glyph, Length, Program, RecordingCanvas, Rect, Size, TextMeasure,
@@ -382,6 +383,10 @@ impl Draw for Drawn {
                 canvas.text(text, *rect, &style);
             }
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
     }
 }
 

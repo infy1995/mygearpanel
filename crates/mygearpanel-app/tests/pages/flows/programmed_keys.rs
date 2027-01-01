@@ -9,6 +9,7 @@ use mygearpanel_core::{
     MacroId, MacroPlay, MediaKey, Modifiers, MouseAction, PairRule, StoredKeysSpec, StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
+use mygearpanel_ui::tell::Kind;
 use mygearpanel_ui::widget::MapPick;
 
 use super::*;
@@ -151,6 +152,20 @@ fn modifiers_look_like_choices_and_not_like_actions() {
     app.worker(Msg::DevicesChanged(vec![asleep]));
     let on = colors.selected_disabled;
     assert_eq!(faces(&app), [on, on, off, off]);
+}
+
+#[test]
+fn modifiers_are_told_as_switches() {
+    let mut app = app_with(&keyboard(), KeyLayer::Plain);
+    click_key(&mut app, CAPS_LOCK);
+
+    let page = app.program.describe();
+
+    let tellings = page.nodes.iter().map(|node| &node.telling);
+    let modifiers = tellings.filter(|it| ["Ctrl", "Shift", "Alt", "Win"].contains(&&*it.name));
+    let states: Vec<_> = modifiers.map(|it| (it.kind, it.is_on)).collect();
+    let expected = [true, true, false, false].map(|is_on| (Kind::Switch, Some(is_on)));
+    assert_eq!(states, expected);
 }
 
 #[test]

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, TextMeasure};
 use crate::element::{Draw, Edit, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling, hex_of};
 use crate::theme::{Color, Theme};
 use crate::widget::number_field::{box_size, paint_box, paint_typed};
 
@@ -89,6 +90,14 @@ impl Draw for Face {
         let is_typed = state.draft.is_some();
         paint_box(rect, canvas, theme, state, (self.enabled, is_typed));
         paint_typed(rect, area, &shown, canvas, theme, state, self.enabled);
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            value: hex_of(Color::from_hex(self.value)),
+            enabled: self.enabled,
+            ..Telling::new(Kind::Field)
+        }
     }
 }
 

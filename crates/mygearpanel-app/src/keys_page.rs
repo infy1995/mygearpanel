@@ -623,17 +623,20 @@ impl KeysPage<'_> {
 
     /// Returns the button of `option`, for a choice or one of several that are on.
     fn button(&self, option: &KeyOption) -> Element<Msg> {
+        Element::from(self.choice_button(option)).once_per_press()
+    }
+
+    fn choice_button(&self, option: &KeyOption) -> ChoiceButton<Msg> {
         let button = ChoiceButton::new(option.name, option.is_chosen);
         let button = match option.icon {
             Some(glyph) => button.icon(glyph),
             None => button,
         };
-        let button = if self.is_enabled() {
+        if self.is_enabled() {
             button.on_click(option.msg.clone())
         } else {
             button
-        };
-        Element::from(button).once_per_press()
+        }
     }
 
     fn switch(&self, option: &KeyOption) -> Switch<Msg> {
@@ -690,7 +693,10 @@ impl KeysPage<'_> {
             );
         }
         if !modifiers.is_empty() {
-            let modifiers = modifiers.iter().map(|option| self.button(option));
+            let modifiers = modifiers.iter().map(|option| {
+                // Several can be held at once.
+                Element::from(self.choice_button(option).switched()).once_per_press()
+            });
             let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
             lines.push(named_row(strings.press_modifiers, modifiers, true));
         }

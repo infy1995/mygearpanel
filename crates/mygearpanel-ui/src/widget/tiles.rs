@@ -9,6 +9,7 @@ use std::time::Duration;
 use crate::canvas::{Canvas, Fill, FontWeight, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::Telling;
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::HelpButton;
 use crate::widget::face::FramedFace;
@@ -417,6 +418,11 @@ impl Draw for PictureFace {
             }
         }
     }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        // The name below it says what it is.
+        Telling::nothing()
+    }
 }
 
 /// The name of a tile.
@@ -456,6 +462,10 @@ impl Draw for Name {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         let (name, _) = rect.split_top(rect.height - theme.spacing.get(PADDING));
         canvas.text_trimmed(&self.text, name, &self.text_style(theme));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::text(&self.text)
     }
 }
 

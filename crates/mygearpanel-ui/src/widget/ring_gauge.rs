@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Stroke, TextAlign, TextMeasure};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Glyph, TextRole, Theme};
 use crate::widget::progress_bar::clamp_fraction;
 
@@ -79,6 +80,17 @@ impl Draw for RingGauge {
                     .aligned(TextAlign::Center);
                 canvas.text(text, square, &style);
             }
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        let value = match &self.center {
+            Center::Text(text) => text.clone(),
+            Center::Empty | Center::Icon(_) => format!("{:.0}%", self.value * 100.0),
+        };
+        Telling {
+            value,
+            ..Telling::new(Kind::Picture)
         }
     }
 }

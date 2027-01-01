@@ -5,6 +5,7 @@ use std::hash::Hash;
 use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling, Tone};
 use crate::theme::{Space, TextRole, Theme};
 use crate::widget::face::touched_fill;
 use crate::widget::{Button, Surface, SurfaceTone};
@@ -114,7 +115,9 @@ impl<Msg: 'static> Menu<Msg> {
             answer("act", act),
         ]);
         let parts = vec![texts.into(), answers.spacing(Space::S)];
-        let question = Element::column(parts).spacing(Space::M);
+        let question = Element::column(parts)
+            .spacing(Space::M)
+            .announced(Tone::Asked, None);
         // Without this key an answer would be the same control as an item with its label.
         self.question = Some(question.key(("question", subject)));
         self
@@ -278,6 +281,16 @@ impl Draw for MenuItemFace {
         canvas.text_trimmed(&self.label, line, &self.label_style(theme));
     }
 
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.label.clone(),
+            value: self.note.clone().unwrap_or_default(),
+            is_on: self.is_selected.then_some(true),
+            enabled: self.is_enabled,
+            ..Telling::new(Kind::MenuItem)
+        }
+    }
+
     /// Paints the ring inside the edge: outside it would cover the items above and below and
     /// the outline of the menu.
     fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
@@ -302,6 +315,10 @@ impl Draw for MenuLine {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         let line = rect.inset(0.0, theme.spacing.xs);
         canvas.fill_rect(line, 0.0, Fill::Solid(theme.colors.line));
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
     }
 }
 

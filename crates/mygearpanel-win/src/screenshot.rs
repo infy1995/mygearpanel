@@ -256,6 +256,7 @@ fn whole_pixels(dips: f32) -> u32 {
 mod tests {
     use mygearpanel_ui::canvas::Fill;
     use mygearpanel_ui::element::{Draw, State};
+    use mygearpanel_ui::tell::Telling;
     use mygearpanel_ui::{Canvas, Color, Length};
 
     use super::*;
@@ -266,6 +267,10 @@ mod tests {
     impl Draw for Plain {
         fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {
             canvas.fill_rect(rect, 0.0, Fill::Solid(self.0));
+        }
+
+        fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+            Telling::nothing()
         }
     }
 

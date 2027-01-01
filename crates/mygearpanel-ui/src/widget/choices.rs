@@ -4,6 +4,7 @@
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Glyph, Space, TextRole, Theme};
 use crate::widget::color_sample;
 use crate::widget::face::FramedFace;
@@ -106,6 +107,7 @@ impl<Msg: 'static> From<Choices<Msg>> for Element<Msg> {
                     selected: index == selected,
                     enabled,
                     joined,
+                    kind: Kind::Choice,
                 })
                 .key(key);
                 let button = if once_per_press {
@@ -154,6 +156,7 @@ impl<Msg> ChoiceButton<Msg> {
                 selected: is_chosen,
                 enabled: false,
                 joined: None,
+                kind: Kind::Choice,
             },
             on_click: None,
         }
@@ -163,6 +166,14 @@ impl<Msg> ChoiceButton<Msg> {
     #[must_use]
     pub const fn icon(mut self, glyph: Glyph) -> Self {
         self.face.icon = Some(glyph);
+        self
+    }
+
+    /// Returns the button as one that is on or off by itself, for a row in which several can be on
+    /// at once. It looks the same; a screen reader calls it a switch.
+    #[must_use]
+    pub const fn switched(mut self) -> Self {
+        self.face.kind = Kind::Switch;
         self
     }
 
@@ -209,7 +220,7 @@ impl<Msg> Toggles<Msg> {
     #[must_use]
     pub fn toggle(mut self, label: impl Into<String>, is_on: bool, on_toggle: Option<Msg>) -> Self {
         let sign = if is_on { Glyph::CHECK } else { Glyph::ADD };
-        let button = ChoiceButton::new(label, is_on).icon(sign);
+        let button = ChoiceButton::new(label, is_on).icon(sign).switched();
         self.toggles.push(match on_toggle {
             Some(msg) => button.on_click(msg),
             None => button,
@@ -239,6 +250,10 @@ impl Draw for Trough {
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, _state: State) {
         let fill = Fill::Solid(theme.colors.control_pressed);
         canvas.fill_rect(rect, theme.radii.medium, fill);
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
     }
 }
 
@@ -282,6 +297,8 @@ struct Choice {
     enabled: bool,
     /// Set for a value on the trough of joined choices.
     joined: Option<Joined>,
+    /// A choice, or a switch for [`ChoiceButton::switched`].
+    kind: Kind,
 }
 
 impl Choice {
@@ -444,6 +461,15 @@ impl Draw for Choice {
         if !self.label.is_empty() {
             let (_, label) = rect.split_left(icon_width);
             canvas.text(&self.label, label, &style);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling {
+            name: self.label.clone(),
+            is_on: Some(self.selected),
+            enabled: self.enabled,
+            ..Telling::new(self.kind)
         }
     }
 

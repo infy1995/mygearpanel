@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, Fill, Stroke};
 use crate::element::{Draw, State};
 use crate::geometry::Rect;
+use crate::tell::Telling;
 use crate::theme::Theme;
 
 /// Which surface color a [`Surface`] uses.
@@ -55,6 +56,10 @@ impl Draw for Surface {
                 Stroke::solid(colors.text_muted, width),
             );
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
     }
 }
 

@@ -4,6 +4,7 @@
 use crate::canvas::{Canvas, Fill, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 use crate::widget::help_button::popup_text;
 use crate::widget::numbered_name::{NumberedName, width_of};
@@ -80,6 +81,11 @@ impl BarState {
     pub fn warning_sign(mut self, glyph: Glyph) -> Self {
         self.warnings.push(glyph);
         self
+    }
+
+    /// Returns the text without the signs.
+    pub(super) fn text(&self) -> &str {
+        &self.text
     }
 
     /// Returns the width of the text in `style` with all signs.
@@ -226,7 +232,14 @@ impl<Msg> NavItem<Msg> {
 impl<Msg: 'static> From<NavItem<Msg>> for Element<Msg> {
     fn from(item: NavItem<Msg>) -> Self {
         let key = item.face.name.name.clone();
-        let element = Self::leaf(item.face).key(key).width(Length::Fill);
+        let mut element = Self::leaf(item.face).key(key).width(Length::Fill);
+        // The hint says in full what the item cuts or shows with a sign.
+        if let Some(hint) = &item.hint {
+            element = match hint.split_once('\n') {
+                Some((name, state)) => element.told(name).told_value(state),
+                None => element.told(hint),
+            };
+        }
         let element = match item.on_click {
             Some(msg) => element.on_click(msg),
             None => element,
@@ -352,6 +365,16 @@ impl Draw for NavItemFace {
                 ..name
             };
             state.paint(line, &style, canvas, theme);
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        let state = self.state.as_ref().map(BarState::text);
+        Telling {
+            name: self.name.whole(),
+            value: state.unwrap_or_default().to_owned(),
+            is_on: Some(self.is_selected),
+            ..Telling::new(Kind::Choice)
         }
     }
 

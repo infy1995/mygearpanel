@@ -48,6 +48,7 @@ use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
 use crate::raw_key::{RawKey, RawKeys};
+use crate::tell::{Can, Description, Kind, Names, News, Node, NodeId, Telling, Tone, name_of};
 use crate::theme::{Space, Theme};
 use crate::widget::{ScrollBar, Surface, SurfaceTone, paint_outer_ring};
 
@@ -488,6 +489,14 @@ pub trait Draw {
     /// Paints into `rect`, looking the way `state` asks for.
     fn paint(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme, state: State);
 
+    /// Says what it is, for a screen reader: in words all that `paint` shows into `rect`, and a
+    /// text in full also where it is cut there. Something that only looks nice says
+    /// [`Telling::nothing`]. It is called only when somebody asks
+    /// ([`Program::describe`](crate::Program::describe)).
+    ///
+    /// A background speaks for its stack.
+    fn tell(&self, rect: Rect, theme: &Theme) -> Telling;
+
     /// Paints the ring of the keyboard focus for a leaf that has the focus. A leaf that
     /// shows itself in a part of `rect` only puts the ring around that part.
     fn paint_focus(&self, rect: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
@@ -684,8 +693,57 @@ pub struct Element<Msg> {
     replay: Option<Replay>,
     /// See [`Element::key`].
     key: Option<u64>,
+    /// Few elements have it, so the others pay for a pointer only.
+    told: Option<Box<Told>>,
     id: WidgetId,
     rect: Rect,
+}
+
+/// What an element says beside what its [`Draw::tell`] does.
+#[derive(Default)]
+struct Told {
+    /// See [`Element::told`].
+    name: Option<String>,
+    /// See [`Element::told_value`].
+    value: Option<String>,
+    /// See [`Element::told_group`].
+    group: Option<String>,
+    /// See [`Element::told_of`].
+    device: Option<String>,
+    /// See [`Element::announced`].
+    news: Option<(Tone, Option<String>)>,
+}
+
+/// What an element gets from those around it for its [`Node`].
+#[derive(Clone, Copy)]
+struct Around<'a> {
+    /// The identity of the nearest element around with a key.
+    scope: Option<Identity>,
+    /// The identity of the element around, which one without a key gets for this alone.
+    id: Option<Identity>,
+    /// The index of the node around.
+    node: Option<usize>,
+    /// The label beside it, see [`Element::named`].
+    label: Option<&'a str>,
+    /// See [`Element::told_group`].
+    group: Option<&'a str>,
+    /// See [`Element::told_of`].
+    device: Option<&'a str>,
+    /// The part of the window that shows it.
+    view: Rect,
+    /// Whether it is told at all.
+    is_told: bool,
+    /// Whether its texts are told already as the name of something else.
+    hides_texts: bool,
+}
+
+/// What stays the same for a whole [`Description`] while it is made.
+struct Teller<'a> {
+    window: Rect,
+    theme: &'a Theme,
+    /// The element with the keyboard focus.
+    focused: Option<WidgetId>,
+    description: Description,
 }
 
 /// What an element shows above the page (see [`Element::popup`]).
@@ -1234,6 +1292,51 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the element with `name` for a screen reader, in place of every other name that
+    /// it would have: its own text, the texts inside it, the label beside it or its hint.
+    #[must_use]
+    pub fn told(mut self, name: impl Into<String>) -> Self {
+        self.told_mut().name = Some(name.into());
+        self
+    }
+
+    /// Returns the element with `value` for a screen reader in place of the one it shows, e.g.
+    /// "Level 4 of 5".
+    #[must_use]
+    pub fn told_value(mut self, value: impl Into<String>) -> Self {
+        self.told_mut().value = Some(value.into());
+        self
+    }
+
+    /// Returns the element with the name of a group for a screen reader: it goes before the
+    /// name of every choice inside, unless a nearer group or the label of a
+    /// [row](Self::named) does.
+    #[must_use]
+    pub fn told_group(mut self, name: impl Into<String>) -> Self {
+        self.told_mut().group = Some(name.into());
+        self
+    }
+
+    /// Returns the element about `device`, for a page that shows several: for a screen reader
+    /// it goes after the name of every control inside.
+    #[must_use]
+    pub fn told_of(mut self, device: impl Into<String>) -> Self {
+        self.told_mut().device = Some(device.into());
+        self
+    }
+
+    /// Returns the element as news that a screen reader tells by itself: `text`, or else the
+    /// texts inside it, but for those of its controls.
+    #[must_use]
+    pub fn announced(mut self, tone: Tone, text: Option<String>) -> Self {
+        self.told_mut().news = Some((tone, text));
+        self
+    }
+
+    fn told_mut(&mut self) -> &mut Told {
+        self.told.get_or_insert_default()
+    }
+
     /// Returns the element with a `replay` of what it shows: everything on the
     /// page goes through it once, from the moment the number is new
     /// ([`Draw::show_replay`]).
@@ -1576,6 +1679,256 @@ impl<Msg> Element<Msg> {
             stack.background = Some(Box::new(background));
         }
         self
+    }
+
+    /// Returns what the page with this root says in `window`, see
+    /// [`Program::describe`](crate::Program::describe). It needs a layout.
+    pub(crate) fn describe(
+        &self,
+        window: Rect,
+        theme: &Theme,
+        focused: Option<WidgetId>,
+    ) -> Description {
+        let page = Around {
+            scope: None,
+            id: None,
+            node: None,
+            label: None,
+            group: None,
+            device: None,
+            view: window,
+            // An open menu is told alone.
+            is_told: self.open_menu().is_none(),
+            hides_texts: false,
+        };
+        let mut teller = Teller {
+            window,
+            theme,
+            focused,
+            description: Description::default(),
+        };
+        self.describe_in(page, 0, &mut teller);
+        teller.description
+    }
+
+    /// Gives `teller` what the element says and then what those in it say. It has `number`
+    /// among those in the element `around` it.
+    fn describe_in(&self, around: Around<'_>, number: usize, teller: &mut Teller<'_>) {
+        let own = self.key.map(|key| Identity::new(around.scope, key));
+        let id = own.unwrap_or_else(|| Identity::new(around.id, hash_of(&("place", number))));
+        let told = self.told.as_deref();
+        let mut inside = Around {
+            scope: own.or(around.scope),
+            id: Some(id),
+            view: self.scroll_view().unwrap_or(around.view),
+            group: told.and_then(|told| told.group.as_deref()).or(around.group),
+            device: told
+                .and_then(|told| told.device.as_deref())
+                .or(around.device),
+            ..around
+        };
+        let mut label = None;
+        if around.is_told {
+            let telling = self.telling(teller.theme);
+            let is_control = self.is_control(&telling);
+            let says = telling.kind != Kind::Nothing && !around.hides_texts;
+            let has_news = told.is_some_and(|told| told.news.is_some());
+            if is_control || says || has_news {
+                inside.node = Some(teller.description.nodes.len());
+                let context = Around {
+                    device: inside.device,
+                    ..around
+                };
+                self.add_node(telling, context, NodeId { at: id }, teller);
+            }
+            if is_control {
+                inside.label = None;
+            }
+            inside.hides_texts |= is_control || told.is_some_and(|told| told.name.is_some());
+            label = self.label_of_control(teller.theme);
+        }
+        for (number, child) in self.children().iter().enumerate() {
+            let mut place = inside;
+            if let Some(label) = &label {
+                let is_name = number == 0;
+                place.hides_texts |= is_name;
+                place.label = (!is_name).then_some(label);
+            }
+            child.describe_in(place, number, teller);
+        }
+        if let Some(menu) = self.shown_menu() {
+            let alone = Around {
+                node: None,
+                label: None,
+                group: None,
+                device: None,
+                view: teller.window,
+                is_told: true,
+                hides_texts: false,
+                ..inside
+            };
+            menu.describe_in(alone, self.children().len(), teller);
+        }
+    }
+
+    /// Gives `teller` the node of this element, which says `telling`.
+    fn add_node(
+        &self,
+        mut telling: Telling,
+        around: Around<'_>,
+        id: NodeId,
+        teller: &mut Teller<'_>,
+    ) {
+        let theme = teller.theme;
+        let told = self.told.as_deref();
+        let is_control = self.is_control(&telling);
+        let names = Names {
+            inside: if is_control {
+                self.texts_inside(theme).join(", ")
+            } else {
+                String::new()
+            },
+            label: around.label,
+            hint: self.hint_lines(theme),
+            group: around.group,
+            device: around.device.filter(|_| is_control),
+            has_told_value: told.is_some_and(|told| told.value.is_some()),
+        };
+        let takes_names = is_control || telling.kind == Kind::Picture;
+        let help = if takes_names {
+            name_of(&mut telling, &names)
+        } else {
+            names.hint.join("\n")
+        };
+        let has_help = help != telling.name && help != telling.value;
+        let news = told.and_then(|told| told.news.as_ref());
+        let news = news.map(|(tone, text)| News {
+            tone: *tone,
+            text: text
+                .clone()
+                .unwrap_or_else(|| self.texts_inside(theme).join("\n")),
+        });
+        if teller.focused == Some(self.id) {
+            teller.description.focus = Some(id);
+        }
+        teller.description.nodes.push(Node {
+            id,
+            parent: around.node,
+            telling,
+            help: if has_help { help } else { String::new() },
+            rect: self.rect,
+            is_seen: is_in_view(self.rect, around.view),
+            can: Can {
+                click: self.on_click.is_some(),
+                focus: self.is_interactive(),
+                text: self.edit.is_some() || self.typed.is_some(),
+            },
+            news,
+        });
+    }
+
+    /// Returns what the element says of itself, with what [`Told`] puts in its place.
+    fn telling(&self, theme: &Theme) -> Telling {
+        let draw = match &self.content {
+            Content::Leaf(draw) => Some(draw),
+            Content::Stack(stack) => stack.background.as_ref(),
+        };
+        let telling = draw.map(|draw| draw.tell(self.rect, theme));
+        let mut telling = telling.unwrap_or_else(Telling::nothing);
+        if let Some(told) = &self.told {
+            if let Some(name) = &told.name {
+                telling.name.clone_from(name);
+                if telling.kind == Kind::Nothing {
+                    telling.kind = Kind::Text;
+                }
+            }
+            if let Some(value) = &told.value {
+                telling.value.clone_from(value);
+            }
+        }
+        let is_empty = telling.name.is_empty() && telling.value.is_empty();
+        if is_empty && matches!(telling.kind, Kind::Text | Kind::Heading(_)) {
+            telling.kind = Kind::Nothing;
+        }
+        // A click is all that the page knows of it.
+        if self.is_interactive() && matches!(telling.kind, Kind::Nothing | Kind::Text) {
+            telling.kind = Kind::Button;
+        }
+        telling
+    }
+
+    /// Returns whether the element, which says `telling`, is something to use.
+    fn is_control(&self, telling: &Telling) -> bool {
+        telling.kind.is_control() || self.is_interactive()
+    }
+
+    /// Returns the texts in the children, but for those of controls.
+    fn texts_inside(&self, theme: &Theme) -> Vec<String> {
+        let mut texts = Vec::new();
+        for child in self.children() {
+            child.collect_texts(theme, &mut texts);
+        }
+        texts
+    }
+
+    /// Adds the texts of the element and of those in it to `texts`, but for those of controls.
+    fn collect_texts(&self, theme: &Theme, texts: &mut Vec<String>) {
+        let telling = self.telling(theme);
+        if self.is_control(&telling) {
+            return;
+        }
+        let own = [telling.name, telling.value].into_iter();
+        texts.extend(own.filter(|text| !text.is_empty()));
+        if self.told.as_ref().is_none_or(|told| told.name.is_none()) {
+            texts.extend(self.texts_inside(theme));
+        }
+    }
+
+    /// Returns the lines of what the element shows while the mouse rests on it, or of its open
+    /// popup that only explains something.
+    fn hint_lines(&self, theme: &Theme) -> Vec<String> {
+        let popup = self.popup.as_ref();
+        let Some(popup) = popup.filter(|popup| popup.input == PopupInput::None) else {
+            return Vec::new();
+        };
+        let mut texts = Vec::new();
+        if let Some(content) = &popup.content {
+            content.collect_texts(theme, &mut texts);
+        } else if let Some(build) = &popup.on_hover {
+            build().collect_texts(theme, &mut texts);
+        }
+        let lines = texts.iter().flat_map(|text| text.lines());
+        lines.map(str::to_owned).collect()
+    }
+
+    /// Returns the name of this [row](Self::named) if something in its control is told with it.
+    fn label_of_control(&self, theme: &Theme) -> Option<String> {
+        let [name, control] = self.children() else {
+            return None;
+        };
+        if !self.is_named() || !control.needs_label(theme) {
+            return None;
+        }
+        let mut texts = Vec::new();
+        name.collect_texts(theme, &mut texts);
+        Some(texts.join(", ")).filter(|label| !label.is_empty())
+    }
+
+    /// Returns whether the label beside it names this element or one in it.
+    fn needs_label(&self, theme: &Theme) -> bool {
+        let telling = self.telling(theme);
+        let is_control = self.is_control(&telling);
+        if is_control || telling.kind == Kind::Picture {
+            let is_nameless = telling.name.is_empty() && self.texts_inside(theme).is_empty();
+            return telling.kind == Kind::Choice || is_nameless;
+        }
+        let mut children = self.children().iter();
+        !self.is_named() && children.any(|child| child.needs_label(theme))
+    }
+
+    /// Returns whether this is a row made by [`Element::named`].
+    fn is_named(&self) -> bool {
+        matches!(&self.content, Content::Stack(stack) if matches!(stack.role, Role::Named))
     }
 
     /// Returns the number given by the last [`Element::layout`].
@@ -2530,6 +2883,7 @@ impl<Msg> Element<Msg> {
             is_kept_in_view: false,
             replay: None,
             key: None,
+            told: None,
             id: WidgetId::default(),
             rect: Rect::default(),
         }
@@ -3400,6 +3754,10 @@ struct Empty;
 
 impl Draw for Empty {
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
+    }
 }
 
 /// The place of an element that is not shown, see [`Element::only_place`].
@@ -3411,6 +3769,10 @@ impl<Msg> Draw for EmptyPlace<Msg> {
     }
 
     fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::nothing()
+    }
 
     fn show_tight(&mut self, is_tight: bool) {
         self.0.show_tight(is_tight);
@@ -3482,6 +3844,10 @@ mod tests {
             };
             canvas.fill_rect(rect, 0.0, Fill::Solid(color));
         }
+
+        fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+            Telling::nothing()
+        }
     }
 
     /// A leaf like wrapped text: 100 units of area, as wide as it may be
@@ -3495,6 +3861,10 @@ mod tests {
         }
 
         fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+        fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+            Telling::nothing()
+        }
     }
 
     /// Returns where a popup of 60 x 20 is in a window of 200 x 100, for an
@@ -4454,6 +4824,10 @@ mod tests {
         }
 
         fn paint(&self, _rect: Rect, _canvas: &mut dyn Canvas, _theme: &Theme, _state: State) {}
+
+        fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+            Telling::nothing()
+        }
 
         fn show_tight(&mut self, is_tight: bool) {
             self.is_tight = is_tight;

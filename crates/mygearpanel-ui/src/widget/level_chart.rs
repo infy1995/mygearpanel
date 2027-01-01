@@ -6,6 +6,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Dash, Fill, LinearGradient, Stroke, TextAlign, TextMeasure};
 use crate::element::{Draw, Element, Length, State};
 use crate::geometry::{Point, Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 
 /// The width beside the plot for the levels.
@@ -355,6 +356,10 @@ impl Draw for LevelChart {
         if let Some(pointer) = state.pointer {
             self.paint_readout(plot, pointer.x, canvas, theme);
         }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        Telling::new(Kind::Picture)
     }
 
     fn track(&self, rect: Rect, _theme: &Theme) -> Rect {

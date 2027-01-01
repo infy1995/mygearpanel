@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, TextMeasure, TextStyle};
 use crate::element::{Align, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
+use crate::tell::{Kind, Telling};
 use crate::theme::{Space, TextRole, Theme};
 use crate::widget::help_button::HelpFace;
 use crate::widget::numbered_name::{NumberedName, width_of};
@@ -210,6 +211,18 @@ impl Draw for PageHeadFace {
             let place = Rect::new(x + gap, y, size.width, size.height);
             badge.paint(place, canvas, theme, state);
             x = place.right();
+        }
+    }
+
+    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+        // The longest form of the state, also where a shorter one is shown.
+        let state = self.states.first().map(String::as_str);
+        let badges = self.badges.iter().map(Badge::text);
+        let value: Vec<_> = state.into_iter().chain(badges).collect();
+        Telling {
+            name: self.title.whole(),
+            value: value.join(", "),
+            ..Telling::new(Kind::Heading(1))
         }
     }
 }
