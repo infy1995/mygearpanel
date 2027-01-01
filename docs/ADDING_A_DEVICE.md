@@ -437,8 +437,8 @@ device.
 
 ## 12. Check and commit
 
-- Run `scripts/check.ps1` (Windows) or `scripts/check.sh` (Linux): fmt,
-  clippy, tests and docs must all pass.
+- Fmt, clippy, tests and docs must all pass: on Windows the pre-push hook
+  checks them (`scripts/check.ps1`), on Linux run `scripts/check.sh`.
 - Try it on the real device, with the vendor app closed.
 - Commit with Conventional Commits, one logical change per commit, e.g.
   `docs(logitech): document DPI commands`, `feat(logitech): set DPI`.

@@ -3,7 +3,8 @@
 # `summaries`: a Linux machine may have no PowerShell.
 #
 # Usage (from PowerShell, in the repository):
-#   .\scripts\check.ps1          run all checks
+#   .\scripts\check.ps1          run all checks (the pre-push hook does)
+#   .\scripts\check.ps1 --quick  fmt and clippy only (the pre-commit hook does)
 #   .\scripts\check.ps1 --fix    format the code in place
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -12,8 +13,9 @@ if ($args -contains '--fix') {
     cargo fmt --all
     exit $LASTEXITCODE
 }
-if ($args.Count -gt 0) {
-    [Console]::Error.WriteLine("Unknown argument(s): $args. Use --fix or nothing.")
+$quick = $args.Count -eq 1 -and $args[0] -eq '--quick'
+if ($args.Count -gt 0 -and -not $quick) {
+    [Console]::Error.WriteLine("Unknown argument(s): $args. Use --quick, --fix or nothing.")
     exit 2
 }
 
@@ -30,7 +32,8 @@ $steps = [ordered]@{
     summaries = { & (Join-Path $PSScriptRoot 'summaries-check.ps1') }
 }
 
-foreach ($name in $steps.Keys) {
+$names = if ($quick) { 'fmt', 'clippy' } else { $steps.Keys }
+foreach ($name in $names) {
     Write-Host "==> $name"
     & $steps[$name]
     if ($LASTEXITCODE -ne 0) {

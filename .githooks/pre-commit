@@ -1,10 +1,14 @@
 #!/bin/sh
-# Runs every check (scripts/check.ps1: fmt, clippy, test, doc) before each
+# Runs the quick checks (scripts/check.ps1 --quick: fmt, clippy) before each
 # commit; a failing check stops the commit. Formatting fixes:
-# scripts/check.ps1 --fix. Enabled by scripts/setup-hooks.ps1. Never bypass
-# it with --no-verify.
+# scripts/check.ps1 --fix. pre-push runs every check. Enabled by
+# scripts/setup-hooks.ps1. Never bypass it with --no-verify.
 if command -v pwsh >/dev/null 2>&1; then
-    exec pwsh -NoProfile -NonInteractive -File scripts/check.ps1
+    # core.hooksPath may point at another checkout: a branch whose check.ps1
+    # has no --quick runs every check.
+    quick=
+    grep -q -- '--quick' scripts/check.ps1 && quick=--quick
+    exec pwsh -NoProfile -NonInteractive -File scripts/check.ps1 $quick
 fi
 echo "pre-commit: pwsh (PowerShell 7) not found; install it to run scripts/check.ps1" >&2
 exit 1
