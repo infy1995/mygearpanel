@@ -358,7 +358,22 @@ fn key_test_states(language: Language) -> Vec<(&'static str, Model)> {
         let first = Msg::DevicesChanged(vec![onionite()]);
         model(Page::Main, language, std::iter::once(first).chain(steps))
     };
+    let controlled = |msgs: Vec<Msg>| {
+        let state = SampleState::KeyboardKeyTestControlled;
+        let first = Msg::DevicesChanged(devices_in(state));
+        let msgs = std::iter::once(first).chain(steps_in(state)).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
     vec![
+        ("keyboard-key-test-controlled", controlled(Vec::new())),
+        (
+            "keyboard-key-test-controlled-over",
+            controlled(vec![stop()]),
+        ),
+        (
+            "keyboard-key-test-controlled-help",
+            controlled(vec![help()]),
+        ),
         ("keyboard-key-test", sample(onionite(), Vec::new())),
         ("keyboard-key-test-over", over),
         (

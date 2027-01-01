@@ -89,6 +89,7 @@ mod stored_macros;
 const LIGHTS_ALONE: ControlCapabilities = ControlCapabilities {
     typing: false,
     keys: false,
+    fixed_keys: false,
     shortcut_lock: false,
 };
 
@@ -96,6 +97,7 @@ const LIGHTS_ALONE: ControlCapabilities = ControlCapabilities {
 const EVERYTHING: ControlCapabilities = ControlCapabilities {
     typing: true,
     keys: true,
+    fixed_keys: false,
     shortcut_lock: true,
 };
 

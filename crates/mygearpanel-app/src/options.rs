@@ -331,6 +331,7 @@ mod tests {
                  keyboard-keys-fn-key, keyboard-keys-fn-lock, keyboard-keys-reset, \
                  keyboard-keys-held, \
                  keyboard-key-test, keyboard-key-test-over, \
+                 keyboard-key-test-controlled, \
                  keyboard-stored-macro, keyboard-stored-macro-saved, \
                  keyboard-stored-macro-press, keyboard-stored-macro-help, \
                  keyboard-stored-macro-recording, keyboard-stored-macro-draft, \

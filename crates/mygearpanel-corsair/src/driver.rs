@@ -564,6 +564,7 @@ impl<T: Transport> ComputerControl for CorsairKeyboard<T> {
         ControlCapabilities {
             typing: true,
             keys: true,
+            fixed_keys: true,
             shortcut_lock: true,
         }
     }

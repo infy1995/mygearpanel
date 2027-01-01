@@ -51,9 +51,12 @@ fn held_key_is_down_on_every_drawing_of_a_keyboard() {
     // While a macro is recorded or the keys are tested, they go to that alone.
     let is_recording = SampleState::KeyboardStoredMacro(StoredMacroState::Recording);
     let states = SampleState::ALL.into_iter();
-    for state in
-        states.filter(|state| ![is_recording, SampleState::KeyboardKeyTest].contains(state))
-    {
+    let taken = [
+        is_recording,
+        SampleState::KeyboardKeyTest,
+        SampleState::KeyboardKeyTestControlled,
+    ];
+    for state in states.filter(|state| !taken.contains(state)) {
         for tab in 0..6 {
             let mut app = app_in(state);
             if !app.can_send(&Msg::SelectTab(tab)) {

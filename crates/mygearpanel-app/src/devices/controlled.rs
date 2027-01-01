@@ -47,6 +47,10 @@
 //!
 //! While a macro is recorded all keys that type are taken from the keyboard, so
 //! nothing is typed into Windows, and no key does its other work.
+//!
+//! While the page tests the keys of a keyboard, it hears of the keys and the wheel that only
+//! the driver hears of, and they do nothing else. Nothing is asked of the keyboard for that, and
+//! the page is never told of a key that types.
 
 use std::fmt;
 use std::mem;
@@ -69,6 +73,7 @@ use crate::key_actions::{
     CAPS_LOCK, KeyAction, REPEAT_AFTER, code_of, codes, is_locked, media_code, needs_windows,
     repeats_every,
 };
+use crate::key_test::KeyTestMsg;
 use crate::macros::{MAX_RECORDING, MAX_STEPS, Macro, PlayMode, Player, Recorder};
 use crate::profiles::ProfileMsg;
 use crate::settings_store::DeviceKey;
@@ -118,6 +123,9 @@ pub(super) struct Controlled {
     /// not give them back. It is forgotten when the keyboard accepts a set of keys or
     /// was without power.
     pub(super) has_silent_keys: bool,
+    /// Whether what waits to be read from it may be from a test of its keys that is over. It
+    /// does no work.
+    pub(super) has_tested_events: bool,
 }
 
 /// The time while the computer is in control.
@@ -1449,24 +1457,42 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
+    /// Follows whose keys the page tests. What they did until now ends; once the test is over or
+    /// waits they have their work back from their next press on.
+    pub(super) fn set_key_test(&mut self, device: Option<DeviceKey>) {
+        let before = mem::replace(&mut self.key_test, device);
+        for slot in &mut self.slots {
+            slot.controlled.has_tested_events |= Some(slot.key) == before;
+        }
+        let index = self.slots.iter().position(|slot| Some(slot.key) == device);
+        if let Some(index) = index {
+            self.has_late_events = true;
+            self.end_key_work(index);
+        }
+    }
+
+    /// Tells whether the page shows the effect of the keyboard `key` or tests its keys.
+    pub(super) fn is_on_page(&self, key: DeviceKey) -> bool {
+        [self.lights_in_view, self.key_test].contains(&Some(key))
+    }
+
     /// Tells whether this turn takes so long that the user may have typed
     /// elsewhere since it began.
     pub(super) fn is_late(&self) -> bool {
         self.environment.time_since(self.now) > LATE_EVENTS
     }
 
-    /// Tells whether the keyboard whose effect the page shows may still have
-    /// events that are not for the page.
+    /// Tells whether the keyboard whose effect the page shows or whose keys it tests may still
+    /// have events that are not for the page.
     pub(super) fn expects_late_events(&self) -> bool {
-        let in_view = self.lights_in_view;
-        self.has_late_events && self.slots.iter().any(|slot| Some(slot.key) == in_view)
+        self.has_late_events && self.slots.iter().any(|slot| self.is_on_page(slot.key))
     }
 
     /// Tells whether what the user types goes to the page that shows the effect
-    /// of the keyboard at `index`. The window reports the loss of the focus, but
+    /// of the keyboard at `index` or tests its keys. The window reports the loss of the focus, but
     /// that may come late, so Windows is asked too.
     fn is_typing_on_page(&self, index: usize) -> bool {
-        self.lights_in_view == Some(self.slots[index].key)
+        self.is_on_page(self.slots[index].key)
             && self.session_state.is_active()
             && self.environment.is_app_in_front()
     }
@@ -1530,7 +1556,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    /// Does what the user wants from a button or the wheel, or records it.
+    /// Does what the user wants from a button or the wheel, or records or tests it.
     pub(super) fn take_input(&mut self, index: usize, input: InputEvent) {
         // An event does not tell when it happened, and who had the focus then.
         let is_late = self.has_late_events || self.is_late();
@@ -1551,8 +1577,19 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         {
             session.effect.press(part, is_on_page, self.now);
         }
+        let was_tested = slot.controlled.has_tested_events;
         if session.recording.is_some() {
             self.record(index, input);
+            return;
+        }
+        if was_tested || self.key_test == Some(slot.key) {
+            let types = matches!(input, InputEvent::Typed(_) | InputEvent::Released(_));
+            // A key that came up is let go also when nobody knows since when it is up.
+            if (is_on_page && !types && !was_tested) || matches!(input, InputEvent::Up(_)) {
+                let at = is_on_page.then_some(self.now);
+                let heard = KeyTestMsg::Heard(slot.key, input, at);
+                self.report(Msg::KeyTest(heard));
+            }
             return;
         }
         match input {

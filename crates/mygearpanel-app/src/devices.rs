@@ -85,6 +85,8 @@ use crate::data_file::{
 };
 use crate::effects::LightsPicture;
 use crate::indicators::IndicatorStates;
+#[cfg(doc)]
+use crate::key_test::KeyTestMsg;
 use crate::keyboard_macros::KeyboardMacros;
 #[cfg(windows)]
 use crate::oled::OledPlaybackState;
@@ -369,6 +371,10 @@ pub enum Command {
     /// The page shows the effect of this keyboard now, in the window with the
     /// keyboard focus, or of none.
     SetLightsInView(Option<DeviceKey>),
+    /// The page tests the keys of this keyboard now, in the window with the keyboard focus, or of
+    /// none. Meanwhile its keys and its wheel do nothing else: the page hears of them
+    /// ([`KeyTestMsg::Heard`]).
+    SetKeyTest(Option<DeviceKey>),
     /// The page shows the battery of this device now, or of none.
     SetBatteryInView(Option<DeviceKey>),
     /// The page shows the light that this keyboard stores now, in the window with
@@ -1772,6 +1778,8 @@ pub struct Worker<E, S> {
     /// The keyboard whose effect the page shows now, in the window with the
     /// keyboard focus.
     lights_in_view: Option<DeviceKey>,
+    /// The keyboard whose keys the page tests now, in the window with the keyboard focus.
+    key_test: Option<DeviceKey>,
     /// The keyboard whose stored light the page shows now, in the window with the
     /// keyboard focus.
     stored_light_in_view: Option<DeviceKey>,
@@ -1793,8 +1801,9 @@ pub struct Worker<E, S> {
     backups: Backups,
     /// What the indicators of the shown keyboard show, as the page knows it.
     indicators_reported: Option<(DeviceKey, IndicatorStates)>,
-    /// Whether its waiting events may be from before its effect came into view,
-    /// or from a time when the worker was busy. They are not for the page then.
+    /// Whether the waiting events of the keyboard whose effect the page shows or whose keys
+    /// it tests may be from before that, or from a time when the worker was busy. They are
+    /// not for the page then.
     has_late_events: bool,
     /// The time of the current turn.
     now: Instant,
@@ -1867,6 +1876,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             on_taskbar: BTreeSet::new(),
             oled_in_view: None,
             lights_in_view: None,
+            key_test: None,
             stored_light_in_view: None,
             key_pairs_in_view: None,
             stored_keys_in_view: None,
@@ -2143,13 +2153,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 .filter_map(|&(_, watch)| watch),
         );
         let vendor_app_end = handles.len();
-        let looks_again = self.events_waiting
-            || self.rescan_due
-            || self.expects_late_events()
-            || !self.macro_runs.is_empty()
-            || self.is_restoring()
-            || !self.pending.is_empty();
-        let timeout = if looks_again {
+        let timeout = if self.looks_again() {
             Some(Duration::ZERO)
         } else {
             self.next_deadline()
@@ -2200,6 +2204,20 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         )
         .flatten()
         .min()
+    }
+
+    /// Tells whether the next turn comes without sleeping.
+    fn looks_again(&self) -> bool {
+        // The next real press would count as one from the test.
+        let mut slots = self.slots.iter();
+        let has_tested_events = slots.any(|slot| slot.controlled.has_tested_events);
+        self.events_waiting
+            || self.rescan_due
+            || self.expects_late_events()
+            || has_tested_events
+            || !self.macro_runs.is_empty()
+            || self.is_restoring()
+            || !self.pending.is_empty()
     }
 
     /// Moves every waiting command into `pending`. Returns `false` once no
@@ -2344,6 +2362,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             Command::SetLightsInView(device) => {
                 self.set_lights_in_view(device);
             }
+            Command::SetKeyTest(device) => self.set_key_test(device),
             Command::SetStoredLightInView(device) => {
                 self.set_stored_light_in_view(device);
             }
@@ -2620,7 +2639,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         for index in 0..self.slots.len() {
             let drained = (0..DRAIN_LIMIT).any(|_| !self.poll_device(index));
             self.events_waiting |= !drained;
-            if drained && self.lights_in_view == Some(self.slots[index].key) {
+            self.slots[index].controlled.has_tested_events &= !drained;
+            if drained && self.is_on_page(self.slots[index].key) {
                 self.has_late_events = false;
             }
         }
@@ -4459,6 +4479,7 @@ mod tests {
     mod firmware;
     mod key_colors;
     mod key_pairs;
+    mod key_test;
     mod own_settings;
     mod stored_keys;
 
@@ -10593,6 +10614,7 @@ mod tests {
         const EVERYTHING: ControlCapabilities = ControlCapabilities {
             typing: true,
             keys: true,
+            fixed_keys: true,
             shortcut_lock: true,
         };
 
@@ -12248,9 +12270,11 @@ mod tests {
         assert!(taken.contains(&PartId(4)) && taken.contains(&PartId(111)));
         assert!(!taken.contains(&PartId(122)), "Fn works in the keyboard");
 
-        // Ctrl + C, around a changed key, a function and the wheel.
+        // Ctrl + C, around Fn, a changed key, a function and the wheel.
         for (millis, input) in [
             (3100, InputEvent::Down(PartId(105))),
+            (3110, InputEvent::Down(PartId(122))),
+            (3120, InputEvent::Up(PartId(122))),
             (3150, InputEvent::Down(G2)),
             (3160, InputEvent::Up(G2)),
             (3170, InputEvent::Wheel(1)),
@@ -13448,6 +13472,31 @@ mod tests {
                 assert!(jump <= step, "{before} to {after}: {jump}");
             }
         }
+    }
+
+    #[test]
+    fn fn_lights_up_like_a_key_that_types_and_does_nothing_else() {
+        const FN: PartId = PartId(122);
+        let mut lights = Vec::new();
+        for input in [InputEvent::Typed(FN), InputEvent::Down(FN)] {
+            let dir = TempDir::new("glow-fn");
+            let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+            let mut config = with_effect("glow #ff0000 3");
+            // Only a file changed by hand gives it work.
+            config.keys.insert(FN, parse_action("key:43").unwrap());
+            harness.send_control(config);
+            harness.turn_at(Duration::from_secs(2));
+            harness.take_outputs();
+
+            let inputs = [input, InputEvent::Up(FN)];
+            play(&mut harness, &state, &inputs, Duration::from_millis(3000));
+            harness.turn_at(Duration::from_millis(3050));
+
+            assert_eq!(harness.take_outputs(), []);
+            lights.push(state.lock().unwrap().frame.clone().unwrap());
+        }
+        assert_eq!(lights[0], lights[1]);
+        assert_ne!(lights[0].color(FN), lights[0].color(PartId(4)), "it is lit");
     }
 
     #[test]

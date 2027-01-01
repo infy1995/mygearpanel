@@ -34,6 +34,7 @@ use crate::effects_box::{EffectFilter, EffectGroup, EffectsBox, ShownEffect};
 use crate::gradient::Gradient;
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_names::{full_name, told_name};
+use crate::key_test::KeyTest;
 use crate::light_preview::{
     Presses, effect_tile, preview as moving_lights, still_lights, tile_map,
 };
@@ -64,6 +65,8 @@ const KEY_SAMPLE: (u16, u16) = (175, 100);
 /// What the tabs of a keyboard need besides the device.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TabState<'a> {
+    /// The test of the keys whose looks the drawing keeps.
+    pub tested: Option<&'a KeyTest>,
     /// Whether Windows shows animations.
     pub shows_animations: bool,
     /// The explanation that is open.

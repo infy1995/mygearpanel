@@ -29,6 +29,8 @@ use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{KeyEditor, KeysMsg};
 use crate::key_names::{key_part, told_name};
+use crate::key_test::KeyTest;
+use crate::key_test_page::tested_part;
 use crate::keyboard_page::{
     Drawing, PickingMap, TabState, button_when, help_button, keyboard_map, map_part,
 };
@@ -355,6 +357,7 @@ pub(crate) fn keys_tab(
     strings: &'static Strings,
 ) -> TabContent {
     let page = KeysPage {
+        tested: state.tested,
         layout,
         keys,
         editor,
@@ -402,6 +405,8 @@ struct KeysPage<'a> {
     editor: &'a KeyEditor,
     /// Whether a replay can be seen.
     shows_animations: bool,
+    /// See [`TabState::tested`].
+    tested: Option<&'a KeyTest>,
     help: Option<HelpTopic>,
     strings: &'static Strings,
 }
@@ -417,6 +422,9 @@ impl KeysPage<'_> {
         let editor = self.editor;
         let parts = drawn_keys(self.layout, self.strings)
             .map(|(part, shown)| {
+                if let Some(test) = self.tested {
+                    return tested_part(test, part, shown, self.strings);
+                }
                 let shown = shown
                     .marked(self.keys.marked.contains(&part))
                     .selected(self.keys.picked.is_some() && editor.part() == Some(part));
@@ -424,10 +432,10 @@ impl KeysPage<'_> {
                     Some(work) => shown.says(work),
                     None => shown,
                 };
-                let Some(face) = self.keys.faces.get(&part) else {
-                    return shown;
-                };
-                face.on(shown, self.layout)
+                match self.keys.faces.get(&part) {
+                    Some(face) => face.on(shown, self.layout),
+                    None => shown,
+                }
             })
             .collect();
         let map = PickingMap {
@@ -1277,6 +1285,7 @@ mod tests {
             }
             let show = move |(): &()| {
                 let state = TabState {
+                    tested: None,
                     gradient: &Gradient::default(),
                     own_gradient: None,
                     last_fills: &crate::own_keys::LastFills::default(),

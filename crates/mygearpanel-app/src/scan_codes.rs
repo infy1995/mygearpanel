@@ -3,7 +3,7 @@
 //! One table for every keyboard. It knows places and not letters, so it is right with
 //! every language of Windows.
 
-use mygearpanel_core::{KeyboardPart, PartKind, PartLabel, PartName};
+use mygearpanel_core::{KeyWork, KeyboardPart, MediaKey, Modifiers, PartKind, PartLabel, PartName};
 use mygearpanel_ui::ScanCode;
 
 /// Returns the scan code of the key `part` of a drawing; `None` for what Windows does not
@@ -19,6 +19,59 @@ pub(crate) const fn scan_code_of(part: &KeyboardPart) -> Option<ScanCode> {
         PartLabel::Named(name) => media_key(name),
         PartLabel::Printed(_) => typing_key(part.id.0),
     }
+}
+
+/// Returns the scan code that Windows gets from a key with this `work`; `None` for what is not
+/// one single key. The keys from F13 on, which no drawing has, are left out.
+pub(crate) fn scan_code_of_work(work: KeyWork) -> Option<ScanCode> {
+    match work {
+        KeyWork::Press {
+            modifiers: Modifiers::NONE,
+            key,
+        } => match key.0 {
+            // In between `typing_key` has numbers of its own.
+            ..=101 | 0xE0.. => typing_key(key.0),
+            _ => None,
+        },
+        KeyWork::Media(key) => media_key(match key {
+            MediaKey::VolumeDown => PartName::VolumeDown,
+            MediaKey::VolumeUp => PartName::VolumeUp,
+            MediaKey::Mute => PartName::Mute,
+            MediaKey::PreviousTrack => PartName::Previous,
+            MediaKey::PlayPause => PartName::Play,
+            MediaKey::NextTrack => PartName::Next,
+            MediaKey::Calculator => PartName::Calculator,
+        }),
+        _ => None,
+    }
+}
+
+/// Returns every scan code that Windows gets from a key with this `work`, those of held keys
+/// such as Ctrl too. Of a macro none is known.
+pub(crate) fn scan_codes_of_work(work: KeyWork) -> impl Iterator<Item = ScanCode> {
+    /// Ctrl, Shift, Alt and Win on the left.
+    const HELD: [(Modifiers, u8); 4] = [
+        (Modifiers::CTRL, 0xE0),
+        (Modifiers::SHIFT, 0xE1),
+        (Modifiers::ALT, 0xE2),
+        (Modifiers::WIN, 0xE3),
+    ];
+    let (modifiers, alone) = match work {
+        KeyWork::Press { modifiers, key } => {
+            let none = Modifiers::NONE;
+            (
+                modifiers,
+                KeyWork::Press {
+                    modifiers: none,
+                    key,
+                },
+            )
+        }
+        work => (Modifiers::NONE, work),
+    };
+    let held = HELD.into_iter().filter(move |(it, _)| modifiers.has(*it));
+    held.filter_map(|(_, number)| typing_key(number))
+        .chain(scan_code_of_work(alone))
 }
 
 const fn media_key(name: PartName) -> Option<ScanCode> {

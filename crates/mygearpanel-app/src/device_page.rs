@@ -398,7 +398,9 @@ fn connection_text(model: &Model, view: &DeviceView) -> &'static str {
 
 /// Returns what the tabs of a keyboard need besides it.
 fn keyboard_tab_state(model: &Model) -> keyboard_page::TabState<'_> {
+    let tested = model.key_test.as_ref();
     keyboard_page::TabState {
+        tested: tested.filter(|test| test.has_new_result()),
         shows_animations: !model.without_animations,
         help: model.open_help,
         pick: model.color_pick.as_ref(),
@@ -510,6 +512,10 @@ fn keys_tab(model: &Model, view: &DeviceView, control: Option<ControlConfig>) ->
             strings,
         )])
     };
+    if let Some((test, layout)) = state.tested.zip(view.layout) {
+        let drawing = || key_test_page::drawing(test, layout, strings);
+        tab.drawing = tab.drawing.or_else(|| Some(drawing()));
+    }
     let test = view.layout;
     let test = test.map(|layout| key_test_page::group(model, view, layout));
     tab.groups.extend(test);

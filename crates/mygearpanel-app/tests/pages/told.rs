@@ -1185,7 +1185,10 @@ fn test_tells_how_to_end_it_and_which_key_types_twice() {
         .expect("the result");
     assert_eq!(end.1, Tone::Over);
     assert!(end.2.contains(doubles), "{}", end.2);
-    assert!(end.2.ends_with("No press seen: F7, Num 5"), "{}", end.2);
+    let unseen = "No press seen: F7, Num 5\n\
+                  Not tested: F9, Pause, Caps Lock. Choose \"Default\" to test.\n\
+                  Cannot be tested: Fn.";
+    assert!(end.2.ends_with(unseen), "{}", end.2);
 
     let paused = news_of("keyboard-key-test-paused");
     assert!(
@@ -1198,19 +1201,43 @@ fn test_tells_how_to_end_it_and_which_key_types_twice() {
 #[test]
 fn key_of_the_drawing_says_whether_it_was_tested() {
     let page = page_of("keyboard-key-test");
-    let names = names(&page);
+    let said = names(&page);
 
     for name in [
         "Q, tested",
         "E, double press",
         "Fn, cannot be tested",
-        "Num 5",
+        "Num 5, no press seen",
     ] {
-        assert!(names.contains(&name), "{name}: {names:#?}");
+        assert!(said.contains(&name), "{name}: {said:#?}");
     }
     assert!(
         page.nodes
             .iter()
             .all(|node| node.telling.name != "Q, tested" || !node.can.click)
+    );
+
+    let page = page_of("keyboard-key-test-controlled");
+    let said = names(&page);
+    for name in [
+        "G1, tested, signal only",
+        "Caps Lock, tested, signal only",
+        "Q, tested",
+        "G3, no press seen",
+        "Wheel, no press seen",
+        "Fn, no press seen",
+    ] {
+        assert!(said.contains(&name), "{name}: {said:#?}");
+    }
+}
+
+#[test]
+fn test_tells_what_the_wheel_did_not_do_yet() {
+    let news = news_of("keyboard-key-test-controlled");
+    let missing = "Wheel, missing: turn the other way, pressing. \
+                   Turn slowly one way, stop, then the other way.";
+    assert!(
+        news.iter()
+            .any(|it| it.1 == Tone::Polite && it.2 == missing)
     );
 }

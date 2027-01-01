@@ -1088,6 +1088,7 @@ fn test_keys(model: &mut Model, msg: KeyTestMsg) -> Effect {
     match msg {
         KeyTestMsg::Start => key_test::start(model),
         KeyTestMsg::Key(key) => key_test::take(model, key),
+        KeyTestMsg::Heard(device, input, at) => key_test::hear(model, device, input, at),
         KeyTestMsg::Stop => key_test::stop(model),
     }
     Effect::None
@@ -1437,6 +1438,15 @@ fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
 pub fn lights_in_view(model: &Model) -> Option<DeviceKey> {
     let (key, _) = effect_in_view(model).filter(|_| is_typed_here(model))?;
     Some(key)
+}
+
+/// Returns the keyboard whose keys are tested now, for the device worker: it hands the keys
+/// that Windows does not hear of to the page, and lets them do nothing else.
+#[must_use]
+pub fn key_test_in_view(model: &Model) -> Option<DeviceKey> {
+    let test = model.key_test.as_ref();
+    test.filter(|_| key_test::listens(model))
+        .map(KeyTest::device)
 }
 
 /// Tells whether what the user types goes to this window, and not to another
