@@ -512,7 +512,7 @@ pub(crate) const EN: Strings = Strings {
     wheel_zoom: "Zoom",
     wheel_nothing: "Nothing",
     g_keys: "G keys",
-    keys_hint: "Click a key on the drawing and choose what it does; a dot marks the keys you changed. G1 to G6 work as the keys F13 to F18 until you change them: no ordinary keyboard has these, so they are free for shortcuts in other programs. Programs that run as administrator receive neither the G keys nor the keys you changed. A macro presses the keys you recorded. They are saved as text in the settings file, so do not record passwords. Some games forbid macros. To choose what the shortcut lock covers, pick the padlock or another key that locks; if none does, give a key \"Shortcut lock\" under \"Keyboard\".",
+    keys_hint: "Click a key on the drawing and choose what it does; a dot marks the keys you changed. Changes work only while MyGearPanel is running. G1 to G6 work as the keys F13 to F18 until you change them: no ordinary keyboard has these, so they are free for shortcuts in other programs. Programs that run as administrator receive neither the G keys nor the keys you changed. A macro presses the keys you recorded. They are saved as text in the settings file, so do not record passwords. Some games forbid macros. To choose what the shortcut lock covers, pick the padlock or another key that locks; if none does, give a key \"Shortcut lock\" under \"Keyboard\".",
     pick_a_key: "Click a key, the wheel or the padlock to change what it does.",
     choose_key_hint: "Now click the key that should be pressed.",
     key_cannot_be_chosen: "This key cannot be chosen. Click another one.",
