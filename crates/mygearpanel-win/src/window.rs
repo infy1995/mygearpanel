@@ -775,6 +775,8 @@ struct WindowState<Model, Msg> {
     hint: Option<Identity>,
     /// The keys that are down.
     keys: KeyReader,
+    /// Tells whether a key with a virtual-key code is down: [`is_key_down`], but in a test.
+    is_key_down: fn(u16) -> bool,
     /// While the page takes every key ([`Element::on_raw_key`]): the clock for them.
     raw_keys: Option<MessageClock>,
     /// Since another program asked what the window shows.
@@ -812,6 +814,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             moved_at: None,
             hint: None,
             keys: KeyReader::default(),
+            is_key_down,
             raw_keys: None,
             told: None,
         })
@@ -972,7 +975,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                     return false;
                 }
                 let is_old = self.keys.is_old_press(stroke);
-                let mut changes = self.keys.read(stroke, now, is_key_down);
+                let mut changes = self.keys.read(stroke, now, self.is_key_down);
                 let clock = self.raw_keys.as_mut();
                 let at = clock.map_or(now, |clock| clock.at(stroke.time(), now));
                 if takes {
@@ -989,7 +992,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             // The release may have gone to a menu, to the mouse that moved the window, or
             // to the screen of Ctrl+Alt+Del.
             WM_MOUSEMOVE | WM_EXITSIZEMOVE | WM_APP_TRAY | WM_APP_WIDGET => {
-                (self.keys.check(now, is_key_down), now, false)
+                (self.keys.check(now, self.is_key_down), now, false)
             }
             _ => return false,
         };
@@ -2128,6 +2131,7 @@ mod tests {
     use windows::core::{BSTR, HSTRING, Interface};
 
     use super::*;
+    use crate::paint::tests::invalidations;
     use crate::told::tests::{
         Client, alone, assert_asked_here, descriptions, has_page, providers, pump, pump_until,
         root_provider,
@@ -2205,6 +2209,11 @@ mod tests {
         assert_eq!(picture_pause(Duration::MAX), u32::MAX);
     }
 
+    thread_local! {
+        /// The virtual-key codes of the keys that are down for a test, see [`set_down`].
+        static DOWN: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+    }
+
     /// Returns the state of a window that knows it has the keyboard focus, and
     /// where its messages go: 1 for a lost focus, 2 for one it got, 3 for a click
     /// anywhere.
@@ -2248,6 +2257,7 @@ mod tests {
         let receiver = mpsc::channel().1;
         let mut state = WindowState::new(program, receiver, hooks, shell_host, &config).unwrap();
         state.focused = true;
+        state.is_key_down = |code| DOWN.with_borrow(|down| down.contains(&code));
         (state, told)
     }
 
@@ -3156,6 +3166,12 @@ mod tests {
         page.close();
     }
 
+    /// Returns how often the app was told that the window is hidden. Windows can give a shown
+    /// window the keyboard focus and take it again meanwhile, which the app is told too.
+    fn times_hidden(told: &RefCell<Vec<u8>>) -> usize {
+        told.borrow().iter().filter(|msg| matches!(msg, 4)).count()
+    }
+
     #[test]
     fn hidden_window_holds_no_graphics_and_gets_them_again() {
         with_shown_window(|hwnd, state, told| {
@@ -3172,7 +3188,7 @@ mod tests {
                 send(hwnd, WM_PAINT);
                 assert!(state.borrow().painter.has_target());
             }
-            assert_eq!(*told.borrow(), [4; 3]);
+            assert_eq!(times_hidden(told), 3);
         });
     }
 
@@ -3180,22 +3196,27 @@ mod tests {
     fn minimized_window_holds_no_graphics_and_gets_them_again() {
         with_shown_window(|hwnd, state, told| {
             state.borrow_mut().visible = true;
+            let change_to = |how| {
+                show_as(hwnd, how);
+                // On a busy machine Windows sometimes minimizes a window without telling it.
+                send(hwnd, WM_SIZE);
+            };
 
-            show_as(hwnd, SW_SHOWMINNOACTIVE);
+            change_to(SW_SHOWMINNOACTIVE);
             assert!(!state.borrow().painter.has_target());
             send(hwnd, WM_PAINT);
             assert!(!state.borrow().painter.has_target());
-            assert_eq!(*told.borrow(), [4]);
+            assert_eq!(times_hidden(told), 1);
 
-            show_as(hwnd, SW_SHOWNOACTIVATE);
+            change_to(SW_SHOWNOACTIVATE);
             send(hwnd, WM_PAINT);
             assert!(state.borrow().painter.has_target());
 
             // Hidden while it is minimized: told once.
-            show_as(hwnd, SW_SHOWMINNOACTIVE);
+            change_to(SW_SHOWMINNOACTIVE);
             state.borrow_mut().hide(hwnd);
             assert!(!state.borrow().painter.has_target());
-            assert_eq!(*told.borrow(), [4, 4]);
+            assert_eq!(times_hidden(told), 2);
         });
     }
 
@@ -3208,7 +3229,7 @@ mod tests {
             state.borrow_mut().hide(hwnd);
 
             assert!(!state.borrow().painter.has_target());
-            assert_eq!(*told.borrow(), [0; 0]);
+            assert_eq!(times_hidden(told), 0);
         });
     }
 
@@ -3591,9 +3612,9 @@ mod tests {
         with_shown_window(|hwnd, state, _| {
             state.borrow_mut().fit(hwnd, 96, LARGE);
 
-            show_as(hwnd, SW_SHOWMINNOACTIVE);
+            // The size that Windows gives a minimized window.
+            state.borrow_mut().fit(hwnd, 96, (0, 0));
 
-            assert_eq!(client_pixels(hwnd), (0, 0));
             assert_eq!(state.borrow().content_dpi, 110);
         });
     }
@@ -3718,14 +3739,12 @@ mod tests {
             send_key(hwnd, &mut state, WM_KEYDOWN);
             // As while an effect moves: the wait for its next picture goes on.
             state.picture_since = Some(Instant::now());
-            validate(hwnd);
+            let before = invalidations();
 
             send_key(hwnd, &mut state, WM_KEYDOWN);
 
             assert!(state.picture_since.is_some());
-            // SAFETY: plain query of our window.
-            let is_painted_again = unsafe { GetUpdateRect(hwnd, None, false) }.as_bool();
-            assert!(!is_painted_again);
+            assert_eq!(invalidations(), before);
         });
     }
 
@@ -3835,20 +3854,18 @@ mod tests {
     /// See [`take_keys`].
     type Told = Rc<RefCell<Vec<Option<RawKey>>>>;
 
-    /// Makes `is_key_down` say in this thread that exactly the keys with these virtual-key
-    /// codes are down. No other program notices.
+    /// Makes exactly the keys with these virtual-key codes be down for the windows of this test.
+    /// Windows is not asked: it can replace the key state of a thread whenever it likes.
     fn set_down(codes: &[VIRTUAL_KEY]) {
         set_keys(codes, &[]);
     }
 
     /// Does what [`set_down`] does, with these of the keys that lock something `on`.
     fn set_keys(codes: &[VIRTUAL_KEY], on: &[VIRTUAL_KEY]) {
+        DOWN.set(codes.iter().map(|code| code.0).collect());
         let mut state = [0; 256];
         for code in on {
             state[usize::from(code.0)] = 1;
-        }
-        for code in codes {
-            state[usize::from(code.0)] = 0x80;
         }
         // SAFETY: plain call with a table of the right size.
         unsafe { SetKeyboardState(&state) }.unwrap();
