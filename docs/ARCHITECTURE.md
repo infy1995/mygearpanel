@@ -329,6 +329,10 @@ know nothing about devices, and the drivers know nothing about windows. Only
     right before a preset overwrites it (`Device::custom_curve`, `devices/curve.rs`), and
     goes back only when the user chooses "Custom". While it is written to the headset, the
     file marks it as `unfinished`, so that a part of it never replaces the whole.
+    Once the headset reports a preset, the file marks the saved curve as not `in_use`: what
+    the headset has then is that preset, also with moved bands, and it is not read and never
+    replaces the saved one. "Custom", or a curve of a backup, makes it used again once the
+    headset took all of it.
     The macros that the app stored in a keyboard are also in the folder `macros` beside them,
     one file per keyboard, `keyboard-<vid>-<pid>.dat` (`keyboard_macros.rs`): a keyboard does
     not tell whose macros it holds, so only those of this file count as ours. The file is
