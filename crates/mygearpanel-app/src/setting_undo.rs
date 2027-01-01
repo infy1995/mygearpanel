@@ -674,7 +674,7 @@ mod tests {
             ),
             (
                 Setting::ScrollGuard(ScrollGuard::OFF),
-                "filtr skoków kółka (BHOP), wył.",
+                "filtr skoków kółka (BHOP), wyłączone",
                 "scroll step filter (BHOP), off",
             ),
         ];
@@ -690,7 +690,7 @@ mod tests {
             ),
             (
                 Setting::Sleep(SleepTime::NEVER),
-                "czas usypiania, wył.",
+                "czas usypiania, wyłączone",
                 "sleep time, off",
             ),
             (
@@ -721,12 +721,12 @@ mod tests {
             ),
             (
                 Of::VolumeLimiter(false),
-                "ogranicznik głośności, wył.",
+                "ogranicznik głośności, wyłączone",
                 "volume limiter, off",
             ),
             (
                 Of::VolumeLimiter(true),
-                "ogranicznik głośności, wł.",
+                "ogranicznik głośności, włączone",
                 "volume limiter, on",
             ),
             (
