@@ -259,23 +259,19 @@ pub(crate) fn reason_text(
     }
 }
 
-/// Returns the sensitivity group: presets, one slider (two with separate X
-/// and Y) and the X/Y switch, showing `x` and `y`.
-fn dpi_group(
+/// Returns the DPI presets of the mouse `view`, which has `x` and `y`: none is chosen while X
+/// and Y are apart, as the switch `separate_xy` or their values say.
+pub(crate) fn dpi_presets(
     view: &DeviceView,
     (x, y): (Dpi, Dpi),
     separate_xy: bool,
-    help: Option<HelpTopic>,
-    strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let enabled = view.connection.is_some();
-    let range = Rc::new(view.capabilities.dpi.clone()?);
+    let range = view.capabilities.dpi.as_ref()?;
     if !view.supported.contains(&SettingKind::Dpi) {
         return None;
     }
     let key = view.key;
-    let has_xy = view.supported.contains(&SettingKind::DpiXy);
-    let separate = has_xy && (separate_xy || x != y);
+    let separate = is_separate(view, (x, y), separate_xy);
     let presets: Vec<u32> = DPI_PRESETS
         .into_iter()
         .filter(|&preset| Dpi::new(preset).is_ok_and(|dpi| range.contains(dpi)))
@@ -290,7 +286,30 @@ fn dpi_group(
             .map(|preset| (preset.to_string(), Msg::SetDpi(key, DpiAxis::Both, preset))),
         selected,
     )
-    .enabled(enabled);
+    .enabled(view.connection.is_some());
+    Some(presets.into())
+}
+
+/// Tells whether X and Y of `view` are shown apart.
+fn is_separate(view: &DeviceView, (x, y): (Dpi, Dpi), separate_xy: bool) -> bool {
+    view.supported.contains(&SettingKind::DpiXy) && (separate_xy || x != y)
+}
+
+/// Returns the sensitivity group: presets, one slider (two with separate X
+/// and Y) and the X/Y switch, showing `x` and `y`.
+fn dpi_group(
+    view: &DeviceView,
+    (x, y): (Dpi, Dpi),
+    separate_xy: bool,
+    help: Option<HelpTopic>,
+    strings: &Strings,
+) -> Option<Element<Msg>> {
+    let presets = dpi_presets(view, (x, y), separate_xy)?;
+    let enabled = view.connection.is_some();
+    let range = Rc::new(view.capabilities.dpi.clone()?);
+    let key = view.key;
+    let has_xy = view.supported.contains(&SettingKind::DpiXy);
+    let separate = is_separate(view, (x, y), separate_xy);
     let slider = |axis: DpiAxis, name: &str, value: Dpi| {
         slider_row(
             name,

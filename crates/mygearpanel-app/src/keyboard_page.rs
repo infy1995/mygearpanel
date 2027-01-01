@@ -805,7 +805,7 @@ fn keys_picker<'a>(
 }
 
 /// Tells whether the keyboard `view`, which MyGearPanel controls, has a brightness.
-fn has_brightness(view: &DeviceView) -> bool {
+pub(crate) fn has_brightness(view: &DeviceView) -> bool {
     brightness(view).is_some()
         || (view
             .capabilities
@@ -814,8 +814,16 @@ fn has_brightness(view: &DeviceView) -> bool {
             && view.supported.contains(&SettingKind::Brightness))
 }
 
+/// Tells whether the keyboard `view`, whose lighting is set on the keyboard itself, has a
+/// brightness beside it.
+pub(crate) fn has_lighting_brightness(view: &DeviceView) -> bool {
+    let caps = view.capabilities.lighting;
+    caps.is_some_and(|caps| caps.brightness.is_supported())
+        && view.supported.contains(&SettingKind::Brightness)
+}
+
 /// Returns the brightness for the first row of the options.
-fn head_brightness(view: &DeviceView, value: Brightness) -> Element<Msg> {
+pub(crate) fn head_brightness(view: &DeviceView, value: Brightness) -> Element<Msg> {
     let steps = PercentSteps {
         last: 100,
         zero_is_off: false,
@@ -878,8 +886,7 @@ fn lighting_group(
         held: HeldKey::Repeats,
         from_key: None,
     };
-    let has_brightness =
-        caps.brightness.is_supported() && view.supported.contains(&SettingKind::Brightness);
+    let has_brightness = has_lighting_brightness(view);
     let modes = Choices::new(modes, selected_mode).enabled(enabled);
     if view.layout.is_some() && caps.static_color {
         let brightness =
