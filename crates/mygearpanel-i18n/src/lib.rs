@@ -733,11 +733,14 @@ mod tests {
                 strings.surface_help,
                 strings.stored_in_mouse,
                 strings.main_buttons,
+                strings.main_buttons_short,
                 strings.switches_hybrid,
                 strings.switches_optical,
+                strings.switches_optical_short,
                 strings.switches_help,
                 strings.scroll_guard,
                 strings.scroll_guard_time,
+                strings.wheel_bhop,
                 strings.scroll_guard_help,
             ]
         };

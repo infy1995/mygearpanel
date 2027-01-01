@@ -5,7 +5,7 @@
 //! table but has the features the driver needs still works, as
 //! [`UNTESTED_MOUSE`].
 
-use mygearpanel_core::{Connection, DeviceKind};
+use mygearpanel_core::{Connection, DeviceKind, DeviceParts};
 
 /// USB vendor ID of Logitech.
 pub const VENDOR_ID: u16 = 0x046D;
@@ -33,6 +33,12 @@ pub const MODELS: &[Model] = &[Model {
     wireless_pid: Some(0x40A9),
     wired_pid: Some(0xC09B),
     kind: DeviceKind::Mouse,
+    // As on the pictures of the maker: the forward and the back button, both on the left.
+    parts: DeviceParts {
+        left_buttons: 2,
+        right_buttons: 0,
+        dpi_button: false,
+    },
     tested: true,
 }];
 
@@ -46,6 +52,11 @@ pub const UNTESTED_MOUSE: Model = Model {
     wireless_pid: None,
     wired_pid: None,
     kind: DeviceKind::Mouse,
+    parts: DeviceParts {
+        left_buttons: 0,
+        right_buttons: 0,
+        dpi_button: false,
+    },
     tested: false,
 };
 
@@ -64,6 +75,9 @@ pub struct Model {
     pub wired_pid: Option<u16>,
     /// What sort of peripheral it is.
     pub kind: DeviceKind,
+    /// Its side buttons and its DPI button
+    /// ([`Device::parts`](mygearpanel_core::Device::parts)).
+    pub parts: DeviceParts,
     /// Whether MyGearPanel was tried on this model.
     pub tested: bool,
 }

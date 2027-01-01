@@ -241,6 +241,9 @@ pub struct Model {
     /// it, when the request fails (the device keeps its value, and the page
     /// shows that value again), or when the device goes away.
     pub pending_dpi: Vec<(DeviceKey, Dpi, Dpi)>,
+    /// The sensitivity under the thumb of a slider that is being dragged, which the device is
+    /// not asked for yet. The drawing of the mouse shows it.
+    pub dragged_dpi: Option<(DeviceKey, DpiAxis, Dpi)>,
     /// Lighting mode asked of a device that the worker has not reported yet.
     pub pending_lighting: Vec<(DeviceKey, Lighting)>,
     /// Brightness asked of a device that the worker has not reported yet.
@@ -404,7 +407,7 @@ pub enum AppProblem {
 }
 
 /// Which axes a DPI value is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DpiAxis {
     /// Both axes: plain DPI.
     Both,
@@ -473,6 +476,9 @@ pub enum Msg {
     /// The user picked a DPI (from a slider or a preset) for some axes of
     /// a device.
     SetDpi(DeviceKey, DpiAxis, u32),
+    /// The user drags a slider for the DPI, which is here now; `None` ends a drag that
+    /// changed nothing.
+    DragDpi(Option<(DeviceKey, DpiAxis, Dpi)>),
     /// The user switched separate X and Y sensitivity on (`true`) or off.
     SetSeparateXy(DeviceKey, bool),
     /// The user hid the shown problem of the app.
@@ -827,6 +833,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::Fill(msg) => blend_picker::update(model, &msg),
         Msg::ChooseColorSlot(slot) => choose_color_slot(model, slot),
         Msg::SetDpi(device, axis, value) => set_dpi(model, device, axis, value),
+        Msg::DragDpi(dragged) => drag_dpi(model, dragged),
         Msg::SetSeparateXy(device, separate) => set_separate_xy(model, device, separate),
         Msg::DismissProblem => dismiss_problem(model),
         Msg::DismissFailure(device) => dismiss_failure(model, device),
@@ -1832,11 +1839,18 @@ fn is_link_failure_of_worker(failure: DeviceFailure) -> bool {
     )
 }
 
+/// Notes the sensitivity under the thumb of a slider, for the drawing of the mouse.
+const fn drag_dpi(model: &mut Model, dragged: Option<(DeviceKey, DpiAxis, Dpi)>) -> Effect {
+    model.dragged_dpi = dragged;
+    Effect::None
+}
+
 /// Sends the DPI `value` for `axis`; the other axis keeps its value.
 ///
 /// A preset (both axes) picked while the X and Y sliders are shown keeps
 /// them shown.
 fn set_dpi(model: &mut Model, device: DeviceKey, axis: DpiAxis, value: u32) -> Effect {
+    model.dragged_dpi = None;
     // The sliders only offer values in the range of the device, which lies
     // within the range of `Dpi`.
     let Ok(dpi) = Dpi::new(value) else {
@@ -3633,7 +3647,7 @@ fn language_picker(current: Language) -> Element<Msg> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use mygearpanel_core::{Band, ControlCapabilities, Equalizer, Gain, GamePreset};
+    use mygearpanel_core::{Band, ControlCapabilities, DeviceParts, Equalizer, Gain, GamePreset};
     use mygearpanel_ui::canvas::DrawCall;
     use mygearpanel_ui::{RecordingCanvas, Theme};
 
@@ -4101,6 +4115,7 @@ mod tests {
             unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
+            parts: DeviceParts::default(),
             control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
@@ -4235,6 +4250,7 @@ mod tests {
             unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
+            parts: DeviceParts::default(),
             control: None,
             capabilities: Capabilities {
                 dpi: Some(
@@ -4367,6 +4383,7 @@ mod tests {
             unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
+            parts: DeviceParts::default(),
             control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
@@ -4466,6 +4483,7 @@ mod tests {
             unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
+            parts: DeviceParts::default(),
             control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
@@ -6610,6 +6628,7 @@ mod tests {
             unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
+            parts: DeviceParts::default(),
             control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
@@ -6678,6 +6697,7 @@ mod tests {
             unfinished_curves: Vec::new(),
             restarts: false,
             layout: None,
+            parts: DeviceParts::default(),
             control: None,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,

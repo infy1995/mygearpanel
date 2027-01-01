@@ -251,7 +251,7 @@ fn chart_row(state: BatteryState<'_>, strings: &Strings) -> Element<Msg> {
             Button::secondary(strings.now).on_click(back).into(),
         ]);
     }
-    Element::row(row).spacing(Space::M).align(Align::Center)
+    Element::wrapping_row(row).spacing(Space::M)
 }
 
 /// Returns the chart, which the user can move and zoom once there is something to

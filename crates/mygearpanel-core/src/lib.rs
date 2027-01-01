@@ -12,6 +12,7 @@
 //! - [`KeyPairs`]: the pairs of keys that cancel each other, which a keyboard stores,
 //! - [`StoredKeys`]: what single keys do, which a keyboard stores,
 //! - [`FirmwareVersion`]: the version of the firmware that a device tells,
+//! - [`DeviceParts`]: what a device has on it that none of its settings tells,
 //! - [`Device`]: a driver for one physical device,
 //! - [`ComputerControl`]: the part of a driver that runs the lights of a device,
 //!   and its keys where it hands them over,
@@ -42,6 +43,7 @@ mod key_colors;
 mod key_macros;
 mod key_pairs;
 mod keyboard;
+mod parts;
 mod setting;
 mod stored_keys;
 mod stored_light;
@@ -73,6 +75,7 @@ pub use key_pairs::{HalfPair, KeyPair, KeyPairs, PairRule};
 pub use keyboard::{
     FullSizeKeys, KeyboardLayout, KeyboardPart, PartKind, PartLabel, PartName, Place,
 };
+pub use parts::DeviceParts;
 pub use setting::{
     Brightness, DebounceLevel, Direction, Dpi, LiftOff, Lighting, PollingRate, RgbColor,
     ScrollGuard, Setting, SettingKind, SleepTime, SurfaceMode, SwitchMode,

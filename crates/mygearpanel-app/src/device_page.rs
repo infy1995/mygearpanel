@@ -456,10 +456,25 @@ fn stored_state<'a>(model: &'a Model, view: &DeviceView) -> StoredState<'a> {
     }
 }
 
-/// Returns the drawing beside a tab of `view` that hands over none of its own: the lights of the
-/// device, standing still, on which nothing can be picked. `None` for a device whose layout is
-/// not known, on every tab.
+/// Returns the drawing beside a tab of `view` that hands over none of its own, which is the same
+/// on all of them. `None` for a device without one, on every tab.
+///
+/// No other place decides it. What it shows comes from the page of its kind.
 fn still_drawing(
+    model: &Model,
+    view: &DeviceView,
+    profiles: Option<&ControlProfiles>,
+) -> Option<Drawing> {
+    match view.info.kind {
+        DeviceKind::Mouse => Some(mouse_page::drawing(model, view)),
+        DeviceKind::Keyboard => still_lights(model, view, profiles),
+        DeviceKind::Headset => None,
+    }
+}
+
+/// Returns the drawing of the keyboard `view` with its lights standing still, on which nothing
+/// can be picked. `None` if its layout is not known.
+fn still_lights(
     model: &Model,
     view: &DeviceView,
     profiles: Option<&ControlProfiles>,

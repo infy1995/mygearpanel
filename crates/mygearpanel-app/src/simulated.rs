@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, Error, FirmwareVersion,
-    Setting, SettingKind, WaitHandle,
+    Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceParts, Error,
+    FirmwareVersion, Setting, SettingKind, WaitHandle,
 };
 
 use crate::devices::{DeviceView, Environment, VendorApp, WaitOutcome};
@@ -227,6 +227,10 @@ impl SimulatedDevice {
 impl Device for SimulatedDevice {
     fn info(&self) -> &DeviceInfo {
         &self.sample.info
+    }
+
+    fn parts(&self) -> DeviceParts {
+        self.sample.parts
     }
 
     fn supported_settings(&self) -> &[SettingKind] {

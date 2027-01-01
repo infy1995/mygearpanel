@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::canvas::{Canvas, Fill, Stroke, TextMeasure};
-use crate::element::{Adjust, Draw, Element, Length, State};
+use crate::element::{Adjust, Drag, Draw, Element, Length, State};
 use crate::geometry::{Rect, Size};
 use crate::theme::{Color, Colors, Space, Theme};
 use crate::widget::NumberField;
@@ -38,7 +38,11 @@ pub struct Slider<Msg> {
     /// See [`Slider::at_most`].
     longest: Option<fn(&Theme) -> f32>,
     on_change: Rc<dyn Fn(usize) -> Msg>,
+    on_drag: Option<Preview<Msg>>,
 }
+
+/// What a [`Slider`] tells while it is dragged, and when the drag changes nothing.
+type Preview<Msg> = (Rc<dyn Fn(usize) -> Msg>, Msg);
 
 impl<Msg> Slider<Msg> {
     /// Creates a slider at `position` of `count` positions (an empty list
@@ -53,6 +57,7 @@ impl<Msg> Slider<Msg> {
             once_per_press: false,
             longest: None,
             on_change: Rc::new(on_change),
+            on_drag: None,
         }
     }
 
@@ -69,6 +74,15 @@ impl<Msg> Slider<Msg> {
     #[must_use]
     pub const fn once_per_press(mut self) -> Self {
         self.once_per_press = true;
+        self
+    }
+
+    /// Returns the slider telling the position under the mouse while it is dragged, for a
+    /// value that is also shown elsewhere. `cancelled` ends a drag that changed nothing, see
+    /// [`Element::on_drag`].
+    #[must_use]
+    pub fn on_drag(mut self, preview: impl Fn(usize) -> Msg + 'static, cancelled: Msg) -> Self {
+        self.on_drag = Some((Rc::new(preview), cancelled));
         self
     }
 
@@ -203,6 +217,16 @@ impl<Msg: 'static> From<Slider<Msg>> for Element<Msg> {
             let new = scale.adjust(position, adjust);
             (new != position.min(scale.last)).then(|| on_change(new))
         });
+        let element = match slider.on_drag {
+            Some((preview, cancelled)) => {
+                let preview = move |drag| match drag {
+                    Drag::Along(fraction) => Some(preview(scale.at_fraction(fraction))),
+                    Drag::At(_) => None,
+                };
+                element.on_drag(preview, cancelled)
+            }
+            None => element,
+        };
         if slider.once_per_press {
             element.once_per_press()
         } else {
@@ -426,6 +450,29 @@ mod tests {
             assert_eq!(*program.model(), expected + 1);
             assert!(program.handle(InputEvent::KeyRepeat(Key::Tab), &mut text));
         }
+    }
+
+    #[test]
+    fn slider_on_drag_tells_every_position_and_the_end_once() {
+        let released = |at: Point| {
+            let mut text = RecordingCanvas::new();
+            let view = |_: &Vec<usize>| {
+                Slider::new(10, 21, |position| position)
+                    .on_drag(|position| 100 + position, 999)
+                    .into()
+            };
+            let update = |told: &mut Vec<usize>, msg| told.push(msg);
+            let mut program = Program::new(Vec::new(), update, view, Theme::dark());
+            program.resize(Size::new(220.0, 32.0), &mut text);
+            program.handle(InputEvent::PointerPressed(Point::new(0.0, 16.0)), &mut text);
+            program.handle(InputEvent::PointerMoved(at), &mut text);
+            program.handle(InputEvent::PointerReleased(at), &mut text);
+            program.model().clone()
+        };
+
+        assert_eq!(released(Point::new(220.0, 16.0)).first(), Some(&100));
+        assert_eq!(released(Point::new(220.0, 16.0)).last(), Some(&20));
+        assert_eq!(released(Point::new(110.0, 16.0)).last(), Some(&999));
     }
 
     #[test]

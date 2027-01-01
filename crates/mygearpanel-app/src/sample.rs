@@ -14,8 +14,8 @@ use std::sync::Arc;
 use mygearpanel_core::{
     AutoShutOff, Band, Battery, BluetoothCallAttenuation, Brightness, BrightnessControl,
     ButtonFunction, Capabilities, Connection, ControlCapabilities, DebounceLevel, DeviceInfo,
-    DeviceKind, Dpi, DpiRange, DpiSegment, Equalizer, FirmwarePart, FirmwareVersion, Gain,
-    GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors,
+    DeviceKind, DeviceParts, Dpi, DpiRange, DpiSegment, Equalizer, FirmwarePart, FirmwareVersion,
+    Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode, HubLight, KeyColors,
     KeyLayer, KeyPair, KeyPairs, KeyUsage, KeyWork, KeyboardFunction, KeyboardLayout, Level,
     LiftOff, Lighting, LightingCapabilities, MediaKey, MicPreset, Modifiers, MuteLedBrightness,
     OledSpec, PairRule, PartId, PartKind, PartLabel, PlayCount, PollingRate, RgbColor, ScrollGuard,
@@ -531,6 +531,11 @@ pub fn sample_mouse() -> DeviceView {
         unfinished_curves: Vec::new(),
         restarts: false,
         layout: None,
+        parts: DeviceParts {
+            left_buttons: 2,
+            right_buttons: 0,
+            dpi_button: false,
+        },
         control: None,
         capabilities: Capabilities {
             dpi: sample_dpi(),
@@ -1638,6 +1643,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         unfinished_curves: Vec::new(),
         restarts: false,
         layout: None,
+        parts: DeviceParts::default(),
         control: None,
         capabilities: Capabilities {
             dpi: None,
@@ -1728,6 +1734,7 @@ fn other_device(
         unfinished_curves: Vec::new(),
         restarts: false,
         layout: None,
+        parts: DeviceParts::default(),
         control: None,
         capabilities: Capabilities {
             dpi: None,

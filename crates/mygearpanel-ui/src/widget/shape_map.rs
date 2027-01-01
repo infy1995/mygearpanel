@@ -36,6 +36,13 @@ const VALUE_LINE: f32 = 20.0;
 /// Diameter of the dot where the line of a [`Note::Callout`] begins, in DIPs.
 const DOT: f32 = 5.0;
 
+/// Between the right edge of the drawing and the texts of a [`Note::Callout`], in DIPs.
+const CALLOUT_GAP: f32 = 16.0;
+
+/// The room beside a drawing for the texts of [`Note::Callout`], see [`ShapeMap::beside`], in
+/// DIPs.
+pub const CALLOUT_ROOM: f32 = 120.0;
+
 /// The outline of a [`Shape`], in the units of its drawing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Outline {
@@ -322,7 +329,13 @@ impl ShapeMap {
                     let corner = Point::new(middle.x - x, middle.y - y);
                     Rect::from_origin_size(corner, NUMBER)
                 }
-                Note::Callout { from: at, .. } | Note::Sign { at, .. } => {
+                Note::Callout { from, .. } => {
+                    let x = placing.point(self.units.right(), 0.0).x + CALLOUT_GAP;
+                    let y = placing.point(from.x, from.y).y - NAME_LINE;
+                    let width = self.beside - CALLOUT_GAP;
+                    Rect::new(x, y, width, NAME_LINE + VALUE_LINE)
+                }
+                Note::Sign { at, .. } => {
                     Rect::from_origin_size(placing.point(at.x, at.y), Size::ZERO)
                 }
             };
@@ -463,7 +476,7 @@ impl ShapeMap {
     fn paint_note<'a>(
         &self,
         note: &'a Note,
-        (place, right, is_lit): (Rect, f32, bool),
+        (place, placing, is_lit): (Rect, Placing, bool),
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) -> Option<(&'a str, Rect)> {
@@ -471,8 +484,9 @@ impl ShapeMap {
         let mut name_style = theme.text_style(TextRole::Caption);
         let mut style = self.muted(theme.text_style(TextRole::SectionTitle), theme);
         match note {
-            Note::Callout { name, value, .. } => {
-                let from = place.origin();
+            Note::Callout { from, name, value } => {
+                let from = placing.point(from.x, from.y);
+                let right = placing.point(self.units.right(), 0.0).x;
                 let line = if is_lit {
                     name_style.color = colors.text;
                     colors.text_muted
@@ -483,11 +497,8 @@ impl ShapeMap {
                 canvas.line(from, Point::new(right, from.y), stroke);
                 let dot = Rect::from_origin_size(from, Size::ZERO).centered_square(DOT);
                 canvas.fill_rect(dot, DOT / 2.0, Fill::Solid(line));
-                let gap = theme.spacing.l;
-                let (x, width) = (right + gap, self.beside - gap);
-                let above = Rect::new(x, from.y - NAME_LINE, width, NAME_LINE);
+                let (above, below) = place.split_top(NAME_LINE);
                 canvas.text_trimmed(name, above, &name_style);
-                let below = Rect::new(x, from.y, width, VALUE_LINE);
                 paint_value(value, (below, is_lit), &style, canvas)
             }
             Note::Row {
@@ -593,11 +604,10 @@ impl Draw for ShapeMap {
         for shape in &self.shapes {
             self.paint_shape(shape, (placing, is_lit(shape.part)), canvas, theme);
         }
-        let right = placing.point(self.units.right(), 0.0).x;
         let mut cut_off = Vec::new();
         for (part, note, place) in self.placed_notes(placing) {
             let is_lit = is_lit(part);
-            let cut = self.paint_note(note, (place, right, is_lit), canvas, theme);
+            let cut = self.paint_note(note, (place, placing, is_lit), canvas, theme);
             cut_off.extend(cut);
         }
         for (value, mut place) in cut_off {
@@ -1181,6 +1191,34 @@ mod tests {
         let place = |of| text(&picture, of).map(|(rect, _)| rect);
         assert_eq!(place("Wheel"), Some(Rect::new(216.0, 34.0, 104.0, 16.0)));
         assert_eq!(place("300 ms"), Some(Rect::new(216.0, 50.0, 104.0, 20.0)));
+    }
+
+    #[test]
+    fn texts_of_a_callout_belong_to_its_part_at_every_scale() {
+        let callout = |from, name: &str| Note::Callout {
+            from,
+            name: name.to_owned(),
+            value: format!("{name} value"),
+        };
+        let map = map()
+            .beside(120.0)
+            .note(Some(WHEEL), callout(Point::new(0.0, 50.0), "Wheel"))
+            .note(None, callout(Point::new(0.0, 150.0), "Nothing"));
+        for scale in [0.5, 1.0, 2.0] {
+            let size = Size::new(200.0 * scale + 120.0, 200.0 * scale);
+            let picture = painted(map.clone(), size);
+            let part_on = |of: &str| {
+                let (place, _) = text(&picture, of).expect("it is painted");
+                let (left, right) = (place.x + 1.0, place.right() - 1.0);
+                let y = place.center().y;
+                [left, right].map(|x| map.part_at(Point::new(x, y), size))
+            };
+            assert_eq!(part_on("Wheel"), [Some(WHEEL); 2], "{scale}");
+            assert_eq!(part_on("Wheel value"), [Some(WHEEL); 2], "{scale}");
+            assert_eq!(part_on("Nothing"), [None; 2], "{scale}");
+            let beside = Point::new(200.0 * scale + 60.0, 50.0 * scale + 21.0);
+            assert_eq!(map.part_at(beside, size), None, "{scale}");
+        }
     }
 
     #[test]

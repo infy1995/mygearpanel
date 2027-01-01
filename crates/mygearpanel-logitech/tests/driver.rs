@@ -12,9 +12,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use mygearpanel_core::{
-    Battery, Connection, Device, DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, LiftOff,
-    MockTransport, PollingRate, Result, ScrollGuard, Setting, SettingKind, SurfaceMode, SwitchMode,
-    Transport, WaitHandle,
+    Battery, Connection, Device, DeviceEvent, DeviceParts, Dpi, Error, FirmwarePart,
+    FirmwareVersion, LiftOff, MockTransport, PollingRate, Result, ScrollGuard, Setting,
+    SettingKind, SurfaceMode, SwitchMode, Transport, WaitHandle,
 };
 use mygearpanel_logitech::{
     LogitechMouse, MODELS, UNTESTED_MOUSE, find_mice, find_mice_except, find_mice_noting,
@@ -2564,6 +2564,18 @@ fn poll_event_captured_sleep_and_wake_is_disconnected_then_connected() {
             DeviceEvent::Battery(Battery::new(92, false).unwrap()),
         ]
     );
+}
+
+#[test]
+fn side_buttons_come_from_the_row_of_the_model() {
+    let parts = |model| {
+        let transport = MockTransport::new();
+        LogitechMouse::waiting(transport, RECEIVER_SLOT, model, Connection::Wireless).parts()
+    };
+
+    assert_eq!(parts(&MODELS[0]), MODELS[0].parts);
+    assert_eq!(parts(&MODELS[0]).left_buttons, 2);
+    assert_eq!(parts(&UNTESTED_MOUSE), DeviceParts::default());
 }
 
 #[test]

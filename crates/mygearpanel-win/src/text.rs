@@ -347,8 +347,8 @@ mod tests {
     use mygearpanel_ui::theme::{Glyph, TextRole};
     use mygearpanel_ui::widget::Banner;
     use mygearpanel_ui::widget::{
-        Badge, Button, ChoiceButton, Choices, EDGE_LIGHTS_BODY_MARGIN, HelpButton, Icon,
-        KEYS_BODY_MARGIN, Label, MapPart, Menu, NumberField, PageHead, PartMap, Slider, Tabs,
+        Badge, Button, CALLOUT_ROOM, ChoiceButton, Choices, EDGE_LIGHTS_BODY_MARGIN, HelpButton,
+        Icon, KEYS_BODY_MARGIN, Label, MapPart, Menu, NumberField, PageHead, PartMap, Slider, Tabs,
     };
     use mygearpanel_ui::{Element, Length, Rect, Size, Space, Theme};
 
@@ -505,6 +505,33 @@ mod tests {
                 let size = system.measure_text(text, &style, f32::INFINITY);
                 let width = size.width + f32::from(*signs) * sign;
                 assert!(width <= room, "{text}, {signs} signs, {family:?}: {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn callouts_fit_into_their_104() {
+        let mut theme = Theme::dark();
+        let room = CALLOUT_ROOM - theme.spacing.l;
+        assert_eq!(room, 104.0);
+        for family in [theme.fonts.text, &["Segoe UI"]] {
+            theme.fonts.text = family;
+            let mut system = TextSystem::new(&theme.fonts).unwrap();
+            for strings in Language::ALL.map(Language::strings) {
+                let names = [strings.main_buttons_short, strings.wheel_bhop];
+                let values = [
+                    strings.switches_hybrid,
+                    strings.switches_optical_short,
+                    strings.snap_tap_off,
+                    "1000 ms",
+                ];
+                let names = names.map(|text| (text, TextRole::Caption)).into_iter();
+                let values = values.map(|text| (text, TextRole::SectionTitle));
+                for (text, role) in names.chain(values) {
+                    let style = theme.text_style(role);
+                    let width = system.measure_text(text, &style, f32::INFINITY).width;
+                    assert!(width > 0.0 && width <= room, "{text}, {family:?}: {width}");
+                }
             }
         }
     }

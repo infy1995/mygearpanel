@@ -10,13 +10,14 @@ use std::rc::Rc;
 use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
-    Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, Card, ChoiceButton, Choices,
-    ColorField, ColorStrip, ColorSwatch, DevicePicture, EDGE_LIGHTS_BODY_MARGIN, Equalizer,
-    GradientBar, GradientStop, Group, Groups, HelpButton, HexField, KEYS_BODY_MARGIN, KeyCaps,
-    Label, LevelChart, LevelLine, LevelPoint, MapPart, MapSign, Menu, MenuItem, NavItem, Note,
-    Outline, PageHead, PartMap, PartTone, PictureKind, PixelScreen, ProgressBar, Readout,
-    RingGauge, Shape, ShapeLook, ShapeMap, Sidebar, StatTile, Steps, Surface, SurfaceTone, Switch,
-    Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine, Toggles,
+    Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, CALLOUT_ROOM, Card,
+    ChoiceButton, Choices, ColorField, ColorStrip, ColorSwatch, DevicePicture,
+    EDGE_LIGHTS_BODY_MARGIN, Equalizer, GradientBar, GradientStop, Group, Groups, HelpButton,
+    HexField, KEYS_BODY_MARGIN, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart,
+    MapSign, Menu, MenuItem, NavItem, Note, Outline, PageHead, PartMap, PartTone, PictureKind,
+    PixelScreen, ProgressBar, Readout, RingGauge, Shape, ShapeLook, ShapeMap, Sidebar, StatTile,
+    Steps, Surface, SurfaceTone, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine,
+    Toggles,
 };
 use mygearpanel_ui::{
     Align, Color, Element, Glyph, Hsv, Length, Point, Rect, ScanCode, Size, Space, Step, TextRole,
@@ -804,9 +805,13 @@ fn sensitivity(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     };
     let value = range.nearest(gallery.sensitivity);
     let slider = |enabled| {
-        mouse_page::dpi_slider(&range, value, enabled, |dpi| {
-            gallery_msg(GalleryMsg::SetSensitivity(dpi.get()))
-        })
+        mouse_page::dpi_slider(
+            &range,
+            value,
+            enabled,
+            |dpi| gallery_msg(GalleryMsg::SetSensitivity(dpi.get())),
+            |_| Msg::DragDpi(None),
+        )
     };
     let switches = || {
         [
@@ -1086,7 +1091,7 @@ fn shape_maps() -> Element<Msg> {
         glyph: Glyph::MIC_OFF,
     };
     let map = ShapeMap::new(Rect::new(-90.0, 0.0, 180.0, 300.0), sample_shapes())
-        .beside(120.0)
+        .beside(CALLOUT_ROOM)
         .rows(-70.0, 70.0)
         .note(Some(1), callout(Point::new(0.0, 32.0), "Wheel", "300 ms"))
         .note(

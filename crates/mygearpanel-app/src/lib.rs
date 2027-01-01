@@ -70,6 +70,7 @@ mod device_page;
 mod device_tab;
 pub mod device_tabs;
 pub mod devices;
+mod drawings;
 pub mod effects;
 pub mod effects_box;
 pub mod gallery;

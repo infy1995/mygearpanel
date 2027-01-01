@@ -208,7 +208,8 @@ pub struct Strings {
     pub pair_stored_in_part: &'static str,
     /// All pairs are switched on, as the keyboard told last: "On".
     pub snap_tap_on: &'static str,
-    /// The same when they are switched off: "Off".
+    /// The same when they are switched off, and beside the drawing of a mouse for the filter of
+    /// its wheel: "Off".
     pub snap_tap_off: &'static str,
     /// The same when it never told: "Not known yet".
     pub snap_tap_not_known: &'static str,
@@ -565,12 +566,17 @@ pub struct Strings {
     /// Title of the group with the switches of the main buttons (LIGHTFORCE is a product name):
     /// "Main buttons (LIGHTFORCE)".
     pub main_buttons: &'static str,
+    /// The same buttons beside the drawing of the mouse, where there is little room:
+    /// "Main buttons".
+    pub main_buttons_short: &'static str,
     /// How the switches of the main buttons work: mechanical and optical:
     /// "Hybrid".
     pub switches_hybrid: &'static str,
     /// How the switches of the main buttons work: without the mechanical part:
     /// "Optical only".
     pub switches_optical: &'static str,
+    /// The same beside the drawing of the mouse, where there is little room: "Optical".
+    pub switches_optical_short: &'static str,
     /// Explanation of the switches of the main buttons:
     /// "With "Optical only", the mechanical part of the switch is not used."
     pub switches_help: &'static str,
@@ -581,6 +587,9 @@ pub struct Strings {
     /// Name of the slider with the time within which the second step of the wheel has to follow:
     /// "Second step within (ms)".
     pub scroll_guard_time: &'static str,
+    /// The wheel with that filter beside the drawing of the mouse, over the time or "Off":
+    /// "Wheel (BHOP)".
+    pub wheel_bhop: &'static str,
     /// Explanation of that filter:
     /// "The first step counts only if a second one follows within this time.".
     pub scroll_guard_help: &'static str,
