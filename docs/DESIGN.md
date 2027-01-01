@@ -412,6 +412,22 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   that would look off at that moment is brighter, in the color it has then, and a light that
   is off shows its color. One color at brightness 0 looks as at the least one. While the device is away the drawing
   shows the last values.
+- **The drawing of a mouse and the one of a headset** (`drawings.rs`, a `ShapeMap`) are generic
+  and the same on every tab. They show the parts that the device has, never a model, and what
+  they are set to:
+
+  | Drawing | Texts | A click |
+  | --- | --- | --- |
+  | mouse | the sensitivity on the palm, the wheel and the main buttons beside it | Sensor; Buttons |
+  | headset | rows between the cups, at most four: noise cancellation, without it the equalizer and the volume limiter; then wheel, button, microphone | Sound; Controls; Microphone |
+
+  A part and its text are one target and light up together; the cups belong to the first row. The
+  limiter gives way to a wheel or a button. As the fourth row of a low drawing the microphone
+  shows only while it is muted. A value that the device has not told has no row, and a part
+  without a text or a tab is no target. A value shows at once when it is asked for, the
+  sensitivity already while its slider is dragged. A muted microphone has a `warning` outline and
+  `MIC_OFF`. While the device is away the values stay, muted, and nothing can be clicked; a
+  headset then does not say whether its microphone is muted.
 - **The first group of the lights of a keyboard** begins with the switch between the
   colors, the effect and the indicators, so it is in view in the smallest window. Behind
   them in that row stands the brightness of the lights, if the keyboard has one: a sun, a
@@ -458,7 +474,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   control. Nothing on it can be picked, so it is no stop for the Tab key. A keyboard with one
   color for all keys is drawn in that color, as bright as it looks at the chosen brightness.
   A drawing is not lit while the
-  keyboard shows lighting of its own, which the app does not know. A keyboard whose
+  keyboard shows lighting of its own, which the app does not know. Only a keyboard whose
   layout is not known has no drawing; the groups stay in their order.
 - **A small screen** on a device is a dark shape with its name on the drawing of the
   device, where its picture would be too small to read. Its own tab starts with
