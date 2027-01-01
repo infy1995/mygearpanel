@@ -175,7 +175,7 @@ fn mouse_that_is_away_takes_no_surface_switches_or_scroll_guard() {
 
     app.click(strings.buttons);
 
-    assert!(app.shows(strings.not_connected_hint) && app.shows(strings.scroll_guard));
+    assert!(says_silent(&app, strings.move_mouse) && app.shows(strings.scroll_guard));
     assert_eq!(app.clickables(strings.switches_optical), []);
     assert_eq!(app.clickables(strings.scroll_guard), []);
     assert_eq!(app.sliders(), Vec::new());

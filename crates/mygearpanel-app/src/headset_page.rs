@@ -513,7 +513,11 @@ impl<'a> Page<'a> {
                         Level::new(percent_of_step(step, 3)).unwrap_or(Level::ZERO),
                     )
                 });
-                group = group.child(named_row(strings.mic_monitoring, choices.into()));
+                group = group.child(named_row(
+                    strings.mic_monitoring,
+                    choices.into(),
+                    self.enabled,
+                ));
             } else {
                 group = group.child(self.level(
                     strings.mic_monitoring,

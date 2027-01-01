@@ -5269,7 +5269,10 @@ mod tests {
             "{asleep_messages:?}"
         );
         let strings = asleep.strings();
-        let line = format!("{} · last 85%", strings.not_connected);
+        let line = format!(
+            "{} · last 85% · {}",
+            strings.not_answering, strings.move_mouse
+        );
         assert!(texts.contains(&line), "{texts:?}");
         let row = [strings.exact_value, "1600"].map(str::to_owned);
         assert!(texts.windows(2).any(|pair| pair == row), "{texts:?}");
@@ -5850,9 +5853,10 @@ mod tests {
                     "cable" => strings.connection_cable.to_owned(),
                     "low" => (strings.low_battery_badge)(percent),
                     "away" => format!(
-                        "{} · {}",
-                        strings.not_connected,
-                        (strings.battery_last)(percent)
+                        "{} · {} · {}",
+                        strings.not_answering,
+                        (strings.battery_last)(percent),
+                        strings.move_mouse
                     ),
                     "not connected" => strings.not_connected.to_owned(),
                     level => level.to_owned(),
@@ -5921,7 +5925,7 @@ mod tests {
     }
 
     #[test]
-    fn view_header_of_a_disconnected_device_keeps_the_state_text() {
+    fn view_header_of_a_mouse_that_is_away_says_what_helps() {
         let model = model_with(mouse(None));
 
         let texts = content_texts(&model);
@@ -5931,7 +5935,10 @@ mod tests {
         assert_eq!(texts[0], "Test Mouse", "{texts:?}");
         assert_eq!(
             texts[1],
-            format!("{} · last 85%", strings.not_connected),
+            format!(
+                "{} · last 85% · {}",
+                strings.not_answering, strings.move_mouse
+            ),
             "{texts:?}"
         );
     }

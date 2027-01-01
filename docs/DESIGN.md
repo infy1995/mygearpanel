@@ -256,8 +256,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Device page**: the head, the drawing of the device, the tabs and the panel with the options
   ([parts](BUILDING_A_PAGE.md#frame-of-a-page)). The state beside the name is the
   level of the battery, or the connection where there is no battery ("not
-  connected · last 85%" while the device is away). A wireless keyboard or a headset that does
-  not answer, which happens many times a day, says so there with what helps ("Not answering ·
+  connected · last 85%" while the device is away). A wireless keyboard or mouse or a headset that
+  does not answer, which happens many times a day, says so there with what helps ("Not answering ·
   last 36% · press any key") and has the whole reason behind a help button right after it
   (`PageHead::help`), so nothing below the head moves when it falls asleep or wakes. Where
   the room ends the level goes first, then what helps (`PageHead::shorter`). A low battery stands there as a
@@ -344,7 +344,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   several of them. A `Switch` has its
   name on the left and the track at the right edge; as the only setting of a
   group it takes the place of the title (`Group::switch`). A `Slider` has its name on
-  the left (`slider_row`) and its value in a field on the right. The current
+  the left (`slider_row`) and its value in a field on the right. The name
+  in such a row is `text_muted` while nothing of its control can be changed. The current
   value is not repeated in the title.
 - **A row** (`Element::named`, which `named_row` uses) is a name,
   `row_label_width` wide (`row_label_width_narrow` in the editor of a macro and for "Last

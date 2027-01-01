@@ -545,8 +545,12 @@ fn sample_rows(gallery: &Gallery, strings: &Strings) -> Group<Msg> {
     let swatches = Element::row(swatches.collect()).spacing(Space::Xs);
     Group::new()
         .title(strings.lighting)
-        .child(named_row(strings.sensitivity, dpi_choices(gallery).into()))
-        .child(named_row(strings.lighting_presets, swatches))
+        .child(named_row(
+            strings.sensitivity,
+            dpi_choices(gallery).into(),
+            true,
+        ))
+        .child(named_row(strings.lighting_presets, swatches, true))
 }
 
 /// Returns two groups of options, few enough to fit without scrolling.

@@ -692,7 +692,7 @@ impl KeysPage<'_> {
         if !modifiers.is_empty() {
             let modifiers = modifiers.iter().map(|option| self.button(option));
             let modifiers = Element::row(modifiers.collect()).spacing(Space::S);
-            lines.push(named_row(strings.press_modifiers, modifiers));
+            lines.push(named_row(strings.press_modifiers, modifiers, true));
         }
         let name = key.map(|name| KeyCaps::new(vec![name.to_owned()]).into());
         let mut key: Vec<Element<Msg>> = name.into_iter().collect();
@@ -1078,7 +1078,7 @@ fn shortcut_line(line: &ShortcutLine) -> Element<Msg> {
     let sign = line.is_warning.then(|| sign.into());
     let work = muted(&line.work).width(Length::Fill);
     let work = titled_row(sign.into_iter().chain([work]).collect());
-    named_row(&line.keys, work.width(Length::Fill))
+    named_row(&line.keys, work.width(Length::Fill), true)
 }
 
 #[cfg(test)]

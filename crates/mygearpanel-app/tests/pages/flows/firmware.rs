@@ -189,9 +189,13 @@ fn connection_row_says_the_same_as_the_header_also_while_the_device_is_away() {
             connection: None,
             ..view
         };
+        // Without a battery: the head of another one says what helps, not its connection.
+        let mut wired = away(mouse());
+        wired.battery = None;
+        wired.capabilities.battery = false;
         let icue = Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]);
         for (view, msg, words) in [
-            (away(mouse()), None, strings.not_connected),
+            (wired, None, strings.not_connected),
             (away(keyboard.clone()), None, strings.not_connected),
             (
                 DeviceView {

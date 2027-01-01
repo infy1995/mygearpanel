@@ -37,6 +37,7 @@ pub(crate) const EN: Strings = Strings {
     low_battery_badge,
     not_answering: "Not answering",
     press_any_key: "press any key",
+    move_mouse: "move the mouse",
     switch_on_headset: "turn on the headset",
     turn_on_headset: "Turn on the headset to change its settings.",
     headset_silent: "The headset does not answer: it is off, out of range or connected to the \

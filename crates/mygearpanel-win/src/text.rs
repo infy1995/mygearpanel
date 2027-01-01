@@ -732,6 +732,7 @@ mod tests {
                 }
                 for name in whole_names() {
                     assert_fits(name, strings.switch_on_headset, 0);
+                    assert_fits(name, strings.move_mouse, 0);
                 }
             }
         }

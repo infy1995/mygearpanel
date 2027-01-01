@@ -903,18 +903,6 @@ fn mouse_has_its_polling_rate_on_the_tab_device_alone() {
 }
 
 #[test]
-fn mouse_that_is_away_says_so_on_the_tab_device() {
-    let mut app = TestApp::new(devices_in(SampleState::NotConnected));
-    let strings = app.strings();
-
-    app.click(strings.device);
-
-    assert!(app.shows(strings.not_connected_hint));
-    let setting = Setting::PollingRate(PollingRate::Hz1000);
-    assert!(!app.can_send(&Msg::ApplySetting(mouse().key, setting)));
-}
-
-#[test]
 fn polling_rate_is_sent_by_keyboard() {
     let mut app = app_with_mouse();
     app.worker(Msg::SelectTab(3));
@@ -1382,7 +1370,7 @@ fn device_lost_while_dragging_sends_nothing_and_disables_the_controls() {
     let mut app = app_with_mouse();
     let strings = app.strings();
     let slider = app.slider_point(0, 0.6);
-    assert!(!app.shows(strings.not_connected_hint));
+    assert!(!says_silent(&app, strings.move_mouse));
 
     app.press_slider(0, 0.6);
     app.move_slider(0, 0.8);
@@ -1390,7 +1378,7 @@ fn device_lost_while_dragging_sends_nothing_and_disables_the_controls() {
     app.event(InputEvent::PointerReleased(slider));
 
     assert_eq!(app.effects(), Vec::new());
-    assert!(app.shows(strings.not_connected_hint));
+    assert!(says_silent(&app, strings.move_mouse));
     assert_eq!(app.sliders().len(), 0);
     app.click_at(slider);
     assert_eq!(app.effects(), Vec::new());
@@ -3368,10 +3356,8 @@ fn only_a_keyboard_with_a_battery_says_that_a_key_wakes_it() {
         assert!(!says_silent(&app, strings.press_any_key), "{tab}");
     }
 
-    let mut app = TestApp::new(vec![away(mouse())]);
-    assert!(app.shows(strings.not_connected_hint));
-    app.click(strings.battery);
-    assert!(app.shows(strings.time_left) && !app.shows(strings.not_connected_hint));
+    let app = TestApp::new(vec![away(mouse())]);
+    assert!(says_silent(&app, strings.move_mouse));
     assert!(!says_silent(&app, strings.press_any_key));
 }
 

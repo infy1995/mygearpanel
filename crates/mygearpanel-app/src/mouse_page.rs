@@ -298,6 +298,7 @@ fn dpi_group(
             )
             // A drag ends with the mouse that it is for.
             .key((key, axis)),
+            enabled,
         )
     };
     let mut group = Group::new()

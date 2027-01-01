@@ -96,11 +96,13 @@ pub struct Strings {
     /// Badge beside the name of a device whose battery is low, in place of the level:
     /// "Low battery, 15%".
     pub low_battery_badge: fn(u8) -> String,
-    /// In place of "Not connected" beside the name of a wireless keyboard or a headset on its
-    /// own page, followed by what helps: "Not answering".
+    /// In place of "Not connected" beside the name of a wireless keyboard, a wireless mouse or a
+    /// headset on its own page, followed by what helps: "Not answering".
     pub not_answering: &'static str,
     /// What helps with a keyboard, after "Not answering · ": "press any key".
     pub press_any_key: &'static str,
+    /// The same for a mouse: "move the mouse".
+    pub move_mouse: &'static str,
     /// The same for a headset: "turn on the headset".
     pub switch_on_headset: &'static str,
     /// Explanation beside the name of a headset that is switched off:
