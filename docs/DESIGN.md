@@ -622,8 +622,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - Short and factual: "Could not change the polling rate. The device did not
   answer in time." No exclamation marks, no jokes, no "please".
 - One term per concept, everywhere: the same words in the page
-  title, the group title and the messages. Example: "Lift-off distance (LOD)"
-  / "Odległość od powierzchni (LOD)"; do not mix it with "lift-off height".
+  title, the group title and the messages. Example: "Sensitivity (DPI)"
+  / "Czułość (DPI)"; do not mix it with "mouse speed". The exception is a row whose group already
+  says what it is about: its name may be shorter than the one in messages ("Lift-off (LOD)" /
+  "Odległość (LOD)" under "Surface", "lift-off distance (LOD)" / "odległość od powierzchni (LOD)"
+  in a message).
 - Every text is a field of `Strings` with an English and a Polish value, and
   the Polish reads like a Polish app (see
   [CONTRIBUTING.md](../CONTRIBUTING.md#translations)).

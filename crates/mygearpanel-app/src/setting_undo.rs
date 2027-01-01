@@ -785,7 +785,7 @@ mod tests {
             ),
             (
                 Setting::Surface(surface),
-                "tryb powierzchni, Dla graczy",
+                "tryb powierzchni, Gry",
                 "surface mode, Gaming",
             ),
             (

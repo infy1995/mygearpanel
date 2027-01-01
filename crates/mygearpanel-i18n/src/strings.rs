@@ -565,8 +565,8 @@ pub struct Strings {
     /// Sentence about that row in the explanation of the sensitivity: "The bar is an
     /// estimate: pointer settings in Windows and games change the result."
     pub reach_help: &'static str,
-    /// Title of the group with the lift-off distance (LOD is the usual
-    /// abbreviation, kept in every language): "Lift-off distance (LOD)".
+    /// Name of the row with the lift-off distances (LOD is the usual
+    /// abbreviation, kept in every language): "Lift-off (LOD)".
     pub lift_off: &'static str,
     /// Explanation of the lift-off distance: "How high the mouse can be lifted
     /// before it stops tracking."
@@ -583,6 +583,8 @@ pub struct Strings {
     /// Title of the group with the surface modes of a mouse:
     /// "Surface".
     pub surface: &'static str,
+    /// Name of the row with the surface modes in that group: "Mode".
+    pub surface_mode: &'static str,
     /// A surface mode of a mouse: it decides itself:
     /// "Automatic".
     pub surface_auto: &'static str,
