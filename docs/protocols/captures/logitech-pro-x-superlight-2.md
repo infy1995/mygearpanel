@@ -213,6 +213,74 @@ Function 2 (onboard mode):
 < 11 01 0d 2a 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 ```
 
+Recorded 2026-12-30 with a USB recorder, receiver slot 1, in onboard mode. The requests
+are those of G HUB (software ID E). Function 0 (description of the memory), function 4
+(active profile) and function 11 (current DPI slot):
+
+```text
+> 10 01 0d 0e 00 00 00
+< 11 01 0d 0e 01 07 01 05 01 05 10 00 ff 0a 04 00 00 00 00 00
+> 10 01 0d 4e 00 00 00
+< 11 01 0d 4e 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> 10 01 0d be 00 00 00
+< 11 01 0d be 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Function 5 (read 16 bytes), the first and the last request for sector 1. G HUB asks for
+the offsets 0, 16, ... 224 and 239, each answered after 9 ms:
+
+```text
+> 11 01 0d 5e 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0d 5e 03 03 00 00 20 03 20 03 02 b0 04 b0 04 02 40 06
+> 11 01 0d 5e 00 01 00 ef 00 00 00 00 00 00 00 00 00 00 00 00
+< 11 01 0d 5e 00 00 03 00 00 00 00 00 1f 40 32 00 00 03 84 db
+```
+
+Sector 0 (directory), its first 20 bytes; the others are `ff` up to the checksum:
+
+```text
+00: 00 01 01 ff 00 02 00 ff 00 03 00 ff 00 04 00 ff
+10: 00 05 00 ff
+```
+
+Sector 1, a profile as from the factory, joined from the replies (255 bytes):
+
+```text
+00: 03 03 00 00 20 03 20 03 02 b0 04 b0 04 02 40 06
+10: 40 06 02 60 09 60 09 02 80 0c 80 0c 02 00 00 00
+20: 00 ff 00 ff ff ff ff ff ff ff ff ff 3c 00 2c 01
+30: 80 01 00 01 80 01 00 02 80 01 00 04 80 01 00 08
+40: 80 01 00 10 ff ff ff ff ff ff ff ff ff ff ff ff
+50: ff (up to cf)
+d0: 03 00 00 00 00 00 1f 40 00 00 00 03 00 00 00 00
+e0: 00 1f 40 00 00 00 03 00 00 00 00 00 1f 40 32 00
+f0: 00 03 00 00 00 00 00 1f 40 32 00 00 03 84 db
+```
+
+Sector 2, the test profile: G HUB wrote it with a different value in every option it
+offers, and read it back with function 5 before its next change. It has 2000 Hz over
+the air (the rate over the cable stayed at 1000 Hz), DPI slot 2 as the default, slot 3 at
+1600 x 1700 DPI with lift-off "medium", slot 4 at 2400 DPI with lift-off "high", slot 5
+off, BHOP 600 ms, and other actions for the last three buttons:
+
+```text
+00: 04 03 01 00 20 03 20 03 02 b0 04 b0 04 02 40 06
+10: a4 06 02 60 09 60 09 03 00 00 00 00 02 00 00 00
+20: 00 ff 00 ff ff 3c ff ff ff ff ff ff 3c 00 2c 01
+30: 80 01 00 01 80 01 00 02 90 0b 00 00 80 02 01 06
+40: 80 03 00 e9 ff ff ff ff ff ff ff ff ff ff ff ff
+50: ff (up to 6f)
+70: 90 05 00 00 00 01 00 00 90 0b 00 00 90 03 00 00
+80: 90 0a 00 00 ff ff ff ff ff ff ff ff ff ff ff ff
+90: ff (up to 9f)
+a0: 50 00 52 00 4f 00 46 00 49 00 4c 00 45 00 5f 00
+b0: 4e 00 41 00 4d 00 45 00 5f 00 44 00 45 00 46 00
+c0: 41 00 55 00 4c 00 54 00 00 00 00 00 00 00 00 00
+d0: 03 00 00 00 00 00 1f 40 00 00 00 03 00 00 00 00
+e0: 00 1f 40 00 00 00 03 00 00 00 00 00 1f 40 32 00
+f0: 00 03 00 00 00 00 00 1f 40 32 00 00 03 94 4d
+```
+
 ## Cable
 
 Recorded 2026-12-19, later the same day. Connection: USB cable,
