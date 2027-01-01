@@ -33,11 +33,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IDC_ARROW,
     IsWindow, IsWindowVisible, LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassExW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WM_APP, WM_DPICHANGED_AFTERPARENT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSEXW, WS_CHILD,
-    WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
+    SetWindowTextW, ShowWindow, WM_APP, WM_DPICHANGED_AFTERPARENT, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSEXW,
+    WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::layered::LayeredPainter;
 use crate::paint::{dips_to_pixels, dpi_scale, pixels_to_dips, window_dpi};
@@ -366,6 +366,8 @@ struct WidgetWindow {
     badge: BatteryBadge,
     /// DPI the window is drawn at.
     dpi: u32,
+    /// What a screen reader calls it, the text of the window: the hover text.
+    name: String,
     /// The hover text; `None` if the tooltip could not be made.
     tooltip: Option<Tooltip>,
 }
@@ -383,7 +385,7 @@ impl WidgetWindow {
                 // Explorer.
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
                 WIDGET_CLASS,
-                w!("MyGearPanel"),
+                PCWSTR::null(),
                 WS_CHILD | WS_CLIPSIBLINGS,
                 0,
                 0,
@@ -405,7 +407,7 @@ impl WidgetWindow {
         // SAFETY: the pointed-to view lives until the drop of `WidgetWindow`,
         // which clears the pointer before it frees the view.
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, address) };
-        Some(Self {
+        let mut window = Self {
             hwnd,
             view,
             place: None,
@@ -413,8 +415,11 @@ impl WidgetWindow {
             visible: false,
             badge: wanted.badge,
             dpi: 96,
+            name: String::new(),
             tooltip: Tooltip::new(hwnd, &wanted.tooltip),
-        })
+        };
+        window.set_name(&wanted.tooltip);
+        Some(window)
     }
 
     /// Whether the window is still there; Explorer may have destroyed it.
@@ -423,14 +428,25 @@ impl WidgetWindow {
         unsafe { IsWindow(Some(self.hwnd)) }.as_bool()
     }
 
-    /// Takes the badge to draw and the text shown on hover from now on.
+    /// Takes the badge to draw and the text shown on hover, which also names the
+    /// window, from now on.
     fn set_content(&mut self, badge: BatteryBadge, tooltip: &str) {
         if let Some(shown) = &mut self.tooltip {
             shown.set_text(tooltip);
         }
+        self.set_name(tooltip);
         if self.badge != badge {
             self.badge = badge;
             self.painted = false;
+        }
+    }
+
+    /// Names the window for a screen reader.
+    fn set_name(&mut self, name: &str) {
+        if name != self.name {
+            name.clone_into(&mut self.name);
+            // SAFETY: `hwnd` is our window; Windows copies the text.
+            let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(name)) };
         }
     }
 
@@ -981,9 +997,12 @@ fn window_rect(hwnd: HWND) -> Option<RECT> {
 
 #[cfg(test)]
 mod tests {
+    use mygearpanel_ui::Glyph;
     use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 
     use super::*;
+    use crate::window::hidden_window;
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT {
@@ -992,6 +1011,36 @@ mod tests {
             right,
             bottom,
         }
+    }
+
+    #[test]
+    fn widget_window_is_named_after_its_tooltip() {
+        // The real class needs the manifest of the app, which a test has not.
+        let hwnd = hidden_window();
+        let badge = BatteryBadge::new(Glyph::MOUSE, 85, false);
+        let mut window = WidgetWindow {
+            hwnd,
+            view: Box::into_raw(Box::new(WidgetView {
+                id: 1,
+                host: hwnd,
+                pressed: Cell::new(None),
+            })),
+            place: None,
+            painted: false,
+            visible: false,
+            badge,
+            dpi: 96,
+            name: String::new(),
+            tooltip: None,
+        };
+
+        window.set_content(badge, "Mouse: 84%");
+
+        let mut text = [0; 64];
+        // SAFETY: a window of this thread; the buffer is valid during the call.
+        let length = unsafe { GetWindowTextW(hwnd, &mut text) };
+        let text = String::from_utf16_lossy(&text[..usize::try_from(length).unwrap()]);
+        assert_eq!(text, "Mouse: 84%");
     }
 
     #[test]
