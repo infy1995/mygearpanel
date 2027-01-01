@@ -396,6 +396,10 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
 - Every `Draw` also says what it is (`Draw::tell`). `Program::describe` makes a
   flat description of the page from that, only when somebody asks, for a program
   that reads it to the user; `Program::act` uses a control of it by its id.
+- Such a program (a screen reader) asks the window with `WM_GETOBJECT`, and
+  `mygearpanel-win/src/told.rs` answers with a UI Automation provider of our own. Nothing
+  of it is made before the first question, and no function of UI Automation runs while
+  the state of the window is borrowed.
 - Blocking work never runs on the UI thread. `update` returns an `Effect`;
   the caller starts it on a worker thread, which reports back with a message
   through a `Proxy` (a channel plus a posted window message that wakes the

@@ -70,6 +70,7 @@ use crate::taskbar::{
     TaskbarWidgets, WM_APP_WIDGET, WidgetAction, is_taskbar_created, process_of, taskbar_created,
 };
 use crate::taskbar_watch::{Settling, TaskbarWatch, WM_APP_TASKBAR_CHANGED};
+use crate::told::{self, Told};
 use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
 use crate::user_input::is_num_lock_on;
 
@@ -772,6 +773,8 @@ struct WindowState<Model, Msg> {
     keys: KeyReader,
     /// While the page takes every key ([`Element::on_raw_key`]): the clock for them.
     raw_keys: Option<MessageClock>,
+    /// Since another program asked what the window shows.
+    told: Option<Told>,
 }
 
 impl<Model, Msg: Clone> WindowState<Model, Msg> {
@@ -806,6 +809,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             hint: None,
             keys: KeyReader::default(),
             raw_keys: None,
+            told: None,
         })
     }
 
@@ -1236,6 +1240,18 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             }
             _ => None,
         }
+    }
+
+    /// Returns whether the window can answer a program that asks what it shows, and prepares
+    /// that at the first question. A window that closes does not answer.
+    fn can_answer(&mut self, hwnd: HWND) -> bool {
+        if self.hooks.closed.get() {
+            return false;
+        }
+        if self.told.is_none() {
+            self.told = Told::new(hwnd).ok();
+        }
+        self.told.is_some()
     }
 
     /// Returns how many pixels one DIP of the content is.
@@ -1839,7 +1855,14 @@ extern "system" fn window_proc<Model: 'static, Msg: Clone + Send + 'static>(
         // default handling.
         match state.try_borrow_mut() {
             Ok(mut state) => {
-                if let Some(result) = state.handle(hwnd, msg, wparam, lparam) {
+                if told::is_question(msg, lparam) {
+                    let can_answer = state.can_answer(hwnd);
+                    // Windows may call the window again before it has the answer.
+                    drop(state);
+                    if can_answer {
+                        return told::answer(hwnd, wparam, lparam);
+                    }
+                } else if let Some(result) = state.handle(hwnd, msg, wparam, lparam) {
                     return result;
                 }
             }
@@ -1983,16 +2006,20 @@ mod tests {
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetPixel,
         GetUpdateRect, ReleaseDC, SelectObject, UpdateWindow,
     };
+    use windows::Win32::UI::Accessibility::UIA_WindowControlTypeId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_F4, VK_F10, VK_HOME, VK_LSHIFT, VK_MENU,
         VK_NUMLOCK, VK_RSHIFT, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WM_SYSCHAR,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SendMessageW, WM_GETOBJECT,
+        WM_SYSCHAR, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     use super::*;
+    use crate::told::tests::{Client, assert_asked_here, providers, pump_until};
+
+    type TestState = Box<RefCell<WindowState<(), u8>>>;
 
     #[test]
     fn window_before_its_first_frame_is_filled_with_the_background() {
@@ -2159,6 +2186,22 @@ mod tests {
     fn with_shown_window(
         test: impl FnOnce(HWND, &RefCell<WindowState<(), u8>>, &RefCell<Vec<u8>>),
     ) {
+        let (hwnd, state, told) = window_beside_the_screen();
+        show_as(hwnd, SW_SHOWNOACTIVATE);
+        send(hwnd, WM_PAINT);
+        assert!(state.borrow().painter.has_target());
+
+        test(hwnd, &state, &told);
+
+        // SAFETY: the state is not reached any more.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
+
+    /// Returns a window that is not shown yet and would be beside the screen, its state,
+    /// which must outlive it, and where its messages go (see [`with_shown_window`]).
+    fn window_beside_the_screen() -> (HWND, TestState, Rc<RefCell<Vec<u8>>>) {
         static CLASS: Once = Once::new();
         let class_name = w!("MyGearPanelTestWindow");
         CLASS.call_once(|| {
@@ -2176,7 +2219,7 @@ mod tests {
             CreateWindowExW(
                 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 class_name,
-                None,
+                w!("Test"),
                 WS_OVERLAPPEDWINDOW,
                 -5000,
                 0,
@@ -2196,16 +2239,7 @@ mod tests {
         let address = std::ptr::from_ref(&*state).expose_provenance();
         // SAFETY: `state` outlives the window.
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, address.cast_signed()) };
-        show_as(hwnd, SW_SHOWNOACTIVATE);
-        send(hwnd, WM_PAINT);
-        assert!(state.borrow().painter.has_target());
-
-        test(hwnd, &state, &told);
-
-        // SAFETY: the state is not reached any more.
-        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
-        // SAFETY: the window belongs to this thread.
-        unsafe { DestroyWindow(hwnd) }.unwrap();
+        (hwnd, state, told)
     }
 
     /// Shows `hwnd` as [`WindowState::show`] does, but not in front of the others.
@@ -2224,6 +2258,79 @@ mod tests {
     fn send(hwnd: HWND, msg: u32) {
         // SAFETY: the window belongs to this thread; `msg` has no arguments.
         unsafe { SendMessageW(hwnd, msg, None, None) };
+    }
+
+    #[test]
+    fn window_makes_nothing_for_other_programs_before_one_asks() {
+        let (hwnd, state, _) = window_beside_the_screen();
+        send(hwnd, WM_PAINT);
+        // OBJID_CLIENT: the older interface, which Windows answers itself.
+        // SAFETY: the window belongs to this thread; the message takes numbers.
+        unsafe { SendMessageW(hwnd, WM_GETOBJECT, None, Some(LPARAM(-4))) };
+
+        assert!(state.borrow().told.is_none());
+        assert_eq!(providers(), (0, 0));
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
+
+    #[test]
+    fn program_that_asks_finds_the_window_and_leaves_nothing_behind() {
+        let (hwnd, state, _) = window_beside_the_screen();
+        let client = Client::new(hwnd);
+
+        let heard = client.ask().unwrap();
+
+        let expected = (
+            "Test".to_owned(),
+            UIA_WindowControlTypeId,
+            "MyGearPanel".to_owned(),
+        );
+        assert_eq!(heard, expected);
+        assert_asked_here();
+        let _alone = client.leave();
+        pump_until(|| providers().1 == 0);
+        assert!(providers().0 > 0);
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+        drop(state);
+    }
+
+    #[test]
+    fn program_that_asks_about_a_window_that_is_gone_gets_an_error() {
+        let (hwnd, state, _) = window_beside_the_screen();
+        let client = Client::new(hwnd);
+        client.ask().unwrap();
+
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+        drop(state);
+
+        assert!(client.ask().is_err());
+        let _alone = client.leave();
+    }
+
+    #[test]
+    fn busy_window_answers_a_program_that_knows_it_and_no_new_one() {
+        let (hwnd, state, _) = window_beside_the_screen();
+        let client = Client::new(hwnd);
+        let busy = state.borrow_mut();
+        let (_, _, framework) = client.ask().unwrap();
+        assert_ne!(framework, "MyGearPanel");
+        assert_eq!(providers(), (0, 0));
+        drop(busy);
+        drop(client.leave());
+
+        let client = Client::new(hwnd);
+        client.ask().unwrap();
+        let busy = state.borrow_mut();
+        let (_, _, framework) = client.ask().unwrap();
+        assert_eq!(framework, "MyGearPanel");
+        drop(busy);
+        let _alone = client.leave();
+        // SAFETY: the window belongs to this thread.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+        drop(state);
     }
 
     #[test]
