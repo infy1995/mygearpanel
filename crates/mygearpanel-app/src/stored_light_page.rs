@@ -403,6 +403,25 @@ pub(crate) fn has_colors_in_view(light: Option<ShownLight>, asked: Option<Lights
     }
 }
 
+/// Returns the brightness of the stored light `shown` of the keyboard `key`, for the first row
+/// of its options.
+pub(crate) fn brightness_slider(
+    key: DeviceKey,
+    can_change: bool,
+    shown: ShownLight,
+) -> Element<Msg> {
+    brightness_element(short_percent_slider(
+        shown.percent(),
+        PercentSteps {
+            last: 100 / shown.effects.brightness_step.max(1),
+            zero_is_off: true,
+        },
+        can_change && !shown.asks_for_color() && !shown.is_unknown(),
+        HeldKey::MovesOnce,
+        move |percent| Msg::ChooseLight(key, shown.with_brightness(percent)),
+    ))
+}
+
 impl<'a> Page<'a> {
     /// Returns the colors of single keys if the page shows their controls: those the
     /// user asked for, else those of the stored effect, on or off.
@@ -597,7 +616,7 @@ impl<'a> Page<'a> {
         view: LightsView,
         help: Option<Element<Msg>>,
     ) -> Element<Msg> {
-        let brightness = shown.map(|shown| self.brightness(shown));
+        let brightness = shown.map(|shown| brightness_slider(self.key, self.can_change, shown));
         views_head(STORED_VIEWS, view, brightness, help, self.strings)
     }
 
@@ -675,7 +694,7 @@ impl<'a> Page<'a> {
             )
         } else {
             let title = Label::new(strings.effect).role(TextRole::SectionTitle);
-            let brightness = shown.map(|shown| self.brightness(shown));
+            let brightness = shown.map(|shown| brightness_slider(self.key, self.can_change, shown));
             let brightness = brightness.unwrap_or_else(Element::spacer);
             titled_row(vec![title.into(), brightness, help.into()])
         };
@@ -750,22 +769,6 @@ impl<'a> Page<'a> {
             strings,
         };
         effects_box.with(effects)
-    }
-
-    /// Returns the brightness of `shown` for the first row of the options.
-    fn brightness(self, shown: ShownLight) -> Element<Msg> {
-        // The page does not live as long as the control.
-        let key = self.key;
-        brightness_element(short_percent_slider(
-            shown.percent(),
-            PercentSteps {
-                last: 100 / self.effects.brightness_step.max(1),
-                zero_is_off: true,
-            },
-            self.can_change && !shown.asks_for_color() && !shown.is_unknown(),
-            HeldKey::MovesOnce,
-            move |percent| Msg::ChooseLight(key, shown.with_brightness(percent)),
-        ))
     }
 
     /// Returns the rows for how the effect moves.

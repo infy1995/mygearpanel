@@ -12,7 +12,7 @@ use mygearpanel_core::{
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
 use mygearpanel_ui::theme::{Glyph, TextRole};
-use mygearpanel_ui::widget::{self, Badge, Choices, Group, Label, Note, Switch};
+use mygearpanel_ui::widget::{self, Badge, Choices, Group, Label, Note, Shape, Switch};
 
 use crate::app::{DeviceTab, HelpTopic, Model, Msg, asked_of_headset};
 use crate::device_page::TabContent;
@@ -110,19 +110,10 @@ pub(crate) fn is_mic_muted(view: &DeviceView) -> bool {
 /// stands between its cups.
 pub(crate) fn drawing(model: &Model, view: &DeviceView) -> Drawing {
     let strings = model.strings();
-    let supports = |kind| view.supported.contains(&SettingKind::Headset(kind));
     let settings = shown_settings(view, &asked_of_headset(model, view.key));
     let rows = rows(view, &settings, strings);
-    let has_microphone =
-        supports(HeadsetSettingKind::MicMuted) || supports(HeadsetSettingKind::MicSensitivity);
-    let is_muted = is_mic_muted(view);
-    let parts = HeadsetShapes {
-        microphone: has_microphone.then_some(is_muted),
-        wheel: supports(HeadsetSettingKind::Wheel),
-        button: supports(HeadsetSettingKind::Button),
-        cups: rows.first().map(|row| row.part),
-    };
-    let sign = is_muted.then_some(PartNote {
+    let cups = rows.first().map(|row| row.part);
+    let sign = is_mic_muted(view).then_some(PartNote {
         part: headset::MICROPHONE,
         tab: DeviceTab::Microphone,
         note: Note::Sign {
@@ -131,7 +122,21 @@ pub(crate) fn drawing(model: &Model, view: &DeviceView) -> Drawing {
         },
     });
     let notes = rows.into_iter().chain(sign).collect();
-    headset::SHEET.drawing(view, drawings::headset(parts), notes)
+    headset::SHEET.drawing(view, shapes(view, cups), notes)
+}
+
+/// Returns the shapes of the headset `view` without texts, the plates of its cups a part of
+/// `cups`.
+pub(crate) fn shapes(view: &DeviceView, cups: Option<usize>) -> Vec<Shape> {
+    let supports = |kind| view.supported.contains(&SettingKind::Headset(kind));
+    let has_microphone =
+        supports(HeadsetSettingKind::MicMuted) || supports(HeadsetSettingKind::MicSensitivity);
+    drawings::headset(HeadsetShapes {
+        microphone: has_microphone.then_some(is_mic_muted(view)),
+        wheel: supports(HeadsetSettingKind::Wheel),
+        button: supports(HeadsetSettingKind::Button),
+        cups,
+    })
 }
 
 /// Returns the rows between the cups of the headset `view`, at most four, for those of
@@ -349,7 +354,7 @@ pub(crate) fn device_groups(
 }
 
 /// What the groups of a headset need.
-struct Page<'a> {
+pub(crate) struct Page<'a> {
     key: DeviceKey,
     enabled: bool,
     is_mic_muted: bool,
@@ -362,7 +367,8 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    fn new(
+    /// Creates the options of the headset `view`, showing `settings`.
+    pub fn new(
         view: &'a DeviceView,
         settings: Vec<HeadsetSetting>,
         help: Option<HelpTopic>,
@@ -449,17 +455,26 @@ impl<'a> Page<'a> {
         }
     }
 
-    fn noise_cancellation(&self) -> Option<Element<Msg>> {
-        let strings = self.strings;
+    /// Returns the switch of noise cancellation, if the headset told its state.
+    pub fn noise_cancellation_switch(&self) -> Option<Switch<Msg>> {
         let on = self.find(|setting| match setting {
             HeadsetSetting::NoiseCancellation(on) => Some(on),
             _ => None,
         })?;
-        let mut group = Group::new().switch(self.switch(
-            strings.noise_cancellation,
+        Some(self.switch(
+            self.strings.noise_cancellation,
             on,
             HeadsetSetting::NoiseCancellation,
-        ));
+        ))
+    }
+
+    fn noise_cancellation(&self) -> Option<Element<Msg>> {
+        let strings = self.strings;
+        let switch = self.noise_cancellation_switch()?;
+        let on = self
+            .settings
+            .contains(&HeadsetSetting::NoiseCancellation(true));
+        let mut group = Group::new().switch(switch);
         if let Some(balance) = self.find(|setting| match setting {
             HeadsetSetting::NoiseCancellationBalance(level) => Some(level),
             _ => None,
@@ -803,20 +818,22 @@ impl<'a> Page<'a> {
         found.then(|| group.into())
     }
 
-    fn volume_limiter(&self) -> Option<Element<Msg>> {
+    /// Returns the switch of the volume limiter, if the headset told its state.
+    pub fn volume_limiter_switch(&self) -> Option<Switch<Msg>> {
         let on = self.find(|setting| match setting {
             HeadsetSetting::VolumeLimiter(on) => Some(on),
             _ => None,
         })?;
-        Some(
-            Group::new()
-                .switch(self.switch(
-                    self.strings.volume_limiter,
-                    on,
-                    HeadsetSetting::VolumeLimiter,
-                ))
-                .into(),
-        )
+        Some(self.switch(
+            self.strings.volume_limiter,
+            on,
+            HeadsetSetting::VolumeLimiter,
+        ))
+    }
+
+    fn volume_limiter(&self) -> Option<Element<Msg>> {
+        let switch = self.volume_limiter_switch()?;
+        Some(Group::new().switch(switch).into())
     }
 
     fn mute_led(&self) -> Option<Element<Msg>> {
@@ -964,5 +981,35 @@ pub(crate) const fn failure_name(kind: HeadsetSettingKind, strings: &Strings) ->
         Kind::MuteLedBrightness => strings.setting_mute_led,
         Kind::BluetoothOnPowerUp => strings.setting_bluetooth_on_power_up,
         Kind::BluetoothCallAttenuation => strings.setting_bluetooth_call_attenuation,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mygearpanel_i18n::Language;
+
+    use super::*;
+    use crate::sample::{SampleState, devices_in};
+
+    #[test]
+    fn a_headset_has_the_switches_of_what_it_told() {
+        let view = devices_in(SampleState::Headset).remove(0);
+        let cancellation = HeadsetSetting::NoiseCancellation(true);
+        let limiter = HeadsetSetting::VolumeLimiter(true);
+
+        for (settings, expected) in [
+            (vec![cancellation, limiter], (true, true)),
+            (vec![limiter], (false, true)),
+            (Vec::new(), (false, false)),
+        ] {
+            let page = Page::new(&view, settings, None, Language::English.strings());
+
+            let switches = (
+                page.noise_cancellation_switch().is_some(),
+                page.volume_limiter_switch().is_some(),
+            );
+
+            assert_eq!(switches, expected);
+        }
     }
 }
