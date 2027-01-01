@@ -108,6 +108,16 @@ impl AskSchedule {
     };
 }
 
+/// The settings that a device uses on its own, from its memory ([`Device::own_settings`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnSettings {
+    /// The settings. One with a value per connection comes with the connection.
+    pub settings: Vec<(Setting, Option<Connection>)>,
+    /// Whether buttons do something else than from the factory, which is not among the
+    /// settings.
+    pub left_out_buttons: bool,
+}
+
 /// How a change in a table that a keyboard stores ended, when the keyboard answered:
 /// one of its [pairs of keys](KeyPairs) or [what a key does](StoredKeys).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -202,6 +212,17 @@ pub trait Device {
     /// Returns a transport/protocol error if talking to the device fails.
     fn firmware(&mut self) -> Result<Vec<FirmwareVersion>> {
         Ok(Vec::new())
+    }
+
+    /// Reads the settings that the device uses on its own, before the computer controls it
+    /// for the first time ([`Self::take_control`]). Nothing is changed. There are none if the
+    /// computer controls it already or the device cannot tell, which is the default.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport/protocol error if talking to the device fails.
+    fn own_settings(&mut self) -> Result<OwnSettings> {
+        Ok(OwnSettings::default())
     }
 
     /// Makes the device take its settings from the computer, before saved

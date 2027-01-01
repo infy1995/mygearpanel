@@ -642,7 +642,7 @@ known yet).
 | `0x0A` | `0x8090` | Mode status [S12] | | 3 | used (surface mode, LIGHTFORCE) |
 | `0x0B` | `0x80E0` | Bunny hopping [S2] | | 0 | used (set only) |
 | `0x0C` | `0x8061` | Extended adjustable report rate [S2] | | 0 | used |
-| `0x0D` | `0x8100` | Onboard profiles [S12] | | 0 | used (mode only) |
+| `0x0D` | `0x8100` | Onboard profiles [S12] | | 0 | used (mode; profile read once) |
 | `0x0E` | `0x8110` | Mouse button filter [S12] ("mouse button spy" [S2]) | | 0 | not planned (buttons) |
 | `0x0F` | `0x1500` | Force pairing [S2] | | 0 | internal |
 | `0x10` | `0x1801` | unknown | H I b4 | 0 | internal |
@@ -699,13 +699,22 @@ the Battery tab shows only what it measured itself.
   switch comes right before a value is sent, and the app also makes it when it
   finds the mouse or the mouse reconnects. On exit MyGearPanel leaves
   the mouse in host mode (owner's decision).
-- **First run on a mouse in onboard mode.** With no saved settings MyGearPanel
-  reads the mouse's current values and saves them, but it switches
-  to host mode first, so it reads them after the switch.
-  Whether getDpi and getRate give the active onboard profile's values or
-  the host-mode values is not known, so the first saved values may differ
-  from what the mouse used in onboard mode. Reading them before the switch
-  would not settle that either, so the driver does not try.
+- **First run on a mouse in onboard mode.** When no setting of the mouse is saved,
+  MyGearPanel reads what the mouse uses in onboard mode and saves it **before** the first
+  switch to host mode, so that the mouse feels the same. It sends functions 2, 0, 4 and 11
+  of 0x8100 and reads the sector of the active profile with function 5 (20 requests). In
+  host mode it stops after function 2: what the mouse uses then is what getDpi and getRate
+  tell.
+  - Taken over: DPI and lift-off of the slot in use, the report rate over the air and the
+    BHOP time. A value without a known meaning, or one that the mouse does not offer, is
+    left out alone. If the slot is off or does not exist, getDpi tells the DPI, still before
+    the switch. The rate over the cable is left out, because its byte is not confirmed.
+  - Buttons are not taken over; the driver only tells that some are not the factory ones.
+  - The profile counts only with format 7, 255 bytes, an active profile from 1 to the number
+    of profiles and a right checksum. A wrong checksum is read once more. Otherwise the
+    values come from getDpi and getRate, still before the switch. Whether those tell the
+    values of the profile is not known.
+  - If the mouse does not answer, nothing is taken over.
 
 - **Finding the mice (discovery).** Every Logitech HID interface with an
   `FF00` usage `0x0002` collection is probed, known model or not. A ping
@@ -738,7 +747,8 @@ the Battery tab shows only what it measured itself.
   app start, up to 1.8 s for a change [S9], over the receiver; the next request is
   answered within about 10 ms). That connect fails
   with a timeout; the app tries again. The requests of a change, of the
-  switch to host mode and for the firmware version of the mouse wait up to 2.5 s.
+  switch to host mode, for the firmware version of the mouse and for its own settings
+  (see "First run") wait up to 2.5 s.
 - **Mouse asleep at discovery.** A paired mouse whose connect fails with
   the HID++ 1.0 error `0x08` "unknown device" (asleep, off, on the cable)
   is returned as a waiting device: it keeps the receiver open, sends

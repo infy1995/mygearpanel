@@ -7,27 +7,30 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Battery, Capabilities, Connection, Device, DeviceEvent, DeviceInfo, DeviceParts, Dpi, DpiRange,
-    Error, FirmwarePart, FirmwareVersion, LiftOff, PollingRate, Result, ScrollGuard, Setting,
-    SettingKind, Transport, WaitHandle,
+    Error, FirmwarePart, FirmwareVersion, LiftOff, OwnSettings, PollingRate, Result, ScrollGuard,
+    Setting, SettingKind, Transport, WaitHandle,
 };
 
 use crate::models::{LIGHTSPEED_RECEIVER, MODELS, Model, VENDOR_ID};
 use crate::protocol::{
     ADJUSTABLE_DPI_EXT, BUNNY_HOPPING, DEVICE_INFORMATION, DEVICE_NAME, INVALID_SUB_ID,
-    MODE_STATUS, ModeStatus, Notification, ONBOARD_PROFILES, OnboardMode, REPORT_RATE_EXT,
-    ReceiverFirmware, Request, Response, UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_battery,
-    decode_dpi, decode_dpi_ranges, decode_firmware, decode_get_feature, decode_lift_off,
+    MODE_STATUS, ModeStatus, Notification, ONBOARD_PROFILES, OnboardMode, PROFILE_FORMAT,
+    REPORT_RATE_EXT, ReceiverFirmware, Request, Response, SECTOR_LEN, StoredProfile,
+    UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_active_profile, decode_battery, decode_dpi,
+    decode_dpi_ranges, decode_dpi_slot, decode_firmware, decode_get_feature, decode_lift_off,
     decode_mode_config, decode_mode_status, decode_name, decode_name_length, decode_notification,
-    decode_onboard_mode, decode_rate, decode_rate_list, decode_receiver_firmware, decode_response,
-    decode_sensor_capabilities, dpi_list_page_data, encode_get_dpi, encode_get_dpi_list,
-    encode_get_feature, encode_get_firmware, encode_get_rate, encode_get_sensor_capabilities,
-    encode_receiver_firmware, encode_request, encode_scroll_guard, encode_set_dpi,
-    encode_set_lift_off, encode_set_mode_status, encode_set_onboard_mode, encode_set_rate,
-    firmware_text, is_invalid_argument, is_register_reply_to, is_reply_to, name_part, raw_lift_off,
+    decode_onboard_mode, decode_profile, decode_profile_memory, decode_rate, decode_rate_list,
+    decode_receiver_firmware, decode_response, decode_sensor_capabilities, dpi_list_page_data,
+    encode_get_dpi, encode_get_dpi_list, encode_get_feature, encode_get_firmware, encode_get_rate,
+    encode_get_sensor_capabilities, encode_read_sector, encode_receiver_firmware, encode_request,
+    encode_scroll_guard, encode_set_dpi, encode_set_lift_off, encode_set_mode_status,
+    encode_set_onboard_mode, encode_set_rate, firmware_text, is_busy, is_invalid_argument,
+    is_register_reply_to, is_reply_to, is_sector_whole, name_part, raw_lift_off,
 };
 
 /// Software IDs of MyGearPanel's requests, used in turn; replies echo them, so
@@ -41,6 +44,8 @@ pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long each request waits that may be the first after a rest: the answer to it took
 /// up to 1.8 s (logitech.md, "Slow first reply"). A mouse that is asleep fails at once.
 const RESTED_TIMEOUT: Duration = Duration::from_millis(2500);
+/// How long a mouse that is busy is left alone before it is asked once more.
+const BUSY_PAUSE: Duration = Duration::from_millis(50);
 /// Times a register of the receiver is asked for before an error counts as its answer
 /// (logitech.md, "Decisions").
 pub(crate) const REGISTER_ATTEMPTS: usize = 2;
@@ -85,10 +90,22 @@ const MAX_FIRMWARE_ENTITIES: u8 = 4;
 const NAME_GET_COUNT: u8 = 0;
 /// 0x0005 getDeviceName: up to 16 name bytes from an offset.
 const NAME_GET: u8 = 1;
+/// 0x8100 function 0: what the memory for profiles is like.
+const ONBOARD_GET_MEMORY: u8 = 0;
 /// 0x8100 setOnboardMode, the only write MyGearPanel sends to this feature.
 const ONBOARD_SET_MODE: u8 = 1;
 /// 0x8100 getOnboardMode.
 const ONBOARD_GET_MODE: u8 = 2;
+/// 0x8100 function 4: the sector of the active profile.
+const ONBOARD_GET_PROFILE: u8 = 4;
+/// 0x8100 function 5: 16 bytes of a sector.
+const ONBOARD_READ_SECTOR: u8 = 5;
+/// 0x8100 function 11: the DPI slot in use.
+const ONBOARD_GET_DPI_SLOT: u8 = 11;
+/// Offset of the last read of a sector, which ends with it; the one before overlaps it.
+const LAST_SECTOR_OFFSET: u16 = 239;
+/// Times a sector is read before a wrong checksum counts.
+const SECTOR_ATTEMPTS: usize = 2;
 /// 0x8090 getModeStatus.
 const MODE_GET: u8 = 0;
 /// 0x8090 setModeStatus.
@@ -111,8 +128,8 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(2);
 ///
 /// Created by [`LogitechMouse::connect`], which reads everything the driver
 /// needs from the mouse. Every request waits up to one second for its reply,
-/// 2.5 seconds within a change and for the version of its firmware, and skips
-/// reports that are not that reply; events seen meanwhile are kept for
+/// 2.5 seconds within a change, for the version of its firmware and for its own
+/// settings, and skips reports that are not that reply; events seen meanwhile are kept for
 /// [`Device::poll_event`].
 #[derive(Debug)]
 pub struct LogitechMouse<T: Transport> {
@@ -120,6 +137,8 @@ pub struct LogitechMouse<T: Transport> {
     device_index: u8,
     /// How long a request waits for its reply now.
     timeout: Duration,
+    /// After how long a request that the mouse was too busy for is sent once more, if at all.
+    busy_pause: Option<Duration>,
     connection: Connection,
     /// Whether the mouse is behind a receiver whose firmware version is known to be right.
     has_known_receiver: bool,
@@ -162,6 +181,7 @@ impl<T: Transport> LogitechMouse<T> {
             transport,
             device_index,
             timeout: REQUEST_TIMEOUT,
+            busy_pause: None,
             connection,
             has_known_receiver: false,
             short_name: model.short_name,
@@ -298,16 +318,22 @@ impl<T: Transport> LogitechMouse<T> {
         Ok(decode_get_feature(&reply.params))
     }
 
-    /// Switches to host mode if the mouse uses its onboard profiles.
-    ///
-    /// Host mode is a single flag; the profile memory is never touched
-    /// (logitech.md, "Decisions").
-    fn ensure_host_mode(&mut self) -> Result<()> {
+    /// Returns the index of the onboard profiles if the mouse works from them now.
+    fn onboard_in_use(&mut self) -> Result<Option<u8>> {
         let Some(onboard) = self.features.onboard else {
-            return Ok(());
+            return Ok(None);
         };
         let reply = self.request(onboard, ONBOARD_GET_MODE, &[])?;
-        if decode_onboard_mode(&reply.params)? == OnboardMode::Onboard {
+        let mode = decode_onboard_mode(&reply.params)?;
+        Ok((mode == OnboardMode::Onboard).then_some(onboard))
+    }
+
+    /// Switches to host mode if the mouse uses its onboard profiles.
+    ///
+    /// Host mode is a single flag; the profile memory is never written
+    /// (logitech.md, "Decisions").
+    fn ensure_host_mode(&mut self) -> Result<()> {
+        if let Some(onboard) = self.onboard_in_use()? {
             self.request(
                 onboard,
                 ONBOARD_SET_MODE,
@@ -315,6 +341,138 @@ impl<T: Transport> LogitechMouse<T> {
             )?;
         }
         Ok(())
+    }
+
+    /// Reads what the mouse uses in onboard mode: from its memory, or from the getters if
+    /// the profile there cannot be used.
+    fn read_own_settings(&mut self) -> Result<OwnSettings> {
+        let Some(onboard) = self.onboard_in_use()? else {
+            return Ok(OwnSettings::default());
+        };
+        match self.read_stored_profile(onboard) {
+            Ok(profile) => {
+                let left_out = if profile.has_factory_buttons {
+                    ""
+                } else {
+                    "; left out: buttons"
+                };
+                self.inbox.notes.push(format!(
+                    "stored profile: format {PROFILE_FORMAT}, {SECTOR_LEN} bytes, checksum right{left_out}"
+                ));
+                let mut own = self.own_settings_of(&profile);
+                // After the switch to host mode the getters may tell other values.
+                let mut missing = vec![SettingKind::Dpi, SettingKind::DpiXy, SettingKind::LiftOff];
+                missing.retain(|kind| own.settings.iter().all(|(own, _)| own.kind() != *kind));
+                own.settings.extend(self.ask_for(&missing)?);
+                Ok(own)
+            }
+            Err(Error::Protocol { message }) => {
+                let note = format!("stored profile: not used: {message}");
+                self.inbox.notes.push(note);
+                let settings = self.ask_for(&[
+                    SettingKind::Dpi,
+                    SettingKind::DpiXy,
+                    SettingKind::LiftOff,
+                    SettingKind::PollingRate,
+                ])?;
+                Ok(OwnSettings {
+                    settings,
+                    left_out_buttons: false,
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Reads the active profile, with the DPI slot in use. A profile that cannot be used is
+    /// an [`Error::Protocol`].
+    fn read_stored_profile(&mut self, onboard: u8) -> Result<StoredProfile> {
+        let reply = self.request(onboard, ONBOARD_GET_MEMORY, &[])?;
+        let memory = decode_profile_memory(&reply.params)?;
+        if !memory.is_known() {
+            return Err(Error::Protocol {
+                message: format!(
+                    "format {} with {} bytes is not known",
+                    memory.format, memory.sector_size
+                ),
+            });
+        }
+        let reply = self.request(onboard, ONBOARD_GET_PROFILE, &[])?;
+        let active = decode_active_profile(&reply.params)?;
+        if !(1..=u16::from(memory.profiles)).contains(&active) {
+            return Err(Error::Protocol {
+                message: format!("sector 0x{active:04x} is no profile of the user"),
+            });
+        }
+        let reply = self.request(onboard, ONBOARD_GET_DPI_SLOT, &[])?;
+        let slot = decode_dpi_slot(&reply.params)?;
+        for _ in 0..SECTOR_ATTEMPTS {
+            let sector = self.read_sector(onboard, active)?;
+            if is_sector_whole(&sector) {
+                return decode_profile(&sector, slot);
+            }
+        }
+        Err(Error::Protocol {
+            message: format!("checksum wrong {SECTOR_ATTEMPTS} times"),
+        })
+    }
+
+    /// Reads one sector. A reply does not tell its offset, so the caller checks the checksum.
+    fn read_sector(&mut self, onboard: u8, sector: u16) -> Result<[u8; SECTOR_LEN]> {
+        let mut bytes = [0; SECTOR_LEN];
+        let offsets = (0..LAST_SECTOR_OFFSET).step_by(16);
+        for offset in offsets.chain([LAST_SECTOR_OFFSET]) {
+            let request = encode_read_sector(sector, offset);
+            let part = self.request(onboard, ONBOARD_READ_SECTOR, &request)?.params;
+            let start = usize::from(offset);
+            bytes[start..start + part.len()].copy_from_slice(&part);
+        }
+        Ok(bytes)
+    }
+
+    /// Returns the settings of a stored profile that the mouse takes from the computer too.
+    fn own_settings_of(&self, profile: &StoredProfile) -> OwnSettings {
+        let dpi = profile
+            .dpi
+            .filter(|&(x, y)| self.check_dpi(SettingKind::DpiXy, &[x, y]).is_ok());
+        // The list of rates is that of the connection in use.
+        let rate = profile.wireless_rate.filter(|rate| {
+            self.connection == Connection::Wired || self.capabilities.polling_rates.contains(rate)
+        });
+        let settings = [
+            dpi.map(|(x, _)| (Setting::Dpi(x), None)),
+            dpi.map(|(x, y)| (Setting::DpiXy { x, y }, None)),
+            profile.lift_off.map(|own| (Setting::LiftOff(own), None)),
+            profile
+                .scroll_guard
+                .map(|own| (Setting::ScrollGuard(own), None)),
+            rate.map(|rate| (Setting::PollingRate(rate), Some(Connection::Wireless))),
+        ];
+        OwnSettings {
+            settings: settings
+                .into_iter()
+                .flatten()
+                .filter(|(setting, _)| self.supported.contains(&setting.kind()))
+                .collect(),
+            left_out_buttons: !profile.has_factory_buttons,
+        }
+    }
+
+    /// Asks for the supported ones of `kinds`; one that the mouse refuses is left out.
+    fn ask_for(&mut self, kinds: &[SettingKind]) -> Result<Vec<(Setting, Option<Connection>)>> {
+        let mut settings = Vec::new();
+        for &kind in kinds {
+            if !self.supported.contains(&kind) {
+                continue;
+            }
+            let connection = (kind == SettingKind::PollingRate).then_some(self.connection);
+            match self.read(kind) {
+                Ok(setting) => settings.extend(setting.map(|setting| (setting, connection))),
+                Err(Error::Protocol { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(settings)
     }
 
     fn read_capabilities(&mut self) -> Result<()> {
@@ -626,7 +784,14 @@ impl<T: Transport> LogitechMouse<T> {
 
     /// Sends one request and waits for its reply.
     fn request(&mut self, feature_index: u8, function: u8, params: &[u8]) -> Result<Response> {
-        decode_response(&self.ask(feature_index, function, params)?)
+        let mut answer = self.ask(feature_index, function, params)?;
+        if let Some(pause) = self.busy_pause
+            && is_busy(&answer)
+        {
+            thread::sleep(pause);
+            answer = self.ask(feature_index, function, params)?;
+        }
+        decode_response(&answer)
     }
 
     /// Sends one request and waits for its answer, a reply or an error reply, still to be
@@ -831,6 +996,15 @@ impl<T: Transport> Device for LogitechMouse<T> {
             .into_iter()
             .filter_map(|(part, version)| version.map(|version| FirmwareVersion { part, version }));
         Ok(known.collect())
+    }
+
+    /// Reads the active profile from the memory of the mouse; in host mode there is nothing
+    /// to read. They are read only once, so a mouse that is busy is asked again.
+    fn own_settings(&mut self) -> Result<OwnSettings> {
+        self.busy_pause = Some(BUSY_PAUSE);
+        let own = self.with_time_to_wake(Self::read_own_settings);
+        self.busy_pause = None;
+        own
     }
 
     fn take_control(&mut self) -> Result<()> {

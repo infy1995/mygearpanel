@@ -3,6 +3,8 @@
 //! Pure functions, no I/O. The byte layouts and their sources are in
 //! `docs/protocols/logitech.md`.
 
+use std::ops::Range;
+
 use mygearpanel_core::{
     Battery, Connection, Dpi, DpiRange, DpiSegment, Error, LiftOff, PollingRate, Result,
     ScrollGuard, SurfaceMode, SwitchMode,
@@ -22,7 +24,7 @@ pub const UNIFIED_BATTERY: u16 = 0x1004;
 pub const DEVICE_INFORMATION: u16 = 0x0003;
 /// Feature ID of the device name and type.
 pub const DEVICE_NAME: u16 = 0x0005;
-/// Feature ID of onboard profiles (MyGearPanel only reads and sets the mode).
+/// Feature ID of onboard profiles (MyGearPanel never writes a profile).
 pub const ONBOARD_PROFILES: u16 = 0x8100;
 /// Feature ID of the mode status: surface mode and LIGHTFORCE.
 pub const MODE_STATUS: u16 = 0x8090;
@@ -72,6 +74,8 @@ const PARAMS_LEN: usize = 16;
 const ERROR_2_0: u8 = 0xFF;
 /// HID++ 2.0 error code "invalid argument".
 const ERROR_2_0_INVALID_ARGUMENT: u8 = 0x02;
+/// HID++ 2.0 error code "busy".
+const ERROR_2_0_BUSY: u8 = 0x08;
 /// Sub-ID that marks a HID++ 1.0 error reply.
 const ERROR_1_0: u8 = 0x8F;
 /// HID++ 1.0 error code "unknown device": the slot is empty or the mouse sleeps.
@@ -182,6 +186,12 @@ pub fn decode_response(report: &[u8]) -> Result<Response> {
 // [2] 0xFF (2.0 error)  [5] error code
 pub(crate) fn is_invalid_argument(answer: &[u8]) -> bool {
     answer.get(2) == Some(&ERROR_2_0) && answer.get(5) == Some(&ERROR_2_0_INVALID_ARGUMENT)
+}
+
+/// Tells whether an answer is the HID++ 2.0 error "busy".
+// [2] 0xFF (2.0 error)  [5] error code
+pub(crate) fn is_busy(answer: &[u8]) -> bool {
+    answer.get(2) == Some(&ERROR_2_0) && answer.get(5) == Some(&ERROR_2_0_BUSY)
 }
 
 /// Tells whether a report answers a request.
@@ -533,12 +543,7 @@ pub fn raw_lift_off(params: &[u8]) -> Result<u8> {
 /// or above 3 (the mouse itself refuses 0, see logitech.md).
 // [9] lift-off distance (1 = low, 2 = medium, 3 = high); layout of getDpi
 pub fn decode_lift_off(params: &[u8]) -> Result<LiftOff> {
-    match raw_lift_off(params)? {
-        LIFT_OFF_LOW => Ok(LiftOff::Low),
-        LIFT_OFF_MEDIUM => Ok(LiftOff::Medium),
-        LIFT_OFF_HIGH => Ok(LiftOff::High),
-        other => Err(protocol_error(format!("unknown lift-off distance {other}"))),
-    }
+    lift_off_from_wire(raw_lift_off(params)?)
 }
 
 /// Builds the parameters of the setDpi request that changes the lift-off.
@@ -736,6 +741,149 @@ pub fn encode_set_onboard_mode(mode: OnboardMode) -> [u8; 1] {
         OnboardMode::Onboard => [ONBOARD_MODE_ONBOARD],
         OnboardMode::Host => [ONBOARD_MODE_HOST],
     }
+}
+
+/// What a mouse tells about the memory for its profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileMemory {
+    /// Number of the format the profiles are stored in.
+    pub format: u8,
+    /// How many profiles fit; they are in the sectors from 1 on.
+    pub profiles: u8,
+    /// Size of one sector in bytes.
+    pub sector_size: u16,
+}
+
+impl ProfileMemory {
+    /// Returns whether [`decode_profile`] knows the layout of these profiles.
+    #[must_use]
+    pub fn is_known(&self) -> bool {
+        self.format == PROFILE_FORMAT && usize::from(self.sector_size) == SECTOR_LEN
+    }
+}
+
+/// The settings of a profile in the memory of the mouse. One that is `None` holds a value
+/// with no known meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredProfile {
+    /// The report rate over the air. The one over the cable is not known for sure.
+    pub wireless_rate: Option<PollingRate>,
+    /// X and Y DPI of the asked slot.
+    pub dpi: Option<(Dpi, Dpi)>,
+    /// The lift-off distance of the asked slot.
+    pub lift_off: Option<LiftOff>,
+    /// The filter for a single scroll step.
+    pub scroll_guard: Option<ScrollGuard>,
+    /// Whether every button does what it does from the factory.
+    pub has_factory_buttons: bool,
+}
+
+/// The one format of profiles whose layout is known.
+pub const PROFILE_FORMAT: u8 = 7;
+/// Size of a sector with a profile of that format.
+pub const SECTOR_LEN: usize = 255;
+/// Where the DPI slots of a profile are.
+const PROFILE_DPI_SLOTS: Range<usize> = 0x04..0x1D;
+/// Where the scroll filter of a profile is.
+const PROFILE_SCROLL_GUARD: usize = 0x25;
+/// The scroll filter of a profile that has it off.
+const PROFILE_SCROLL_GUARD_OFF: u8 = 0xFF;
+/// Where the buttons of a profile are.
+const PROFILE_BUTTONS: Range<usize> = 0x30..0x44;
+/// The buttons from the factory: left, right, middle, back and forward.
+const FACTORY_BUTTONS: [[u8; 4]; 5] = [
+    [0x80, 0x01, 0x00, 0x01],
+    [0x80, 0x01, 0x00, 0x02],
+    [0x80, 0x01, 0x00, 0x04],
+    [0x80, 0x01, 0x00, 0x08],
+    [0x80, 0x01, 0x00, 0x10],
+];
+
+/// Reads what the memory for profiles is like out of the reply to function 0 of 0x8100.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short.
+// [1] profile format  [3] number of profiles  [7..9] sector size (big endian)
+pub fn decode_profile_memory(params: &[u8]) -> Result<ProfileMemory> {
+    let params = require(params, 9, "profile memory reply")?;
+    Ok(ProfileMemory {
+        format: params[1],
+        profiles: params[3],
+        sector_size: u16::from_be_bytes([params[7], params[8]]),
+    })
+}
+
+/// Reads the sector of the active profile out of the reply to function 4 of 0x8100; it is
+/// 0 in host mode.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is too short.
+// [0..2] sector (big endian)
+pub fn decode_active_profile(params: &[u8]) -> Result<u16> {
+    let params = require(params, 2, "active profile reply")?;
+    Ok(u16::from_be_bytes([params[0], params[1]]))
+}
+
+/// Reads the DPI slot in use, counted from 0, out of the reply to function 11 of 0x8100.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the reply is empty.
+// [0] slot
+pub fn decode_dpi_slot(params: &[u8]) -> Result<u8> {
+    Ok(require(params, 1, "DPI slot reply")?[0])
+}
+
+/// Builds the parameters that read 16 bytes of the profile memory (function 5 of 0x8100).
+#[must_use]
+// [0..2] sector (big endian)  [2..4] offset (big endian)
+pub fn encode_read_sector(sector: u16, offset: u16) -> [u8; 4] {
+    let [sector_high, sector_low] = sector.to_be_bytes();
+    let [offset_high, offset_low] = offset.to_be_bytes();
+    [sector_high, sector_low, offset_high, offset_low]
+}
+
+/// Returns whether the checksum of a sector is right, so that its parts belong together.
+#[must_use]
+// [..len - 2] data  [len - 2..] CRC-CCITT of the data (start 0xFFFF, big endian)
+pub fn is_sector_whole(sector: &[u8]) -> bool {
+    sector
+        .split_last_chunk()
+        .is_some_and(|(data, stored)| crc_ccitt(data) == u16::from_be_bytes(*stored))
+}
+
+/// Reads the settings out of a profile of format 7, with the DPI of `slot`, counted from 0.
+///
+/// A slot that is off or does not exist has no DPI and no lift-off distance.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the sector is too short.
+// [0x00] wireless rate index  [0x04..0x1d] 5 DPI slots  [0x25] scroll filter in units of
+// 10 ms, 0xff = off  [0x30..0x44] 5 buttons of 4 bytes
+// DPI slot: [0..2] X (little endian)  [2..4] Y (little endian)  [4] lift-off distance
+pub fn decode_profile(sector: &[u8], slot: u8) -> Result<StoredProfile> {
+    let sector = require(sector, SECTOR_LEN, "stored profile")?;
+    let (slots, _) = sector[PROFILE_DPI_SLOTS].as_chunks();
+    let slot = slots.get(usize::from(slot)).and_then(|slot| {
+        let [x_low, x_high, y_low, y_high, lift_off] = *slot;
+        let x = Dpi::new(u32::from(u16::from_le_bytes([x_low, x_high]))).ok()?;
+        let y = Dpi::new(u32::from(u16::from_le_bytes([y_low, y_high]))).ok()?;
+        Some(((x, y), lift_off_from_wire(lift_off).ok()))
+    });
+    let scroll_guard = match sector[PROFILE_SCROLL_GUARD] {
+        PROFILE_SCROLL_GUARD_OFF => Some(ScrollGuard::OFF),
+        units => ScrollGuard::after_ms(u16::from(units) * ScrollGuard::STEP_MS).ok(),
+    };
+    Ok(StoredProfile {
+        wireless_rate: decode_rate(sector).ok(),
+        dpi: slot.map(|(dpi, _)| dpi),
+        lift_off: slot.and_then(|(_, lift_off)| lift_off),
+        scroll_guard,
+        has_factory_buttons: sector[PROFILE_BUTTONS] == *FACTORY_BUTTONS.as_flattened(),
+    })
 }
 
 /// Builds the parameters of the 0x2202 getSensorCapabilities request.
@@ -1000,6 +1148,15 @@ fn dpi_to_wire(dpi: Dpi) -> Result<u16> {
     u16::try_from(dpi.get()).map_err(|_| protocol_error(format!("{dpi} does not fit 16 bits")))
 }
 
+fn lift_off_from_wire(raw: u8) -> Result<LiftOff> {
+    match raw {
+        LIFT_OFF_LOW => Ok(LiftOff::Low),
+        LIFT_OFF_MEDIUM => Ok(LiftOff::Medium),
+        LIFT_OFF_HIGH => Ok(LiftOff::High),
+        other => Err(protocol_error(format!("unknown lift-off distance {other}"))),
+    }
+}
+
 fn lift_off_to_wire(lift_off: LiftOff) -> u8 {
     match lift_off {
         LiftOff::Low => LIFT_OFF_LOW,
@@ -1021,6 +1178,20 @@ fn rate_index(rate: PollingRate) -> u8 {
     }
 }
 
+/// Returns the CRC-CCITT of `data`: start 0xFFFF, polynomial 0x1021.
+fn crc_ccitt(data: &[u8]) -> u16 {
+    data.iter().fold(0xFFFF, |crc, &byte| {
+        (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| {
+            let shifted = crc << 1;
+            if crc & 0x8000 == 0 {
+                shifted
+            } else {
+                shifted ^ 0x1021
+            }
+        })
+    })
+}
+
 fn protocol_error(message: String) -> Error {
     Error::Protocol { message }
 }
@@ -1034,7 +1205,7 @@ fn error_name_2_0(code: u8) -> &'static str {
         0x05 => "LOGITECH_INTERNAL",
         0x06 => "INVALID_FEATURE_INDEX",
         0x07 => "INVALID_FUNCTION",
-        0x08 => "BUSY",
+        ERROR_2_0_BUSY => "BUSY",
         0x09 => "UNSUPPORTED",
         _ => "UNKNOWN_CODE",
     }
@@ -2120,5 +2291,187 @@ mod tests {
             assert_eq!(encode_scroll_guard(guard), [byte]);
         }
         assert_eq!(encode_scroll_guard(ScrollGuard::OFF), [0x00]);
+    }
+
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles, sector 1
+    fn factory_sector() -> [u8; SECTOR_LEN] {
+        let mut sector = [0xFF; SECTOR_LEN];
+        sector[..0x44].copy_from_slice(&[
+            0x03, 0x03, 0x00, 0x00, 0x20, 0x03, 0x20, 0x03, 0x02, 0xb0, 0x04, 0xb0, 0x04, 0x02,
+            0x40, 0x06, 0x40, 0x06, 0x02, 0x60, 0x09, 0x60, 0x09, 0x02, 0x80, 0x0c, 0x80, 0x0c,
+            0x02, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff, 0x3c, 0x00, 0x2c, 0x01, 0x80, 0x01, 0x00, 0x01, 0x80, 0x01, 0x00, 0x02,
+            0x80, 0x01, 0x00, 0x04, 0x80, 0x01, 0x00, 0x08, 0x80, 0x01, 0x00, 0x10,
+        ]);
+        sector[0xd0..].copy_from_slice(&[
+            0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f, 0x40, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x1f, 0x40, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x1f, 0x40, 0x32, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f, 0x40, 0x32,
+            0x00, 0x00, 0x03, 0x84, 0xdb,
+        ]);
+        sector
+    }
+
+    // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles, sector 2;
+    // the parts that are equal to those of sector 1 come from there.
+    fn test_sector() -> [u8; SECTOR_LEN] {
+        let mut sector = factory_sector();
+        sector[..0x04].copy_from_slice(&[0x04, 0x03, 0x01, 0x00]);
+        sector[0x10..0x1d].copy_from_slice(&[
+            0xa4, 0x06, 0x02, 0x60, 0x09, 0x60, 0x09, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02,
+        ]);
+        sector[0x25] = 0x3c;
+        sector[0x38..0x44].copy_from_slice(&[
+            0x90, 0x0b, 0x00, 0x00, 0x80, 0x02, 0x01, 0x06, 0x80, 0x03, 0x00, 0xe9,
+        ]);
+        sector[0x70..0x84].copy_from_slice(&[
+            0x90, 0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x90, 0x0b, 0x00, 0x00, 0x90, 0x03,
+            0x00, 0x00, 0x90, 0x0a, 0x00, 0x00,
+        ]);
+        let name: Vec<u8> = "PROFILE_NAME_DEFAULT"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        sector[0xa0..0xd0].fill(0);
+        sector[0xa0..0xa0 + name.len()].copy_from_slice(&name);
+        sector[0xfd..].copy_from_slice(&[0x94, 0x4d]);
+        sector
+    }
+
+    #[test]
+    fn profile_memory_of_recorded_replies_is_known() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles, functions 0, 4 and 11
+        let memory = decode_profile_memory(&[
+            0x01, 0x07, 0x01, 0x05, 0x01, 0x05, 0x10, 0x00, 0xff, 0x0a, 0x04,
+        ])
+        .unwrap();
+
+        assert_eq!(
+            memory,
+            ProfileMemory {
+                format: 7,
+                profiles: 5,
+                sector_size: 255
+            }
+        );
+        assert!(memory.is_known());
+        // Built here: another format and another size.
+        assert!(
+            !ProfileMemory {
+                format: 6,
+                ..memory
+            }
+            .is_known()
+        );
+        let larger = ProfileMemory {
+            sector_size: 256,
+            ..memory
+        };
+        assert!(!larger.is_known());
+        assert_eq!(decode_active_profile(&[0x00, 0x01]).unwrap(), 1);
+        assert_eq!(decode_active_profile(&[0x01, 0x01]).unwrap(), 0x0101);
+        assert_eq!(decode_dpi_slot(&[0x00]).unwrap(), 0);
+    }
+
+    #[test]
+    fn read_sector_matches_the_recorded_requests() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, Onboard profiles, function 5
+        assert_eq!(encode_read_sector(1, 0), [0x00, 0x01, 0x00, 0x00]);
+        assert_eq!(encode_read_sector(1, 239), [0x00, 0x01, 0x00, 0xef]);
+    }
+
+    #[test]
+    fn checksum_of_recorded_sectors_is_right_and_a_changed_byte_breaks_it() {
+        for sector in [factory_sector(), test_sector()] {
+            assert!(is_sector_whole(&sector));
+            for at in [0, 0x25, 252, 253, 254] {
+                let mut changed = sector;
+                changed[at] ^= 0x01;
+                assert!(!is_sector_whole(&changed), "byte {at}");
+            }
+        }
+        assert!(!is_sector_whole(&[0xFF]));
+    }
+
+    #[test]
+    fn factory_profile_decodes() {
+        let profile = decode_profile(&factory_sector(), 0).unwrap();
+
+        assert_eq!(
+            profile,
+            StoredProfile {
+                wireless_rate: Some(PollingRate::Hz1000),
+                dpi: Some((dpi(800), dpi(800))),
+                lift_off: Some(LiftOff::Medium),
+                scroll_guard: Some(ScrollGuard::OFF),
+                has_factory_buttons: true,
+            }
+        );
+    }
+
+    #[test]
+    fn test_profile_decodes_to_the_values_that_were_set() {
+        let profile = decode_profile(&test_sector(), 2).unwrap();
+
+        assert_eq!(
+            profile,
+            StoredProfile {
+                wireless_rate: Some(PollingRate::Hz2000),
+                dpi: Some((dpi(1600), dpi(1700))),
+                lift_off: Some(LiftOff::Medium),
+                scroll_guard: Some(ScrollGuard::after_ms(600).unwrap()),
+                has_factory_buttons: false,
+            }
+        );
+        let fast = decode_profile(&test_sector(), 3).unwrap();
+        assert_eq!(fast.dpi, Some((dpi(2400), dpi(2400))));
+        assert_eq!(fast.lift_off, Some(LiftOff::High));
+    }
+
+    #[test]
+    fn slot_that_is_off_or_missing_has_no_dpi() {
+        // Slot 4 of the test profile is off; there is no slot 5.
+        for slot in [4, 5, u8::MAX] {
+            let profile = decode_profile(&test_sector(), slot).unwrap();
+
+            assert_eq!((profile.dpi, profile.lift_off), (None, None), "{slot}");
+            assert_eq!(profile.wireless_rate, Some(PollingRate::Hz2000));
+        }
+    }
+
+    #[test]
+    fn unknown_bytes_of_a_profile_are_left_out_alone() {
+        // Built here: each byte gets a value that has no known meaning.
+        let known = decode_profile(&factory_sector(), 0).unwrap();
+        let with = |at: usize, byte| {
+            let mut sector = factory_sector();
+            sector[at] = byte;
+            decode_profile(&sector, 0).unwrap()
+        };
+
+        let wireless_rate = None;
+        assert_eq!(
+            with(0x00, 7),
+            StoredProfile {
+                wireless_rate,
+                ..known
+            }
+        );
+        let lift_off = None;
+        assert_eq!(with(0x08, 0), StoredProfile { lift_off, ..known });
+        let scroll_guard = None;
+        for byte in [0x00, 0x09, 0x65, 0xfe] {
+            assert_eq!(
+                with(0x25, byte),
+                StoredProfile {
+                    scroll_guard,
+                    ..known
+                }
+            );
+        }
+        assert!(matches!(
+            decode_profile(&factory_sector()[..254], 0),
+            Err(Error::Protocol { .. })
+        ));
     }
 }
