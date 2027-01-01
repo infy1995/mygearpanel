@@ -67,6 +67,7 @@ use crate::profiles::ProfileMsg;
 use crate::programmed_keys::press_with;
 use crate::selection::{DrawingMsg, Selection, StepsOf};
 use crate::setting_rows::warning;
+use crate::setting_undo::{self, SettingUndo, undoable};
 use crate::settings_store::DeviceKey;
 use crate::snap_tap_page;
 use crate::stored_keys::{PendingKeyColors, ShownKeys};
@@ -265,6 +266,9 @@ pub struct Model {
     pub pending_key_colors: Vec<(DeviceKey, PendingKeyColors)>,
     /// Settings asked of a headset that it has not taken yet.
     pub pending_headset: Vec<(DeviceKey, HeadsetSetting)>,
+    /// The value before the last change of a simple setting, for one step back. It goes with
+    /// another tab, device, page or profile, and is never saved.
+    pub setting_undo: Option<SettingUndo>,
     /// Last static RGB color chosen or reported for a device, recalled when
     /// switching back from onboard to static lighting, or from the rainbow to one
     /// color.
@@ -452,6 +456,8 @@ pub enum Msg {
     Gallery(GalleryMsg),
     /// The user changed a setting of a device.
     ApplySetting(DeviceKey, Setting),
+    /// The user takes back the last change of a simple setting of a device.
+    UndoSetting(DeviceKey),
     /// The user chose this light of a keyboard that stores it. If the page shows
     /// it already, nothing is sent: every change makes the keyboard blink.
     ChooseLight(DeviceKey, StoredLight),
@@ -830,6 +836,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
             Effect::None
         }
         Msg::ApplySetting(device, setting) => apply_setting(model, device, setting),
+        Msg::UndoSetting(device) => undo_setting(model, device),
         Msg::ChooseLight(device, light) => choose_light(model, device, light),
         Msg::TurnKeyColorsOn(device) => turn_key_colors_on(model, device),
         Msg::PickColor { target, color, how } => pick_color(model, &target, color, how),
@@ -876,10 +883,7 @@ fn change(model: &mut Model, msg: Msg) -> Effect {
         Msg::SetLowBattery(device, percent) => set_low_battery(model, device, percent),
         Msg::SetChargeNotice(device, notice) => set_charge_notice(model, device, notice),
         Msg::SetCloseToTray(on) => set_close_to_tray(model, on),
-        Msg::SetStartWithWindows(on) => {
-            model.preferences.start_with_windows = on;
-            Effect::SetStartWithWindows(on)
-        }
+        Msg::SetStartWithWindows(on) => set_start_with_windows(model, on),
         Msg::SetOledEnabled(device, enabled) => update_oled(model, device, |cfg| {
             cfg.enabled = enabled;
             true
@@ -920,6 +924,11 @@ fn set_language(model: &mut Model, language: Language) -> Effect {
 const fn set_close_to_tray(model: &mut Model, on: bool) -> Effect {
     model.preferences.close_to_tray = on;
     Effect::SavePreferences
+}
+
+const fn set_start_with_windows(model: &mut Model, on: bool) -> Effect {
+    model.preferences.start_with_windows = on;
+    Effect::SetStartWithWindows(on)
 }
 
 fn vendor_apps_running(model: &mut Model, apps: Vec<VendorApp>) -> Effect {
@@ -1189,13 +1198,14 @@ fn close_reason(model: &mut Model) {
 }
 
 /// Closes the explanation and the question that are open on the page, and drops the hint about
-/// the pair on it and the filter of the effects.
+/// the pair on it, the filter of the effects and the step back to an old value.
 fn close_what_is_open(model: &mut Model) {
     model.effect_filter = EffectFilter::default();
     model.open_help = None;
     model.profile_menu = None;
     model.asks_remove_macros = false;
     model.both_arrive = None;
+    model.setting_undo = None;
 }
 
 /// Forgets where the user was on the picker for a color, for another device or profile.
@@ -1245,8 +1255,10 @@ fn select_tab(model: &mut Model, index: usize) -> Effect {
         return Effect::None;
     }
     let is_left = model.selected_tab != index;
+    let undo = model.setting_undo.filter(|_| !is_left);
     model.selected_tab = index;
     close_what_is_open(model);
+    model.setting_undo = undo;
     model.key_editor.choose(false);
     if is_left {
         model.pair_pick.give_up();
@@ -1647,6 +1659,7 @@ fn devices_changed(model: &mut Model, views: Vec<DeviceView>) -> Effect {
         let place = tabs.and_then(|tabs| tabs.into_iter().position(|tab| tab == open_tab));
         if place.is_none() {
             model.open_help = None;
+            model.setting_undo = None;
             model.effect_filter = EffectFilter::default();
         }
         model.selected_tab = place.unwrap_or(0);
@@ -1905,6 +1918,7 @@ fn request_dpi(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect
             return Effect::ApplySetting(device, setting);
         }
     };
+    setting_undo::note_change(model, device, setting);
     model.pending_dpi.retain(|&(key, ..)| key != device);
     model.pending_dpi.push((device, x, y));
     Effect::ApplySetting(device, setting)
@@ -1924,6 +1938,11 @@ pub(crate) fn shown_dpi_xy(model: &Model, view: &DeviceView) -> Option<(Dpi, Dpi
 /// Records optimistic UI state for light, brightness and sleep time requests
 /// and forwards `setting` to the device worker.
 fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effect {
+    // Without a saved curve there is nothing to send.
+    if equalizer_of_custom(setting).is_some() && !brings_curve_back(model, device, setting) {
+        return Effect::None;
+    }
+    setting_undo::note_change(model, device, setting);
     match setting {
         Setting::Lighting(lighting) => {
             model.pending_lighting.retain(|&(key, _)| key != device);
@@ -1962,12 +1981,6 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
                 remember_static_color(model, device, color);
             }
         }
-        // Without a saved curve there is nothing to send.
-        _ if equalizer_of_custom(setting).is_some()
-            && !brings_curve_back(model, device, setting) =>
-        {
-            return Effect::None;
-        }
         Setting::Headset(setting) => {
             model
                 .pending_headset
@@ -1982,6 +1995,22 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
         | Setting::Switches(_) => {}
     }
     Effect::ApplySetting(device, setting)
+}
+
+/// Gives `device` the value back that it had before the last change of a simple setting, as
+/// one ordinary change that cannot be taken back itself.
+fn undo_setting(model: &mut Model, device: DeviceKey) -> Effect {
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == device);
+    let Some(before) = view.and_then(|view| undoable(model, view)) else {
+        return Effect::None;
+    };
+    let effect = match before {
+        Setting::Dpi(_) | Setting::DpiXy { .. } => request_dpi(model, device, before),
+        _ => apply_setting(model, device, before),
+    };
+    model.setting_undo = None;
+    effect
 }
 
 /// Tells whether `setting`, "Custom" of an equalizer, changes what the page of
@@ -2438,6 +2467,7 @@ fn apply_failed(model: &mut Model, failure: DeviceFailure) -> Effect {
         FailedAction::ChangeKeyColors | FailedAction::ChangeKeyPair | FailedAction::ChangeStoredKey
     ) {
         drop_asked(model, failure);
+        setting_undo::forget_failed(model, failure);
     }
     if !is_link_failure_of_worker(failure) {
         keep_failure(model, failure);
@@ -2694,6 +2724,7 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
         model.key_editor = KeyEditor::default();
         forget_color(model);
         close_help_of_lights(model);
+        model.setting_undo = None;
     }
     if model.recording.is_some_and(|(key, _)| key == device) {
         model.dropped_recording = model.recording;
