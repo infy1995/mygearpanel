@@ -34,6 +34,8 @@
 //!   of a microphone,
 //! - watches Windows media controls for the currently playing track
 //!   (`MediaWatcher`),
+//! - answers a program that asks what the window shows, such as a screen reader (UI
+//!   Automation),
 //! - keeps one copy of the app running (`SingleInstance`) and brings the
 //!   running copy's window to the front (`show_running_window`).
 //!
@@ -100,6 +102,12 @@ mod taskbar_watch;
 mod telemetry;
 #[cfg(windows)]
 mod text;
+#[cfg(windows)]
+#[expect(
+    clippy::inline_always,
+    reason = "`#[implement]` generates such functions"
+)]
+mod told;
 #[cfg(windows)]
 mod tooltip;
 #[cfg(windows)]
