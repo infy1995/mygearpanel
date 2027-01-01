@@ -242,7 +242,7 @@ fn mouse_states(language: Language) -> Vec<(&'static str, Model)> {
     vec![
         (
             "mouse-help",
-            main(vec![mouse()], vec![Msg::ToggleHelp(HelpTopic::LiftOff)]),
+            main(vec![mouse()], vec![Msg::ToggleHelp(HelpTopic::Sensitivity)]),
         ),
         (
             "mouse-surface-help",

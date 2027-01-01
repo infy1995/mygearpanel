@@ -252,7 +252,7 @@ pub(crate) const EN: Strings = Strings {
     setting_bluetooth_on_power_up: "Bluetooth on power-up",
     setting_bluetooth_call_attenuation: "Bluetooth call audio",
     dpi_separate_xy: "Separate X and Y",
-    lift_off: "Lift-off distance (LOD)",
+    lift_off: "Lift-off (LOD)",
     lift_off_hint: "How high the mouse can be lifted before it stops tracking.",
     lift_off_auto_hint: "In automatic surface mode the mouse uses this distance only on a \
                          surface that it recognises.",
@@ -260,6 +260,7 @@ pub(crate) const EN: Strings = Strings {
     lift_off_medium: "Medium",
     lift_off_high: "High",
     surface: "Surface",
+    surface_mode: "Mode",
     surface_auto: "Automatic",
     surface_gaming: "Gaming",
     surface_standard: "Standard",

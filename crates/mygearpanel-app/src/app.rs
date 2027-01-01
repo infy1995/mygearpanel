@@ -771,8 +771,6 @@ pub enum HelpTopic {
     Sensitivity,
     /// The polling rate.
     PollingRate,
-    /// The lift-off distance.
-    LiftOff,
     /// How a mouse adapts to the surface.
     Surface,
     /// How the main buttons of a mouse notice a click.
@@ -6677,12 +6675,12 @@ mod tests {
         update(&mut model, Msg::ToggleHelp(HelpTopic::Sensitivity));
         assert!(shows(&model, strings.dpi_hint));
 
-        update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
-        assert!(shows(&model, strings.lift_off_hint));
+        update(&mut model, Msg::ToggleHelp(HelpTopic::Surface));
+        assert!(shows(&model, strings.lift_off_auto_hint));
         assert!(!shows(&model, strings.dpi_hint));
 
-        update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
-        assert!(!shows(&model, strings.lift_off_hint));
+        update(&mut model, Msg::ToggleHelp(HelpTopic::Surface));
+        assert!(!shows(&model, strings.lift_off_auto_hint));
     }
 
     #[test]
@@ -6760,9 +6758,9 @@ mod tests {
     }
 
     #[test]
-    fn view_lift_off_help_tells_of_automatic_surface_mode() {
+    fn view_surface_help_tells_of_automatic_surface_mode() {
         let mut model = model_with(mouse(Some(mygearpanel_core::Connection::Wireless)));
-        update(&mut model, Msg::ToggleHelp(HelpTopic::LiftOff));
+        update(&mut model, Msg::ToggleHelp(HelpTopic::Surface));
 
         let texts = texts(&model);
 

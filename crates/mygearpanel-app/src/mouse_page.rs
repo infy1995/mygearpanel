@@ -58,7 +58,6 @@ pub(crate) fn settings(
     let groups = [
         levels.and_then(|levels| dpi_group(view, levels, separate_xy, reach, help, strings)),
         surface_group(view, help, strings),
-        lift_off_group(view, help, strings),
     ];
     TabContent::new(groups.into_iter().flatten())
 }
@@ -633,49 +632,57 @@ fn setting_choices<const N: usize>(
     Some(choices.enabled(view.connection.is_some()))
 }
 
+/// Returns the group about the mouse pad: how the mouse reads it, and how high it can be
+/// lifted from it, each only if the mouse has it.
 fn surface_group(
     view: &DeviceView,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let options = [
+    let enabled = view.connection.is_some();
+    let modes = [
         SurfaceMode::Auto,
         SurfaceMode::Gaming,
         SurfaceMode::Standard,
     ];
-    let options = options.map(|mode| (surface_name(mode, strings), Setting::Surface(mode)));
+    let modes = modes.map(|mode| (surface_name(mode, strings), Setting::Surface(mode)));
     // The mouse stores every change.
-    let choices = setting_choices(view, options)?.once_per_press();
-    let group = Group::new().title(strings.surface).child(choices);
-    let text = format!("{} {}", strings.surface_help, strings.stored_in_mouse);
+    let mode = setting_choices(view, modes).map(Choices::once_per_press);
+    let heights = [LiftOff::Low, LiftOff::Medium, LiftOff::High];
+    let heights = heights.map(|height| (lift_off_name(height, strings), Setting::LiftOff(height)));
+    let rows = [
+        (
+            strings.surface_mode,
+            mode,
+            [strings.surface_help, strings.stored_in_mouse],
+        ),
+        (
+            strings.lift_off,
+            setting_choices(view, heights),
+            [strings.lift_off_hint, strings.lift_off_auto_hint],
+        ),
+    ];
+    let mut group = Group::new().title(strings.surface);
+    let mut text = Vec::new();
+    for (name, choices, sentences) in rows {
+        let Some(choices) = choices else { continue };
+        group = group.child(named_row(name, choices.into(), enabled));
+        // A small letter goes on after the colon.
+        let sentences = sentences.join(" ");
+        let mut rest = sentences.chars();
+        let first = rest.next().into_iter().flat_map(char::to_lowercase);
+        let first: String = first.collect();
+        text.push(format!("{name}: {first}{}", rest.as_str()));
+    }
+    if text.is_empty() {
+        return None;
+    }
     Some(
         with_help(
             group,
             HelpTopic::Surface,
             (strings.help_for)(strings.surface),
-            text,
-            help,
-        )
-        .into(),
-    )
-}
-
-fn lift_off_group(
-    view: &DeviceView,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Option<Element<Msg>> {
-    let options = [LiftOff::Low, LiftOff::Medium, LiftOff::High];
-    let options = options.map(|height| (lift_off_name(height, strings), Setting::LiftOff(height)));
-    let choices = setting_choices(view, options)?;
-    let group = Group::new().title(strings.lift_off).child(choices);
-    let text = format!("{} {}", strings.lift_off_hint, strings.lift_off_auto_hint);
-    Some(
-        with_help(
-            group,
-            HelpTopic::LiftOff,
-            (strings.help_for)(strings.lift_off),
-            text,
+            text.join(" "),
             help,
         )
         .into(),

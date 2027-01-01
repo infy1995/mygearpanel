@@ -778,7 +778,7 @@ fn click_help(app: &mut TestApp, topic: HelpTopic) {
 fn another_help_button_replaces_the_open_explanation() {
     let mut app = app_with_mouse();
 
-    click_help(&mut app, HelpTopic::LiftOff);
+    click_help(&mut app, HelpTopic::Surface);
     click_help(&mut app, HelpTopic::Sensitivity);
     assert_eq!(app.model().open_help, Some(HelpTopic::Sensitivity));
 
@@ -905,6 +905,71 @@ fn mouse_groups_follow_the_supported_settings() {
     let one_axis = without(SettingKind::DpiXy);
     assert!(one_axis.shows(strings.lift_off));
     assert!(!one_axis.shows(strings.dpi_separate_xy));
+}
+
+#[test]
+fn surface_group_has_only_the_rows_of_the_mouse() {
+    let with = |kinds: &[SettingKind]| {
+        let mut view = mouse();
+        view.supported.retain(|&kind| {
+            kinds.contains(&kind) || kind != SettingKind::Surface && kind != SettingKind::LiftOff
+        });
+        let mut app = TestApp::new(vec![view]);
+        let strings = app.strings();
+        let shown = [strings.surface, strings.surface_mode, strings.lift_off];
+        let shown = shown.map(|name| app.shows(name));
+        let mut help = String::new();
+        if shown[0] {
+            click_help(&mut app, HelpTopic::Surface);
+            let texts = app.texts();
+            help = texts
+                .into_iter()
+                .find(|it| it.contains(": "))
+                .unwrap_or_default();
+        }
+        (shown, help)
+    };
+    let strings = app_with_mouse().strings();
+    let small = |sentence: &str| sentence[..1].to_lowercase() + &sentence[1..];
+    let mode = format!(
+        "{}: {} {}",
+        strings.surface_mode,
+        small(strings.surface_help),
+        strings.stored_in_mouse
+    );
+    let lift_off = format!(
+        "{}: {} {}",
+        strings.lift_off,
+        small(strings.lift_off_hint),
+        strings.lift_off_auto_hint
+    );
+
+    let both = format!("{mode} {lift_off}");
+    let kinds = [SettingKind::Surface, SettingKind::LiftOff];
+    assert_eq!(with(&kinds), ([true, true, true], both));
+    assert_eq!(with(&kinds[..1]), ([true, true, false], mode));
+    assert_eq!(with(&kinds[1..]), ([true, false, true], lift_off));
+    assert_eq!(with(&[]), ([false, false, false], String::new()));
+}
+
+#[test]
+fn polish_surface_modes_stand_beside_their_name_in_the_smallest_window() {
+    let mut app = app_in(WINDOWS[0], &mouse(), false);
+    app.worker(Msg::SetLanguage(Language::Polish));
+    let strings = app.strings();
+    let painted = app.painted();
+    let middle = |wanted: &str| {
+        let mut calls = painted.calls().iter();
+        calls.find_map(|call| match call {
+            DrawCall::Text { text, rect, .. } if text == wanted => Some(rect.center().y),
+            _ => None,
+        })
+    };
+
+    let name = middle(strings.surface_mode).expect("the name");
+    let mode = middle(strings.surface_auto).expect("a mode");
+
+    assert!((name - mode).abs() < 4.0, "{name} and {mode}");
 }
 
 #[test]

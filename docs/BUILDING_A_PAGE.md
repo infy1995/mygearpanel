@@ -127,7 +127,7 @@ is there for what the device declares (as `battery_tab`). Steps 1, 2, 7, 8, 9 an
    in `apply_failed` (else every pending value is dropped), both in `app.rs`.
 2. Give it its tab in `tab_of` (`device_tabs.rs`).
 3. Build its group. Models in `mouse_page.rs`: `scroll_guard_group` (a switch and
-   a slider), `surface_group` and `lift_off_group` (one of a few values,
+   a slider), `surface_group` (one of a few values,
    `setting_choices`). Add it to the list of groups of its tab (`settings` or
    `buttons_tab`); what it needs beyond the `DeviceView` comes through
    `device_page::tab_content`.
@@ -141,7 +141,7 @@ is there for what the device declares (as `battery_tab`). Steps 1, 2, 7, 8, 9 an
    is dropped on a failure (`drop_asked`) and once the device reports it
    (`forget_answered_requests`). A value that a switch turns off is remembered
    for the next time (`Model::scroll_guard_times`). Groups that show
-   `DeviceView::settings` as it is (`surface_group`, `lift_off_group`) have none; a
+   `DeviceView::settings` as it is (`surface_group`) have none; a
    headset setting has it already.
 5. Add its explanation: a `HelpTopic` (`app.rs`) and `with_help`
    (`setting_rows.rs`).
