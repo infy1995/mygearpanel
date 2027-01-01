@@ -81,7 +81,8 @@ impl Picking<'_> {
         } else {
             undo
         };
-        let undo = Element::from(undo).key("undo");
+        // It goes with the click that takes back the last color: the focus stays near it.
+        let undo = Element::from(undo).key("undo").leaves_focus_near();
         let undo = if self.shows_undo {
             undo
         } else {

@@ -630,6 +630,8 @@ enum WhileHeld {
     ActsOnce,
     /// See [`Element::leaves_focus_near`].
     ActsOnceAndLeavesFocus,
+    /// See [`Element::leaves_focus_next`].
+    ActsOnceAndLeavesFocusNext,
 }
 
 /// Who decides whether an element is roomy or tight.
@@ -1638,19 +1640,37 @@ impl<Msg> Element<Msg> {
     }
 
     /// Returns the element leaving the keyboard focus to the nearest control before it, or
-    /// else after it, when it goes with its own click. Usually the focus is lost then, so
-    /// that a held key clicks nothing else: use this only near controls that are
-    /// [`Element::once_per_press`], as this one is too.
+    /// else after it, when it goes with its own click. Usually the focus is lost then; here
+    /// the key that is still held clicks nothing else either. This one is
+    /// [`Element::once_per_press`] too.
     #[must_use]
     pub const fn leaves_focus_near(mut self) -> Self {
         self.while_held = WhileHeld::ActsOnceAndLeavesFocus;
         self
     }
 
+    /// The same as [`Element::leaves_focus_near`], but the control after it comes first, and
+    /// the one before it only without one. For what stands first on a page: before it is the
+    /// bar with the devices.
+    #[must_use]
+    pub const fn leaves_focus_next(mut self) -> Self {
+        self.while_held = WhileHeld::ActsOnceAndLeavesFocusNext;
+        self
+    }
+
     /// Returns whether the focus stays near the element, see
-    /// [`Element::leaves_focus_near`].
+    /// [`Element::leaves_focus_near`] and [`Element::leaves_focus_next`].
     pub(crate) const fn does_leave_focus_near(&self) -> bool {
-        matches!(self.while_held, WhileHeld::ActsOnceAndLeavesFocus)
+        matches!(
+            self.while_held,
+            WhileHeld::ActsOnceAndLeavesFocus | WhileHeld::ActsOnceAndLeavesFocusNext
+        )
+    }
+
+    /// Returns whether the control after the element comes first, see
+    /// [`Element::leaves_focus_next`].
+    pub(crate) const fn does_leave_focus_next(&self) -> bool {
+        matches!(self.while_held, WhileHeld::ActsOnceAndLeavesFocusNext)
     }
 
     /// Returns the stack passing the drag of the adjustable element in it to

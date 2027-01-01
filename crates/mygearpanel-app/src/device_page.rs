@@ -234,7 +234,9 @@ pub(crate) fn undo_button(undo: Option<(DeviceKey, String)>) -> Element<Msg> {
             // Told with its whole hint: on the desk the first line is only the device.
             let button = button.hint(text.clone()).on_click(Msg::UndoSetting(device));
             // On the desk the hint has two lines; a name has one.
-            Element::from(button).told(text.replace('\n', ", "))
+            let button = Element::from(button).told(text.replace('\n', ", "));
+            // The button goes with its click: the focus stays near it.
+            button.leaves_focus_next()
         }
         None => Element::from(button).only_place(),
     }
