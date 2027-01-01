@@ -867,6 +867,45 @@ pub(crate) const EN: Strings = Strings {
     clear_text: "Clear text",
     connected: "Connected",
     recording_ended: "Recording ended",
+    spoken_months: [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ],
+    gradient_colors: "Gradient colors",
+    gradient_handle,
+    edge_light,
+    chart_told,
+    macro_line: "Timeline of the macro",
+    macro_told,
+    punctuation_names: [
+        "Backtick",
+        "Minus",
+        "Equals",
+        "Left bracket",
+        "Right bracket",
+        "Backslash",
+        "Semicolon",
+        "Apostrophe",
+        "Comma",
+        "Period",
+        "Slash",
+        "Asterisk",
+        "Plus",
+    ],
+    in_words,
+    levels_told,
+    period_to: "to",
+    macro_picked,
 };
 
 fn profile_named(name: &str) -> String {
@@ -1133,6 +1172,42 @@ fn press_to_switch_off(shortcut: &str) -> String {
 
 fn help_for(title: &str) -> String {
     format!("Help: {title}")
+}
+
+fn gradient_handle(number: usize, count: usize, color: &str) -> String {
+    format!("Color {number} of {count}, {color}")
+}
+
+fn edge_light(number: usize) -> String {
+    format!("Edge light {number}")
+}
+
+fn chart_told(now: Option<u8>, lowest: u8, from: &str, to: &str) -> String {
+    let now = now.map_or_else(String::new, |now| format!("now {now}%, "));
+    format!("{now}lowest {lowest}%, from {from} to {to}")
+}
+
+fn macro_told(keys: &[&str], more: usize, millis: u32) -> String {
+    let mut told = format!("keys: {}", keys.join(", "));
+    if more > 0 {
+        told = format!("{told} and {more} more");
+    }
+    let shown = crate::seconds(millis, '.');
+    let time = shown.strip_suffix(".00").unwrap_or(&shown);
+    let unit = if time == "1" { "second" } else { "seconds" };
+    format!("{told}; {time} {unit}")
+}
+
+fn in_words(shown: &str) -> String {
+    shown.to_owned()
+}
+
+fn levels_told(from: u8, to: u8) -> String {
+    format!("from {from}% to {to}%")
+}
+
+fn macro_picked(number: usize, count: usize, key: &str) -> String {
+    format!("press {number} of {count}, {key}")
 }
 
 fn drawing_of(name: &str) -> String {

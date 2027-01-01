@@ -18,13 +18,14 @@ use crate::app::Msg;
 use crate::devices::DeviceView;
 use crate::key_actions::key_parts;
 use crate::key_editor::{ActionKind, KeyEditor, KeysMsg};
-use crate::key_names::{full_name, key_part};
+use crate::key_names::{full_name, key_part, told_name};
 use crate::keys_page::{KeyFace, KeyOption, KeyRow, KeysView, NothingPicked, PickedKey};
 use crate::macro_rows::MacroRows;
 use crate::shortcut_list::shortcut_lines;
 use crate::stored_works::ShownWorks;
 use crate::work_names::{
-    MODIFIERS, function_name, media_icon, media_name, mouse_name, work_glyph, work_name,
+    MODIFIERS, function_name, media_icon, media_name, mouse_name, told_work_name, work_glyph,
+    work_name,
 };
 
 /// The media keys in the order of the page.
@@ -77,6 +78,7 @@ impl ProgrammedKeys<'_> {
             layer: self.spec.has_fn_layer.then_some(layer),
             faces: known.faces,
             marked: known.marked,
+            told: known.told,
             help: self.help(),
             nothing_picked: known.nothing_picked,
             picked: known.picked,
@@ -97,15 +99,54 @@ impl ProgrammedKeys<'_> {
             KeyLayer::Plain => Known {
                 faces: self.missing_faces(works.layer()),
                 marked: works.changed().collect(),
+                told: self.told(works, works.changed()),
                 nothing_picked: NothingPicked::Hint(self.strings.pick_a_stored_key),
                 picked,
             },
             KeyLayer::WithFn => Known {
                 faces: self.shortcut_faces(works),
+                told: {
+                    let has_work = |part: &PartId| {
+                        !matches!(works.stored(*part), StoredWork::Default)
+                            || works.work(*part).is_some()
+                    };
+                    let parts = key_parts(self.layout).map(|part| part.id);
+                    self.told(works, parts.filter(has_work))
+                },
                 nothing_picked: NothingPicked::Shortcuts(shortcut_lines(works, self.strings)),
                 picked,
                 ..Known::default()
             },
+        }
+    }
+
+    /// Returns what each of `parts` does, in words.
+    fn told(
+        &self,
+        works: &ShownWorks,
+        parts: impl Iterator<Item = PartId>,
+    ) -> BTreeMap<PartId, String> {
+        parts
+            .map(|part| (part, self.told_text(works, part)))
+            .collect()
+    }
+
+    /// Returns [`work_text`](Self::work_text) as a screen reader is told: a key that is a
+    /// punctuation mark in words.
+    fn told_text(&self, works: &ShownWorks, part: PartId) -> String {
+        match works.stored(part) {
+            StoredWork::Paired(partner) => {
+                let partner = key_part(self.layout, partner);
+                let name = partner.map(|part| told_name(self.layout, part, self.strings));
+                (self.strings.pair_with)(&name.unwrap_or_default())
+            }
+            StoredWork::Default | StoredWork::Set(_) => match works.work(part) {
+                Some(work) if !matches!(work, KeyWork::Macro { .. }) => {
+                    told_work_name(work, self.layout, self.strings)
+                }
+                _ => self.work_text(works, part),
+            },
+            StoredWork::Reset | StoredWork::Other(_) => self.work_text(works, part),
         }
     }
 
@@ -485,6 +526,7 @@ impl ProgrammedKeys<'_> {
 struct Known {
     faces: BTreeMap<PartId, KeyFace>,
     marked: BTreeSet<PartId>,
+    told: BTreeMap<PartId, String>,
     nothing_picked: NothingPicked,
     picked: Option<PickedKey>,
 }

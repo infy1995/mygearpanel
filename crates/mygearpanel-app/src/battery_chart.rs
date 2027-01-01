@@ -98,16 +98,17 @@ fn time_name(time: u64, whole: u64, strings: &Strings) -> String {
     }
 }
 
-/// Returns the days that `span` shows: "12 Dec – 15 Dec".
-pub(crate) fn period_text(span: Span, strings: &Strings) -> String {
-    let date = |time| Date::of(time).day_and_month(&strings.months);
+/// Returns the days that `span` shows, with `between` the first and the last one:
+/// "12 Dec – 15 Dec".
+pub(crate) fn period_text(span: Span, months: &[&str; 12], between: &str) -> String {
+    let date = |time| Date::of(time).day_and_month(months);
     let first = date(span.start);
     // Midnight still belongs to the day before.
     let last = date(span.end().saturating_sub(1));
     if first == last {
         first
     } else {
-        format!("{first} – {last}")
+        format!("{first} {between} {last}")
     }
 }
 
@@ -137,16 +138,23 @@ pub(crate) fn battery_chart(
     if (start..=span.end()).contains(&now) {
         chart = chart.now(along(now), strings.now);
     }
-    let chart = lines.iter().fold(chart, |chart, line| {
+    let mut chart = lines.iter().fold(chart, |chart, line| {
         let points = line.points.iter().map(|&(time, level)| LevelPoint {
             along: along(time),
             level,
         });
         chart.line(line.kind, points.collect())
     });
+    let levels = lines.iter().flat_map(|line| &line.points);
+    if let Some(lowest) = levels.map(|&(_, level)| level).reduce(f32::min) {
+        let now_level = level_at(&lines, now).map(rounded);
+        let day = |time| Date::of(time).day_and_month(&strings.spoken_months);
+        let (first, last) = (day(start), day(span.end().min(now)));
+        let (told, lowest) = (strings.chart_told, rounded(lowest));
+        chart = chart.spoken(move || told(now_level, lowest, &first, &last));
+    }
     let step = step(whole);
     let mut named = (start / step + 1) * step;
-    let mut chart = chart;
     while named < start + whole {
         chart = chart.time(along(named), time_name(named, whole, strings));
         named += step;
@@ -305,6 +313,16 @@ fn part(seconds: u64, whole: u64) -> f32 {
 )]
 fn seconds_until(along: f32, whole: u64) -> u64 {
     (f64::from(along.clamp(0.0, 1.0)) * whole as f64) as u64
+}
+
+/// Returns `level` in whole percent.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a level is from 0 to 100"
+)]
+fn rounded(level: f32) -> u8 {
+    level.round() as u8
 }
 
 /// Returns the time of the day as "14:20".
@@ -603,7 +621,7 @@ mod tests {
                 start: START + start * HOUR,
                 seconds: hours * HOUR,
             };
-            period_text(span, language.strings())
+            period_text(span, &language.strings().months, "–")
         };
 
         assert_eq!(text(0, 24, Language::English), "2 Dec");

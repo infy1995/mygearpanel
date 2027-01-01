@@ -78,6 +78,8 @@ pub struct LevelChart {
     expected: Vec<LevelPoint>,
     low: Option<(f32, String)>,
     read_at: Option<ReadAt>,
+    /// See [`LevelChart::spoken`].
+    spoken: Option<Rc<dyn Fn() -> String>>,
 }
 
 impl LevelChart {
@@ -91,6 +93,7 @@ impl LevelChart {
             expected: Vec::new(),
             low: None,
             read_at: None,
+            spoken: None,
         }
     }
 
@@ -129,6 +132,14 @@ impl LevelChart {
     #[must_use]
     pub fn low(mut self, percent: u8, name: impl Into<String>) -> Self {
         self.low = Some((f32::from(percent), name.into()));
+        self
+    }
+
+    /// Tells what the chart shows as the words that `spoken` returns, asked only when
+    /// somebody wants to hear them.
+    #[must_use]
+    pub fn spoken(mut self, spoken: impl Fn() -> String + 'static) -> Self {
+        self.spoken = Some(Rc::new(spoken));
         self
     }
 
@@ -359,7 +370,10 @@ impl Draw for LevelChart {
     }
 
     fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
-        Telling::new(Kind::Picture)
+        Telling {
+            value: self.spoken.as_ref().map_or_default(|spoken| spoken()),
+            ..Telling::new(Kind::Picture)
+        }
     }
 
     fn track(&self, rect: Rect, _theme: &Theme) -> Rect {

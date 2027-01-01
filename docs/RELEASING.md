@@ -157,7 +157,8 @@ pull request, not here.
 7. **Screen reader.** Turn on Narrator (Win + Ctrl + Enter) and go through a page of a
    device with Tab and the arrow keys: each control is read with its name, its state and its
    value. Turn a switch, move a slider, choose another tab and type in a field: each does
-   the same as without Narrator.
+   the same as without Narrator. On a keyboard walk over the keys with the arrow keys:
+   each is read with its name and what the tab shows of it, and Space picks it.
 
 ## When the release workflow fails
 

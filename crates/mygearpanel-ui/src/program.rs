@@ -666,6 +666,22 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         let Some(id) = self.find_to_act(at, &act) else {
             return is_changed;
         };
+        if let (Some(part), Act::Click | Act::Select | Act::Unselect | Act::Focus) = (at.part, &act)
+        {
+            if self.root.find(id).is_some_and(Element::takes_focus) {
+                self.focused = Some(id);
+                self.show_ring();
+                self.end_hint();
+                self.reveal_focus(text);
+                self.pick(id, Pick::Cursor(part), text);
+            }
+            if act != Act::Focus
+                && let Some(id) = self.find_to_act(at, &act)
+            {
+                self.pick(id, Pick::Part(part), text);
+            }
+            return true;
+        }
         match act {
             Act::Click | Act::Select => {
                 self.focused = Some(id);
@@ -679,6 +695,7 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
                 self.reveal_focus(text);
             }
             Act::Reveal => self.reveal(id, text),
+            Act::Unselect => {}
             Act::Number(number) => {
                 self.dispatch_some(self.root.number(id, number), text);
             }
@@ -698,14 +715,30 @@ impl<Model, Msg: Clone> Program<Model, Msg> {
         if menu.is_some_and(|menu| !menu.has_inside(id)) {
             return None;
         }
+        let takes_part = at
+            .part
+            .map(|part| self.root.takes_part(id, part, &self.theme));
         let can = match act {
-            Act::Click => self.root.message(id).is_some(),
+            Act::Click => takes_part.unwrap_or_else(|| self.root.message(id).is_some()),
             Act::Select => {
                 let telling = self.root.find(id)?.telling(&self.theme);
-                telling.is_on != Some(true) && self.root.message(id).is_some()
+                let chosen = at.part.and_then(|part| telling.parts.get(part)?.is_on);
+                match takes_part {
+                    // A part without a state is only clicked.
+                    Some(takes) => takes && chosen == Some(false),
+                    None => telling.is_on != Some(true) && self.root.message(id).is_some(),
+                }
             }
-            Act::Focus => self.root.find(id).is_some_and(Element::takes_focus),
+            Act::Focus => {
+                takes_part != Some(false) && self.root.find(id).is_some_and(Element::takes_focus)
+            }
             Act::Reveal => true,
+            Act::Unselect => {
+                let telling = self.root.find(id)?.telling(&self.theme);
+                let chosen = at.part.and_then(|part| telling.parts.get(part)?.is_on);
+                takes_part == Some(true) && telling.several && chosen == Some(true)
+            }
+            Act::Number(_) | Act::Text(_) if at.part.is_some() => false,
             Act::Number(number) => number.is_finite() && self.root.takes_number(id),
             Act::Text(new) if self.root.is_editable(id) => self.value_of(id, new).is_some(),
             Act::Text(_) => self.root.text_field_around(id) == Some(id),

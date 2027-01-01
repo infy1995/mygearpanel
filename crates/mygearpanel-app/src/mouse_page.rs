@@ -101,6 +101,7 @@ pub(crate) fn drawing(model: &Model, view: &DeviceView) -> Drawing {
             vec![format!("X {}", x.get()), format!("Y {}", y.get())]
         };
         let note = Note::Number {
+            name: strings.sensor.to_owned(),
             at: mouse::ON_PALM,
             values,
             unit: strings.unit_dpi.to_owned(),

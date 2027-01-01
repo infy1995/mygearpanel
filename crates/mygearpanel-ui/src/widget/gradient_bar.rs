@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::canvas::{Canvas, Fill, LinearGradient, TextMeasure};
 use crate::element::{Area, Drag, Draw, Element, Length, Pick, State};
 use crate::geometry::{Point, Rect, Size};
-use crate::tell::{Kind, Telling};
+use crate::tell::{Kind, PartTelling, Telling};
 use crate::theme::{Color, Theme};
 use crate::widget::color_field::{Picking, STEP, dim, paint_mark};
 use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
@@ -74,6 +74,7 @@ pub struct GradientBar<Msg> {
     enabled: bool,
     once_per_press: bool,
     on_change: Option<OnChange<Msg>>,
+    names: Vec<String>,
 }
 
 impl<Msg> GradientBar<Msg> {
@@ -89,7 +90,16 @@ impl<Msg> GradientBar<Msg> {
             enabled: true,
             once_per_press: false,
             on_change: None,
+            names: Vec::new(),
         }
+    }
+
+    /// Returns the bar telling its colors one by one, with these names from the start to the
+    /// end, while it can be changed.
+    #[must_use]
+    pub fn told_colors(mut self, names: Vec<String>) -> Self {
+        self.names = names;
+        self
     }
 
     /// Returns the bar painted with these `stops` and the `chosen` one of them, while
@@ -137,6 +147,11 @@ impl<Msg: Clone + 'static> From<GradientBar<Msg>> for Element<Msg> {
             stops: shown,
             chosen,
             enabled: bar.enabled,
+            names: if bar.on_change.is_some() && bar.enabled {
+                bar.names
+            } else {
+                Vec::new()
+            },
         };
         let element = Self::leaf(face).key("gradient bar").width(Length::Fill);
         let Some(on_change) = bar.on_change.filter(|_| bar.enabled) else {
@@ -153,6 +168,9 @@ impl<Msg: Clone + 'static> From<GradientBar<Msg>> for Element<Msg> {
                     .map(|change| on_change(change, Picking::Released)),
                 Pick::Move(right, down) => stepped(&places, chosen, right, down)
                     .map(|change| on_change(change, Picking::Stepped)),
+                Pick::Part(index) | Pick::Cursor(index) => {
+                    Some(on_change(BarChange::Choose(index), Picking::Stepped))
+                }
                 Pick::Toggle | Pick::Clear => None,
             })
             .on_drag(
@@ -250,6 +268,24 @@ struct Face {
     stops: Vec<GradientStop>,
     chosen: usize,
     enabled: bool,
+    /// See [`GradientBar::told_colors`].
+    names: Vec<String>,
+}
+
+impl Face {
+    /// Returns where the handle of the color at `at` percent stands on a bar in `rect`.
+    fn handle(&self, at: u8, rect: Rect, theme: &Theme) -> Rect {
+        let track = self.track(rect, theme);
+        let middle = track.x + track.width * f32::from(at) / 100.0;
+        let reach = ring_reach(theme);
+        let height = rect.height - 2.0 * reach;
+        Rect::new(
+            middle - HANDLE_WIDTH / 2.0,
+            rect.y + reach,
+            HANDLE_WIDTH,
+            height,
+        )
+    }
 }
 
 impl Draw for Face {
@@ -303,12 +339,7 @@ impl Draw for Face {
             dim(rect, radius, canvas, theme);
         }
         let corner = theme.radii.small;
-        let reach = ring_reach(theme);
-        let handle = |stop: &GradientStop| {
-            let width = HANDLE_WIDTH;
-            let height = whole.height - 2.0 * reach;
-            Rect::new(place(stop.at) - width / 2.0, whole.y + reach, width, height)
-        };
+        let handle = |stop: &GradientStop| self.handle(stop.at, whole, theme);
         let handles = self.stops.iter().enumerate();
         let paint_handle = |stop: &GradientStop, ring: Option<Color>, canvas: &mut dyn Canvas| {
             let place = handle(stop);
@@ -334,10 +365,25 @@ impl Draw for Face {
         }
     }
 
-    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
+    fn tell(&self, rect: Rect, theme: &Theme) -> Telling {
+        let parts = self.stops.iter().zip(&self.names).enumerate();
+        let parts = parts.map(|(index, (stop, name))| PartTelling {
+            kind: Kind::Part,
+            name: name.clone(),
+            rect: self.handle(stop.at, rect, theme),
+            is_on: Some(index == self.chosen),
+            has_cursor: index == self.chosen,
+        });
+        let parts: Vec<_> = parts.collect();
+        let kind = if parts.is_empty() {
+            Kind::Picture
+        } else {
+            Kind::List
+        };
         Telling {
             enabled: self.enabled,
-            ..Telling::new(Kind::Picture)
+            parts,
+            ..Telling::new(kind)
         }
     }
 

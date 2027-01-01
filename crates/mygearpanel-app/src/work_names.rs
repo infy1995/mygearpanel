@@ -9,7 +9,7 @@ use mygearpanel_ui::theme::Glyph;
 use mygearpanel_ui::widget::MapSign;
 
 use crate::key_actions::Modifier;
-use crate::key_names::{full_name, key_part, name_after};
+use crate::key_names::{full_name, key_part, name_after, told_name};
 use crate::keyboard_page::part_label;
 
 /// Every modifier in the order of the page, with that of a stored key.
@@ -43,6 +43,22 @@ pub(crate) fn work_name(work: KeyWork, layout: &KeyboardLayout, strings: &String
         KeyWork::Keyboard(function) => function_name(function, strings).to_owned(),
         KeyWork::Macro { .. } => strings.key_macro.to_owned(),
         KeyWork::Nothing => strings.wheel_nothing.to_owned(),
+    }
+}
+
+/// Returns [`work_name`] as a screen reader is told: a key that is a punctuation mark in
+/// words.
+pub(crate) fn told_work_name(work: KeyWork, layout: &KeyboardLayout, strings: &Strings) -> String {
+    let name = work_name(work, layout, strings);
+    let KeyWork::Press { key, .. } = work else {
+        return name;
+    };
+    let Some(part) = key_part(layout, PartId(key.0)) else {
+        return name;
+    };
+    match name.strip_suffix(&full_name(layout, part, strings)) {
+        Some(held) => format!("{held}{}", told_name(layout, part, strings)),
+        None => name,
     }
 }
 
@@ -210,6 +226,19 @@ mod tests {
         assert_eq!(name(Modifiers::NONE, 0xE5), "Prawy Shift");
         assert_eq!(name(Modifiers::WIN, 0xE5), "Win + prawy Shift");
         assert_eq!(name(Modifiers::NONE, 89), "Num 1");
+    }
+
+    #[test]
+    fn work_of_another_key_is_told_with_its_mark_in_words() {
+        let key = KeyUsage(0x2F);
+        let work = KeyWork::Press {
+            modifiers: Modifiers::CTRL,
+            key,
+        };
+
+        let told = told_work_name(work, &LAYOUT, Language::English.strings());
+
+        assert_eq!(told, "Ctrl + Left bracket");
     }
 
     #[test]

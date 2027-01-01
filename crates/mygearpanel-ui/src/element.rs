@@ -48,7 +48,9 @@ use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
 use crate::raw_key::{RawKey, RawKeys};
-use crate::tell::{Can, Description, Kind, Names, News, Node, NodeId, Telling, Tone, name_of};
+use crate::tell::{
+    Can, Description, Kind, Names, News, Node, NodeId, PartTelling, Telling, Tone, name_of,
+};
 use crate::theme::{Space, Theme};
 use crate::widget::{ScrollBar, Surface, SurfaceTone, paint_outer_ring};
 
@@ -99,6 +101,11 @@ impl Identity {
     /// Returns the identity of `key` inside `scope`.
     fn new(scope: Option<Self>, key: u64) -> Self {
         Self(hash_of(&(scope, key)))
+    }
+
+    /// Returns the identity of the part with the number `part` of this element.
+    pub(crate) fn part(self, part: usize) -> Self {
+        Self(hash_of(&(self, part)))
     }
 
     /// Returns the lower and the upper half of its number.
@@ -241,6 +248,11 @@ pub enum Pick {
     Area(Area),
     /// Go to the next part: this many to the right and down (arrow keys).
     Move(i8, i8),
+    /// Click the part with this number, as a program does that was told of it
+    /// ([`Telling::parts`](crate::tell::Telling::parts)).
+    Part(usize),
+    /// Go to the part with this number, as the arrow keys do.
+    Cursor(usize),
     /// Pick or drop the part gone to (Enter or Space).
     Toggle,
     /// Drop everything picked (Escape).
@@ -736,6 +748,8 @@ pub struct Element<Msg> {
 
 /// What an element says beside what its [`Draw::tell`] does, and what sets its value.
 struct Told<Msg> {
+    /// See [`Element::untold`].
+    is_silent: bool,
     /// See [`Element::told`].
     name: Option<String>,
     /// See [`Element::told_value`].
@@ -759,6 +773,7 @@ type OnNumber<Msg> = Box<dyn Fn(f64) -> Option<Msg>>;
 impl<Msg> Default for Told<Msg> {
     fn default() -> Self {
         Self {
+            is_silent: false,
             name: None,
             value: None,
             group: None,
@@ -1356,6 +1371,14 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Returns the element that a screen reader is told nothing of, since something else
+    /// says it better.
+    #[must_use]
+    pub fn untold(mut self) -> Self {
+        self.told_mut().is_silent = true;
+        self
+    }
+
     /// Returns the element with `value` for a screen reader in place of the one it shows, e.g.
     /// "Level 4 of 5".
     #[must_use]
@@ -1828,13 +1851,15 @@ impl<Msg> Element<Msg> {
             let is_control = self.is_control(&telling);
             let says = telling.kind != Kind::Nothing && !around.hides_texts;
             let has_news = told.is_some_and(|told| told.news.is_some());
-            if is_control || says || has_news {
+            // What is in a silent element belongs to the one around it.
+            let is_silent = told.is_some_and(|told| told.is_silent);
+            if !is_silent && (is_control || says || has_news) {
                 inside.node = Some(teller.description.nodes.len());
                 let context = Around {
                     device: inside.device,
                     ..around
                 };
-                self.add_node(telling, context, NodeId { at: id }, teller);
+                self.add_node(telling, context, id, teller);
             }
             if is_control {
                 inside.label = None;
@@ -1871,12 +1896,14 @@ impl<Msg> Element<Msg> {
         &self,
         mut telling: Telling,
         around: Around<'_>,
-        id: NodeId,
+        at: Identity,
         teller: &mut Teller<'_>,
     ) {
         let theme = teller.theme;
         let told = self.told.as_deref();
         let is_control = self.is_control(&telling);
+        let id = NodeId { at, part: None };
+        let parts = std::mem::take(&mut telling.parts);
         let names = Names {
             inside: if is_control {
                 self.texts_inside(theme).join(", ")
@@ -1912,6 +1939,7 @@ impl<Msg> Element<Msg> {
         }
         // Without a key nobody can say later which one is meant.
         let has_key = self.key.is_some();
+        let (enabled, index) = (telling.enabled, teller.description.nodes.len());
         teller.description.nodes.push(Node {
             id,
             parent: around.node,
@@ -1928,6 +1956,53 @@ impl<Msg> Element<Msg> {
             draft: self.edit.as_ref().map(|edit| edit.draft(true)),
             news,
         });
+        for (number, part) in parts.into_iter().enumerate() {
+            // A number that no part has only keeps its place.
+            if part.kind == Kind::Nothing {
+                continue;
+            }
+            let id = NodeId {
+                at,
+                part: Some(number),
+            };
+            if part.has_cursor && teller.focused == Some(self.id) {
+                teller.description.focus = Some(id);
+            }
+            let takes = has_key && part.kind == Kind::Part;
+            teller.description.nodes.push(Node {
+                id,
+                parent: Some(index),
+                telling: Telling {
+                    name: part.name,
+                    is_on: part.is_on,
+                    enabled,
+                    ..Telling::new(part.kind)
+                },
+                help: String::new(),
+                rect: part.rect,
+                seen: part.rect.intersection(around.view),
+                can: Can {
+                    click: takes && self.on_pick.is_some(),
+                    focus: takes && self.takes_focus(),
+                    number: false,
+                    text: false,
+                },
+                draft: None,
+                news: None,
+            });
+        }
+    }
+
+    /// Returns whether a click on the part with the number `part` of element `id` does
+    /// something now.
+    pub(crate) fn takes_part(&self, id: WidgetId, part: usize, theme: &Theme) -> bool {
+        self.find(id).is_some_and(|element| {
+            let telling = element.telling(theme);
+            let takes = |part: &PartTelling| part.kind == Kind::Part;
+            element.on_pick.is_some()
+                && telling.enabled
+                && telling.parts.get(part).is_some_and(takes)
+        })
     }
 
     /// Returns what the element says of itself, with what [`Told`] puts in its place.

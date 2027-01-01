@@ -38,14 +38,24 @@ pub enum Kind {
     Number,
     /// A text or a code to type.
     Field,
+    /// A drawing or a bar whose parts are told one by one, such as the keys of a keyboard.
+    List,
+    /// One part of a drawing or a bar that a click does something with.
+    Part,
 }
 
 impl Kind {
     /// Returns whether it is something to use, also while it is disabled.
     pub(crate) const fn is_control(self) -> bool {
         match self {
-            Self::Nothing | Self::Text | Self::Heading(_) | Self::Picture | Self::Tabs => false,
-            Self::Button
+            Self::Nothing
+            | Self::Text
+            | Self::Heading(_)
+            | Self::Picture
+            | Self::Tabs
+            | Self::List => false,
+            Self::Part
+            | Self::Button
             | Self::Switch
             | Self::Choice
             | Self::Tab
@@ -85,6 +95,25 @@ pub struct Telling {
     pub is_on: Option<bool>,
     /// Whether it can be used.
     pub enabled: bool,
+    /// Whether several of its parts can be chosen at once.
+    pub several: bool,
+    /// What is told one by one inside it, such as the keys of a drawing.
+    pub parts: Vec<PartTelling>,
+}
+
+/// One part of what a widget draws.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartTelling {
+    /// [`Kind::Part`] for what a click does something with, else [`Kind::Text`].
+    pub kind: Kind,
+    /// Its whole name, with what it shows.
+    pub name: String,
+    /// Where it is in the window.
+    pub rect: Rect,
+    /// Whether it is chosen; `None` for what shows none of that.
+    pub is_on: Option<bool>,
+    /// Whether the keyboard focus of the widget stands on it.
+    pub has_cursor: bool,
 }
 
 impl Telling {
@@ -112,6 +141,8 @@ impl Telling {
             range: None,
             is_on: None,
             enabled: true,
+            parts: Vec::new(),
+            several: false,
         }
     }
 }
@@ -146,13 +177,18 @@ pub struct News {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId {
     pub(crate) at: Identity,
+    /// The number of a part of the element, see [`Telling::parts`].
+    pub(crate) part: Option<usize>,
 }
 
 impl NodeId {
     /// Returns it as two numbers, for an interface that has no larger ones.
     #[must_use]
     pub fn halves(self) -> [i32; 2] {
-        self.at.halves()
+        match self.part {
+            Some(part) => self.at.part(part).halves(),
+            None => self.at.halves(),
+        }
     }
 }
 
@@ -185,6 +221,8 @@ pub enum Act {
     Focus,
     /// Bring it into view.
     Reveal,
+    /// Drop it from what is chosen, where several can be; nothing happens to what is not.
+    Unselect,
     /// Set its value, one of its [`Range`]; the nearest that it can take is used.
     Number(f64),
     /// Put this text in place of the one in it.
@@ -230,7 +268,18 @@ impl Description {
     pub fn at(&self, point: Point) -> Option<&Node> {
         // What is inside comes after what is around it, and a popup after the page.
         let mut nodes = self.nodes.iter().rev();
-        nodes.find(|node| node.seen.is_some_and(|seen| seen.contains(point)))
+        let holds = |node: &&Node| node.seen.is_some_and(|seen| seen.contains(point));
+        let found = nodes.find(holds)?;
+        let in_list = |parent: usize| self.nodes[parent].telling.kind == Kind::List;
+        if found.telling.kind != Kind::Part || !found.parent.is_some_and(in_list) {
+            return Some(found);
+        }
+        // Of the parts of one list the mouse takes the first that holds the point; in a
+        // picture it is the one on top, which comes last.
+        let mut parts = self.nodes.iter();
+        parts.find(|node| {
+            node.parent == found.parent && node.telling.kind == Kind::Part && holds(node)
+        })
     }
 }
 
@@ -895,5 +944,25 @@ mod tests {
         assert!(has_grown(&program), "a rebuild");
         program.describe();
         assert!(!has_grown(&program), "nothing");
+    }
+
+    #[test]
+    fn controls_in_a_silent_element_are_in_no_circle() {
+        let page = described(|| {
+            let button = Element::from(Button::primary("Open").on_click(1)).key("open");
+            let silent = Element::column(vec![button]).told("Container").untold();
+            Element::column(vec![silent])
+        });
+
+        let around = |index: usize| page.nodes[index].parent;
+        let parents: Vec<_> = (0..page.nodes.len()).map(around).collect();
+        assert!(
+            parents
+                .iter()
+                .enumerate()
+                .all(|(index, parent)| parent.is_none_or(|parent| parent < index)),
+            "{:#?}",
+            page.nodes
+        );
     }
 }

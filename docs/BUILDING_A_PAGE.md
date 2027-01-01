@@ -181,7 +181,21 @@ before the name of each choice (`Group` does it with its title),
 as group, device, own name; every other control as own name, device),
 `HelpButton::named` (`Group::help` and `PageHead::help` take the name first),
 `Slider::named` for a slider after a sign, and `Equalizer::told` for the names and
-values of its bands. A failure that the page shows is news that is told at once
+values of its bands.
+
+A drawing or a chart says its own words. `PartMap` tells each part that can be
+picked by its name: add what the open tab is about with `MapPart::says`, and
+light colors with `PartMap::told_colors`. `ShapeMap` names a part by its notes,
+so each part that takes a click needs a note with words. `GradientBar` needs
+`GradientBar::told_colors` and `Element::told`, a `LevelChart` `LevelChart::spoken`
+and `Element::told`, a `TimeLine` `Element::told` and `Element::told_value`. A new
+widget with parts of its own puts them in `Telling::parts` and takes
+`Pick::Part`. `PartMap::several` says that several can be picked,
+`PartMap::clicked_only` that a click does something else than pick one,
+`MapPart::called` gives a sign a name in words, and `Element::untold` leaves out
+a text that something else says better.
+
+A failure that the page shows is news that is told at once
 (`Element::announced` with `Tone::Urgent`); where the same one can happen again,
 `Banner::announced_times` tells it again. No serial number, unit ID or address is
 ever told.

@@ -10,7 +10,7 @@ use crate::canvas::{Canvas, Fill, Stroke, TextAlign, TextMeasure, TextStyle};
 use crate::element::{Area, Draw, Element, Pick, State};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{SINK, ScanCode};
-use crate::tell::{Kind, Telling};
+use crate::tell::{Kind, PartTelling, Telling};
 use crate::theme::{Color, Glyph, TextRole, Theme};
 use crate::widget::ring::{paint_gap, paint_outer_ring, ring_reach};
 
@@ -104,6 +104,12 @@ pub struct MapPart {
     shorter: &'static [&'static str],
     /// See [`MapPart::titled`].
     title: Option<String>,
+    /// See [`MapPart::says`].
+    says: String,
+    /// See [`MapPart::called`].
+    called: Option<String>,
+    /// See [`PartMap::moving_colors`].
+    color_moves: bool,
     sign: Option<MapSign>,
     /// See [`MapPart::or_icon`].
     stand_in: Option<Glyph>,
@@ -123,6 +129,9 @@ impl MapPart {
             label: label.into(),
             shorter: &[],
             title: None,
+            says: String::new(),
+            called: None,
+            color_moves: false,
             sign: None,
             stand_in: None,
             light: None,
@@ -175,6 +184,24 @@ impl MapPart {
     #[must_use]
     pub fn titled(mut self, name: impl Into<String>) -> Self {
         self.title = Some(name.into());
+        self
+    }
+
+    /// Returns the part with `name` for a screen reader in place of the one it shows.
+    #[must_use]
+    pub fn called(mut self, name: impl Into<String>) -> Self {
+        self.called = Some(name.into());
+        self
+    }
+
+    /// Returns the part also told as `text`, after its name and what was said before, e.g.
+    /// what a key does. It is only heard.
+    #[must_use]
+    pub fn says(mut self, text: &str) -> Self {
+        if !self.says.is_empty() {
+            self.says.push_str(", ");
+        }
+        self.says.push_str(text);
         self
     }
 
@@ -382,6 +409,17 @@ pub enum MapPick {
     Clear,
 }
 
+/// How many parts of a [`PartMap`] can be chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chosen {
+    /// A click picks one.
+    One,
+    /// See [`PartMap::several`].
+    Several,
+    /// See [`PartMap::clicked_only`].
+    None,
+}
+
 /// A drawing made of parts, e.g. the keys of a keyboard, as wide as its
 /// place. With [`PartMap::body`] they lie on the dark body of the device.
 ///
@@ -409,6 +447,8 @@ pub struct PartMap {
     enabled: bool,
     /// Whether its parts are picked, see [`PartMap::on_pick`].
     picks: bool,
+    /// How many of its parts a screen reader is told as chosen.
+    chosen: Chosen,
     movement: Option<Movement>,
     /// See [`PartMap::replayed`].
     replayed: Replayed,
@@ -418,6 +458,18 @@ pub struct PartMap {
     clicked: Option<usize>,
     /// The keys that the user holds.
     held: Vec<ScanCode>,
+    /// See [`PartMap::told_colors`].
+    color_words: Option<ColorWords>,
+}
+
+/// Names a color in words.
+#[derive(Clone)]
+struct ColorWords(Rc<dyn Fn(Color) -> String>);
+
+impl fmt::Debug for ColorWords {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ColorWords")
+    }
 }
 
 /// The parts that a replay holds down, each with the time it does.
@@ -479,12 +531,21 @@ impl PartMap {
             cursor: None,
             enabled: true,
             picks: false,
+            chosen: Chosen::One,
             movement: None,
             replayed: Replayed(Vec::new()),
             replay_at: None,
             clicked: None,
             held: Vec::new(),
+            color_words: None,
         }
+    }
+
+    /// Returns the map telling the light of each lit part, named by `name`, after all else.
+    #[must_use]
+    pub fn told_colors(mut self, name: impl Fn(Color) -> String + 'static) -> Self {
+        self.color_words = Some(ColorWords(Rc::new(name)));
+        self
     }
 
     /// Returns the map on a dark body that reaches `margin`, in the unit of the map,
@@ -640,6 +701,32 @@ impl PartMap {
         key.is_some_and(|key| self.held.contains(&key))
     }
 
+    /// Returns the map on which several parts can be picked at once, which a screen reader
+    /// is told.
+    #[must_use]
+    pub const fn several(mut self) -> Self {
+        self.chosen = Chosen::Several;
+        self
+    }
+
+    /// Returns the map on which a click does something else with a part than pick it, so a
+    /// screen reader is told parts to click and none to choose.
+    #[must_use]
+    pub const fn clicked_only(mut self) -> Self {
+        self.chosen = Chosen::None;
+        self
+    }
+
+    /// Returns the map on which the parts that `moves` tells change their color by
+    /// themselves, so a screen reader is not told the color of the moment.
+    #[must_use]
+    pub fn moving_colors(mut self, moves: impl Fn(usize) -> bool) -> Self {
+        for (index, part) in self.parts.iter_mut().enumerate() {
+            part.color_moves = moves(index);
+        }
+        self
+    }
+
     /// Returns the map as an element that sends what `on_pick` makes of each
     /// pick; `None` sends nothing.
     pub fn on_pick<Msg: 'static>(
@@ -655,6 +742,8 @@ impl PartMap {
                 Pick::Move(right, down) => {
                     MapPick::Cursor(next_part(&spots, cursor, (right, down))?)
                 }
+                Pick::Part(part) => MapPick::Part(part),
+                Pick::Cursor(part) => MapPick::Cursor(part),
                 Pick::Toggle => MapPick::Part(cursor?),
                 Pick::Clear => MapPick::Clear,
             };
@@ -1152,7 +1241,8 @@ impl Draw for PartMap {
                 }
             }
             Pick::Toggle => self.cursor,
-            Pick::Move(..) | Pick::Clear => None,
+            Pick::Part(part) => Some(part),
+            Pick::Move(..) | Pick::Cursor(_) | Pick::Clear => None,
         }
     }
 
@@ -1290,11 +1380,41 @@ impl Draw for PartMap {
         }
     }
 
-    fn tell(&self, _rect: Rect, _theme: &Theme) -> Telling {
-        Telling {
+    fn tell(&self, rect: Rect, _theme: &Theme) -> Telling {
+        let mut telling = Telling {
             enabled: self.enabled,
             ..Telling::new(Kind::Picture)
+        };
+        if !self.picks || self.size.width <= 0.0 {
+            return telling;
         }
+        telling.kind = Kind::List;
+        telling.several = self.chosen == Chosen::Several;
+        let unit = rect.width / self.size.width;
+        let parts = self.parts.iter().enumerate().map(|(index, part)| {
+            let name = part.called.as_deref().or(part.title.as_deref());
+            let name = name.unwrap_or(&part.label);
+            let light = part.light.filter(|_| !part.color_moves);
+            let color = light.zip(self.color_words.as_ref());
+            let color = color.map(|(light, words)| (words.0)(light));
+            let words = [name, &part.says, color.as_deref().unwrap_or_default()];
+            let words: Vec<_> = words.into_iter().filter(|word| !word.is_empty()).collect();
+            let place = part.rect;
+            PartTelling {
+                kind: Kind::Part,
+                name: words.join(", "),
+                rect: Rect::new(
+                    rect.x + place.x * unit,
+                    rect.y + place.y * unit,
+                    place.width * unit,
+                    place.height * unit,
+                ),
+                is_on: (self.chosen != Chosen::None).then_some(part.selected),
+                has_cursor: self.cursor == Some(index),
+            }
+        });
+        telling.parts = parts.collect();
+        telling
     }
 }
 

@@ -27,13 +27,14 @@ use windows::Win32::UI::Accessibility::{
     UIA_GroupControlTypeId, UIA_HasKeyboardFocusPropertyId, UIA_HeadingLevelPropertyId,
     UIA_HelpTextPropertyId, UIA_ImageControlTypeId, UIA_InvokePatternId,
     UIA_IsContentElementPropertyId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
-    UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_MenuItemControlTypeId,
-    UIA_NamePropertyId, UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_RadioButtonControlTypeId,
-    UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId, UIA_ScrollItemPatternId,
-    UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_SelectionPatternId,
-    UIA_SliderControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
-    UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
-    UIA_ValueValuePropertyId, UiaAppendRuntimeId, UiaHostProviderFromHwnd, UiaRect,
+    UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_ListControlTypeId,
+    UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID,
+    UIA_PROPERTY_ID, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
+    UIA_RangeValueValuePropertyId, UIA_ScrollItemPatternId, UIA_SelectionItemIsSelectedPropertyId,
+    UIA_SelectionItemPatternId, UIA_SelectionPatternId, UIA_SliderControlTypeId,
+    UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId,
+    UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
+    UiaAppendRuntimeId, UiaHostProviderFromHwnd, UiaRect,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::IsIconic;
@@ -194,6 +195,17 @@ impl NodeProvider {
         ask(&self.link, self.node, act)
     }
 
+    /// Asks for `act` if the container of the node lets several be chosen.
+    fn ask_of_several(&self, act: Act) -> Result<()> {
+        let (page, index) = self.find()?;
+        let nodes = &page.told.nodes;
+        let around = nodes[index].parent.map(|parent| &nodes[parent]);
+        if !around.is_some_and(|node| node.telling.several) {
+            return Err(error(UIA_E_INVALIDOPERATION));
+        }
+        self.ask(act)
+    }
+
     fn other(&self, node: &Node) -> Self {
         Self {
             link: self.link.again(),
@@ -335,12 +347,15 @@ impl ISelectionItemProvider_Impl for NodeProvider_Impl {
     }
 
     fn AddToSelection(&self) -> Result<()> {
-        // Only one of them is chosen at a time.
-        Err(error(UIA_E_INVALIDOPERATION))
+        let (page, index) = self.find()?;
+        if !may_add(&page.told.nodes, index) {
+            return Err(error(UIA_E_INVALIDOPERATION));
+        }
+        self.ask(Act::Select)
     }
 
     fn RemoveFromSelection(&self) -> Result<()> {
-        Err(error(UIA_E_INVALIDOPERATION))
+        self.ask_of_several(Act::Unselect)
     }
 
     fn IsSelected(&self) -> Result<BOOL> {
@@ -351,8 +366,8 @@ impl ISelectionItemProvider_Impl for NodeProvider_Impl {
         let (page, index) = self.find()?;
         let nodes = &page.told.nodes;
         let around = nodes[index].parent.map(|parent| &nodes[parent]);
-        let tabs = around.filter(|node| node.telling.kind == Kind::Tabs);
-        Ok(self.other(tabs.ok_or_else(nothing)?).into())
+        let holds = |node: &&Node| matches!(node.telling.kind, Kind::Tabs | Kind::List);
+        Ok(self.other(around.filter(holds).ok_or_else(nothing)?).into())
     }
 }
 
@@ -369,11 +384,12 @@ impl ISelectionProvider_Impl for NodeProvider_Impl {
     }
 
     fn CanSelectMultiple(&self) -> Result<BOOL> {
-        Ok(false.into())
+        self.read(|node| node.telling.several.into())
     }
 
     fn IsSelectionRequired(&self) -> Result<BOOL> {
-        Ok(true.into())
+        // One tab is always open; of the parts of a drawing none may be picked.
+        self.read(|node| (node.telling.kind == Kind::Tabs).into())
     }
 }
 
@@ -466,7 +482,11 @@ pub(super) fn properties(node: &Node) -> Properties {
         Kind::Text | Kind::Heading(_) => (UIA_TextControlTypeId, None),
         // Windows knows no picture to click.
         Kind::Picture if !can_click => (UIA_ImageControlTypeId, None),
-        Kind::Picture | Kind::Button => (UIA_ButtonControlTypeId, None),
+        // A part that can be chosen is an item; one that is only clicked is a button, as below.
+        Kind::Part if telling.is_on.is_some() => {
+            (UIA_ListItemControlTypeId, Some(UIA_SelectionItemPatternId))
+        }
+        Kind::Picture | Kind::Button | Kind::Part => (UIA_ButtonControlTypeId, None),
         Kind::Switch => (UIA_ButtonControlTypeId, Some(UIA_TogglePatternId)),
         Kind::Choice => (
             UIA_RadioButtonControlTypeId,
@@ -480,6 +500,7 @@ pub(super) fn properties(node: &Node) -> Properties {
         ),
         Kind::Slider => (UIA_SliderControlTypeId, None),
         Kind::Number | Kind::Field => (UIA_EditControlTypeId, None),
+        Kind::List => (UIA_ListControlTypeId, Some(UIA_SelectionPatternId)),
     };
     let has_value = has_value(telling.kind);
     let name = if has_value || telling.value.is_empty() {
@@ -491,7 +512,7 @@ pub(super) fn properties(node: &Node) -> Properties {
     };
     let patterns = [
         state,
-        (can_click && (state.is_none() || telling.kind == Kind::MenuItem))
+        (can_click && (state.is_none() || matches!(telling.kind, Kind::MenuItem | Kind::Part)))
             .then_some(UIA_InvokePatternId),
         telling.range.map(|_| UIA_RangeValuePatternId),
         has_value.then_some(UIA_ValuePatternId),
@@ -550,17 +571,35 @@ const fn toggle_state(is_on: Option<bool>) -> ToggleState {
     }
 }
 
+/// Returns whether the node at `index` can be chosen beside what is chosen in its container: in
+/// a list that takes several, or in one that takes one while no other is chosen.
+fn may_add(nodes: &[Node], index: usize) -> bool {
+    let Some(around) = nodes[index].parent else {
+        return false;
+    };
+    let is_other_chosen = || {
+        let mut others = nodes.iter().enumerate();
+        others.any(|(other, node)| {
+            other != index && node.parent == Some(around) && node.telling.is_on == Some(true)
+        })
+    };
+    let telling = &nodes[around].telling;
+    telling.several || telling.kind == Kind::List && !is_other_chosen()
+}
+
 /// Returns whether the page takes `act` for `node`.
 pub(super) fn takes(node: &Node, act: &Act) -> bool {
     let can = node.can;
     let is_used = can.click || can.focus || can.number || can.text;
-    // The chosen one may take no click, and to choose it is no failure.
-    if *act == Act::Select && node.telling.is_on == Some(true) {
+    // The chosen one may take no click, and to choose it is no failure; nor is to drop what is
+    // not chosen.
+    let chosen = node.telling.is_on == Some(true);
+    if (*act == Act::Select && chosen) || (*act == Act::Unselect && !chosen) {
         return true;
     }
     node.telling.enabled
         && match act {
-            Act::Click | Act::Select => can.click,
+            Act::Click | Act::Select | Act::Unselect => can.click,
             Act::Focus => can.focus,
             Act::Number(_) => can.number,
             Act::Text(_) => can.text,
@@ -650,6 +689,60 @@ mod tests {
         assert_eq!(it.kind, UIA_ButtonControlTypeId);
         assert_eq!(it.name, "Sidetone");
         assert_eq!(it.patterns, [UIA_TogglePatternId, UIA_ScrollItemPatternId]);
+    }
+
+    #[test]
+    fn key_of_a_drawing_is_an_item_that_can_be_chosen_and_clicked() {
+        let mut node = node(|| Element::from(Button::primary("W").on_click(1)).key("w"));
+        node.telling.kind = Kind::Part;
+        node.telling.is_on = Some(false);
+
+        let it = properties(&node);
+
+        assert_eq!(it.kind, UIA_ListItemControlTypeId);
+        assert_eq!(
+            it.patterns[..2],
+            [UIA_SelectionItemPatternId, UIA_InvokePatternId]
+        );
+    }
+
+    #[test]
+    fn list_has_a_selection_and_to_drop_what_is_not_chosen_is_no_failure() {
+        let mut node = node(|| Element::from(Button::primary("W").on_click(1)).key("w"));
+        node.telling.kind = Kind::List;
+
+        assert!(properties(&node).patterns.contains(&UIA_SelectionPatternId));
+
+        node.telling.is_on = Some(false);
+        node.can.click = false;
+        assert!(takes(&node, &Act::Unselect));
+        node.telling.is_on = Some(true);
+        assert!(!takes(&node, &Act::Unselect));
+    }
+
+    #[test]
+    fn part_can_be_added_to_a_list_that_takes_one_while_nothing_else_is_chosen() {
+        let part = |kind, is_on| {
+            let mut node = node(|| Element::from(Button::primary("W").on_click(1)).key("w"));
+            node.telling.kind = kind;
+            node.telling.is_on = is_on;
+            node
+        };
+        let page = |kind, several, chosen: [bool; 2]| {
+            let mut around = part(kind, None);
+            around.telling.several = several;
+            let parts = chosen.map(|is_on| Node {
+                parent: Some(0),
+                ..part(Kind::Part, Some(is_on))
+            });
+            [around].into_iter().chain(parts).collect::<Vec<_>>()
+        };
+
+        assert!(may_add(&page(Kind::List, false, [false, false]), 1));
+        assert!(may_add(&page(Kind::List, false, [true, false]), 1));
+        assert!(!may_add(&page(Kind::List, false, [false, true]), 1));
+        assert!(may_add(&page(Kind::List, true, [false, true]), 1));
+        assert!(!may_add(&page(Kind::Tabs, false, [false, false]), 1));
     }
 
     #[test]

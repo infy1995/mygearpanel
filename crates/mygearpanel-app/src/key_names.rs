@@ -45,6 +45,28 @@ pub(crate) fn full_name(layout: &KeyboardLayout, part: &KeyboardPart, strings: &
     }
 }
 
+/// Returns the [name](full_name) of `part` for a screen reader, which reads a punctuation
+/// mark wrongly or not at all: its name in words.
+pub(crate) fn told_name(layout: &KeyboardLayout, part: &KeyboardPart, strings: &Strings) -> String {
+    let PartLabel::Printed(label) = part.label else {
+        return full_name(layout, part, strings);
+    };
+    let Some(index) = PUNCTUATION.iter().position(|&mark| mark == label) else {
+        return full_name(layout, part, strings);
+    };
+    let name = strings.punctuation_names[index];
+    if is_on_number_pad(part.id) {
+        format!("Num {}", name.to_lowercase())
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The marks that [`told_name`] spells out, in the order of their names.
+const PUNCTUATION: [&str; 13] = [
+    "`", "-", "=", "[", "]", "\\", ";", "'", ",", ".", "/", "*", "+",
+];
+
 /// Returns the [name](full_name) of `part` where it stands after another key, such as
 /// "Fn + left Shift".
 pub(crate) fn name_after(

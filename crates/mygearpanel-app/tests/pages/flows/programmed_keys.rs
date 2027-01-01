@@ -161,7 +161,8 @@ fn modifiers_are_told_as_switches() {
 
     let page = app.program.describe();
 
-    let tellings = page.nodes.iter().map(|node| &node.telling);
+    let nodes = page.nodes.iter().map(|node| &node.telling);
+    let tellings = nodes.filter(|it| it.kind == Kind::Switch);
     let modifiers = tellings.filter(|it| ["Ctrl", "Shift", "Alt", "Win"].contains(&&*it.name));
     let states: Vec<_> = modifiers.map(|it| (it.kind, it.is_on)).collect();
     let expected = [true, true, false, false].map(|is_on| (Kind::Switch, Some(is_on)));
