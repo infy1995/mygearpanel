@@ -516,6 +516,22 @@ mod tests {
     }
 
     #[test]
+    fn curve_of_a_backup_is_in_use() {
+        let headset = FakeHeadset::new();
+        let mut run = Run::with_backup("in-use", &headset);
+        run.apply(HeadsetSetting::GamePreset(GamePreset::Bass));
+        let unused = "custom_curve.game.in_use = no";
+        assert!(run.settings_file().contains(unused));
+        run.compare();
+
+        let state = run.restore(RestoreTask::Restore);
+
+        assert!(matches!(state, RestoreState::Restored(_)), "{state:?}");
+        let file = run.settings_file();
+        assert!(!file.contains(unused), "{file}");
+    }
+
+    #[test]
     fn curve_that_breaks_off_is_marked_and_finished_by_the_next_try() {
         let headset = FakeHeadset::new();
         let mut run = Run::with_backup("half", &headset);

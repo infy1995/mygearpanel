@@ -13,6 +13,7 @@
 //! 0c45:80cc.pairs_on = no
 //! 1038:22a1.custom_curve.game = 20000100c302...
 //! 1038:22a1.custom_curve.game.unfinished = yes
+//! 1038:22a1.custom_curve.mic.in_use = no
 //! ```
 //!
 //! The part before the first dot is the device key (`vendor_id:product_id`,
@@ -29,6 +30,9 @@
 //! forgets it when a preset is chosen: a text of its driver, for the game sound
 //! (`game`) or the microphone (`mic`). It is `unfinished` while it is written
 //! to the headset, and after that failed: the headset may have a part of it.
+//! It is not `in_use` after the headset used a preset: what it uses then is that preset,
+//! also changed, and never takes the place of the curve. No line means that it is in use. An
+//! unfinished curve has no such line: what comes after it tells anew.
 //! If a key appears twice, the last line wins. A leading UTF-8 byte order mark
 //! is ignored.
 //!
@@ -63,6 +67,8 @@ const PAIRS_ON: &str = "pairs_on";
 
 /// The last part of the name of the line that a curve is unfinished.
 const UNFINISHED: &str = "unfinished";
+/// The last part of the name of the line that a curve is not in use.
+const IN_USE: &str = "in_use";
 
 /// What a line of the file is wrong with. Only used to word the message
 /// that goes to stderr.
@@ -171,6 +177,8 @@ pub struct SettingsStore {
     custom_curves: BTreeMap<String, String>,
     /// Those of them, by the same text, that the headset may have only in part.
     unfinished_curves: BTreeSet<String>,
+    /// Those of them, by the same text, since whose last use the headset used a preset.
+    unused_curves: BTreeSet<String>,
     /// Whether the pairs of keys are switched on, as each keyboard told last.
     pairs_on: BTreeMap<DeviceKey, bool>,
     /// Lines this version does not understand, kept as they were read.
@@ -307,6 +315,30 @@ impl SettingsStore {
         }
     }
 
+    /// Tells whether what `equalizer` of `device` has is the saved curve, also changed
+    /// since then, and not a preset. Without a saved one there is nothing to keep.
+    #[must_use]
+    pub fn is_curve_in_use(&self, device: DeviceKey, equalizer: Equalizer) -> bool {
+        let key = curve_key(device, equalizer);
+        !(self.custom_curves.contains_key(&key) && self.unused_curves.contains(&key))
+    }
+
+    /// Remembers whether `equalizer` of `device` uses the saved curve. Returns whether
+    /// that is new.
+    pub fn set_curve_in_use(
+        &mut self,
+        device: DeviceKey,
+        equalizer: Equalizer,
+        is_in_use: bool,
+    ) -> bool {
+        let key = curve_key(device, equalizer);
+        if is_in_use {
+            self.unused_curves.remove(&key)
+        } else {
+            self.unused_curves.insert(key)
+        }
+    }
+
     /// Returns whether the pairs of keys of `device` are switched on, as it told last on
     /// any connection, or `None` if it never told.
     #[must_use]
@@ -337,6 +369,9 @@ impl SettingsStore {
         }
         for key in &self.unfinished_curves {
             let _ = writeln!(text, "{key}.{UNFINISHED} = yes");
+        }
+        for key in self.unused_curves.difference(&self.unfinished_curves) {
+            let _ = writeln!(text, "{key}.{IN_USE} = no");
         }
         for (device, are_on) in &self.pairs_on {
             let value = if *are_on { "yes" } else { "no" };
@@ -487,6 +522,10 @@ fn parse_line(store: &mut SettingsStore, line: &str) -> Result<(), LineError> {
         }
         if *rest == [UNFINISHED] && value == "yes" {
             store.set_curve_unfinished(device, equalizer, true);
+            return Ok(());
+        }
+        if *rest == [IN_USE] && value == "no" {
+            store.set_curve_in_use(device, equalizer, false);
             return Ok(());
         }
     }
@@ -672,6 +711,26 @@ mod tests {
 
         let (store, _) = parse(&text.replace(curve, ""));
         assert!(!store.is_curve_unfinished(headset, Equalizer::Game));
+    }
+
+    #[test]
+    fn curve_not_in_use_is_read_and_written_back() {
+        let headset = DeviceKey::new(0x1038, 0x22A1);
+        let curve = "1038:22a1.custom_curve.game = 2000\n";
+        let text = format!("{curve}1038:22a1.custom_curve.game.in_use = no\n");
+
+        let (mut store, errors) = parse(&text);
+
+        assert_eq!(errors, Vec::<LineError>::new());
+        assert!(!store.is_curve_in_use(headset, Equalizer::Game));
+        assert!(store.is_curve_in_use(headset, Equalizer::Mic));
+        assert_eq!(store.to_text(), text);
+        assert!(!store.set_curve_in_use(headset, Equalizer::Game, false));
+        assert!(store.set_curve_in_use(headset, Equalizer::Game, true));
+        assert_eq!(store.to_text(), curve);
+        // Alone it says nothing.
+        let (store, _) = parse(&text.replace(curve, ""));
+        assert!(store.is_curve_in_use(headset, Equalizer::Game));
     }
 
     #[test]

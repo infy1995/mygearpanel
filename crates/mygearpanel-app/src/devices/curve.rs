@@ -6,6 +6,10 @@
 //! another program from a curve of the user. It goes back to the headset only when
 //! the user chooses "Custom", never on a connect.
 //!
+//! A preset whose bands were moved looks like a curve of the user's own. So the file says
+//! whether the headset used a preset since the saved curve was last in use: what it has then
+//! never replaces the saved one.
+//!
 //! A curve can take a second to write. The file says while it is written that the
 //! headset may have a part of it, so that such a part never replaces the whole one,
 //! also after a crash or a lost link.
@@ -14,8 +18,7 @@
 //! memory, and the file is tried again.
 
 use mygearpanel_core::{
-    Equalizer, Error, GamePreset, HeadsetSetting, HeadsetSettingKind, MicPreset, Setting,
-    SettingKind,
+    Equalizer, GamePreset, HeadsetSetting, HeadsetSettingKind, MicPreset, Setting, SettingKind,
 };
 
 use super::{Environment, Msg, Worker, check};
@@ -23,7 +26,9 @@ use super::{Environment, Msg, Worker, check};
 impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Gets ready for `setting`, a preset or "Custom" of an equalizer of the headset
     /// in slot `index`: writes the user's own curve that it uses now to the file, or
-    /// that a curve is on its way. Does nothing for another setting.
+    /// that a curve is on its way. Does nothing for another setting. A curve that
+    /// is not in use stays as it is saved. Before "Custom" the headset is asked all the same:
+    /// without an answer no curve is on its way.
     ///
     /// # Errors
     ///
@@ -34,26 +39,21 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         index: usize,
         setting: Setting,
     ) -> mygearpanel_core::Result<()> {
-        let kind = setting.kind();
-        let mut equalizers = Equalizer::ALL.into_iter();
-        let Some(equalizer) = equalizers.find(|it| it.preset_kind() == kind) else {
+        let Some(equalizer) = equalizer_of_preset(setting) else {
             return Ok(());
         };
-        let slot = &mut self.slots[index];
-        let key = slot.key;
-        let is_tried_once = slot.reports_waking();
-        let device = slot.device.as_mut().ok_or(Error::Disconnected)?;
-        let curve = match device.custom_curve(equalizer) {
-            Err(Error::Timeout) if !is_tried_once => device.custom_curve(equalizer)?,
-            result => result?,
-        };
+        let key = self.slots[index].key;
+        let brings_back = self.chosen_curve(index, setting).is_some();
+        let is_in_use = self.store.is_curve_in_use(key, equalizer);
         let mut is_changed = false;
-        if let Some(curve) = curve
+        if (is_in_use || brings_back)
+            && let Some(curve) = self.ask_patiently(index, |it| it.custom_curve(equalizer))?
+            && is_in_use
             && !self.store.is_curve_unfinished(key, equalizer)
         {
             is_changed |= self.store.set_custom_curve(key, equalizer, curve);
         }
-        if self.chosen_curve(index, setting).is_some() {
+        if brings_back {
             is_changed |= self.store.set_curve_unfinished(key, equalizer, true);
         }
         // Now and not in a moment: the headset is about to forget it.
@@ -75,7 +75,42 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         };
         let key = self.slots[index].key;
         if self.store.set_curve_unfinished(key, equalizer, false) {
+            // A band over a part of the curve does not make it the user's own.
+            if matches!(
+                setting,
+                Setting::Headset(HeadsetSetting::EqualizerBand { .. })
+            ) {
+                self.store.set_curve_in_use(key, equalizer, false);
+            }
             self.schedule_save();
+        }
+    }
+
+    /// Notes that the headset in slot `index` uses `setting`, if that is a preset or "Custom":
+    /// whether the saved curve is in use.
+    pub(super) fn follow_preset(&mut self, index: usize, setting: Setting) {
+        let Some(equalizer) = equalizer_of_preset(setting) else {
+            return;
+        };
+        let key = self.slots[index].key;
+        let is_custom = setting == custom_of(equalizer);
+        if self.store.custom_curve(key, equalizer).is_some()
+            && self.store.set_curve_in_use(key, equalizer, is_custom)
+        {
+            self.schedule_save();
+        }
+    }
+
+    /// Follows the presets that the headsets reported, e.g. one that another program chose.
+    /// "Custom" says nothing: it can be a changed preset.
+    pub(super) fn follow_reported_presets(&mut self) {
+        for index in 0..self.slots.len() {
+            for equalizer in Equalizer::ALL {
+                let preset = self.slots[index].kept_value(equalizer.preset_kind());
+                if let Some(preset) = preset.filter(|&it| it != custom_of(equalizer)) {
+                    self.follow_preset(index, preset);
+                }
+            }
         }
     }
 
@@ -108,6 +143,12 @@ pub(super) const fn custom_of(equalizer: Equalizer) -> Setting {
         Equalizer::Game => HeadsetSetting::GamePreset(GamePreset::Custom),
         Equalizer::Mic => HeadsetSetting::MicPreset(MicPreset::Custom),
     })
+}
+
+/// Returns the equalizer whose preset, or "Custom", is `setting`.
+fn equalizer_of_preset(setting: Setting) -> Option<Equalizer> {
+    let mut equalizers = Equalizer::ALL.into_iter();
+    equalizers.find(|it| it.preset_kind() == setting.kind())
 }
 
 /// Returns the equalizer that `setting` switches to the user's own curve.

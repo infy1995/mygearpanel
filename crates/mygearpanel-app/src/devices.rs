@@ -2465,6 +2465,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         if matches!(result, Ok(()) | Err(Error::InvalidValue { .. })) {
             self.finish_curve(index, setting);
         }
+        // Not only with the next report: the app may exit before.
+        if result.is_ok() {
+            self.follow_preset(index, setting);
+        }
         Ok(result?)
     }
 
@@ -3767,6 +3771,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn publish(&mut self) {
         self.follow_restart();
         self.end_failures_of_made_changes();
+        self.follow_reported_presets();
         let views: Vec<DeviceView> = self
             .slots
             .iter()
@@ -16549,6 +16554,7 @@ mod tests {
     /// chosen.
     struct CurveHeadset {
         info: DeviceInfo,
+        supported: [SettingKind; 2],
         state: Arc<Mutex<CurveState>>,
     }
 
@@ -16561,6 +16567,10 @@ mod tests {
                     name: "Arctis Nova 7 Wireless".to_owned(),
                     kind: DeviceKind::Headset,
                 },
+                supported: [
+                    Equalizer::Game.preset_kind(),
+                    first_band(Equalizer::Game).kind(),
+                ],
                 state: Arc::clone(state),
             })
         }
@@ -16572,18 +16582,25 @@ mod tests {
         }
 
         fn supported_settings(&self) -> &[SettingKind] {
-            const KINDS: [SettingKind; 1] = [SettingKind::Headset(HeadsetSettingKind::GamePreset)];
-            &KINDS
+            &self.supported
         }
 
         fn apply(&mut self, setting: Setting) -> mygearpanel_core::Result<()> {
-            let Setting::Headset(HeadsetSetting::GamePreset(preset)) = setting else {
-                return Err(Error::UnsupportedSetting(setting.kind()));
-            };
             let mut state = self.state.lock().unwrap();
-            state.taken.push(format!("{preset:?}"));
+            match setting {
+                Setting::Headset(HeadsetSetting::GamePreset(preset)) => {
+                    state.taken.push(format!("{preset:?}"));
+                    state.preset = preset;
+                }
+                // The preset becomes a curve that is not the user's own.
+                Setting::Headset(HeadsetSetting::EqualizerBand { .. }) => {
+                    state.taken.push("band".to_owned());
+                    state.preset = GamePreset::Custom;
+                    "changed".clone_into(&mut state.curve);
+                }
+                _ => return Err(Error::UnsupportedSetting(setting.kind())),
+            }
             state.note_file();
-            state.preset = preset;
             Ok(())
         }
 
@@ -16612,8 +16629,9 @@ mod tests {
             })
         }
 
-        fn read(&mut self, _kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
-            Ok(Some(game_preset(self.state.lock().unwrap().preset)))
+        fn read(&mut self, kind: SettingKind) -> mygearpanel_core::Result<Option<Setting>> {
+            let preset = game_preset(self.state.lock().unwrap().preset);
+            Ok((kind == preset.kind()).then_some(preset))
         }
 
         fn battery(&mut self) -> mygearpanel_core::Result<Option<Battery>> {
@@ -16671,6 +16689,15 @@ mod tests {
         Setting::Headset(HeadsetSetting::GamePreset(preset))
     }
 
+    fn first_band(equalizer: Equalizer) -> Setting {
+        Setting::Headset(HeadsetSetting::EqualizerBand {
+            equalizer,
+            band: mygearpanel_core::Band::all().next().unwrap(),
+            gain: mygearpanel_core::Gain::ZERO,
+            frequency_hz: None,
+        })
+    }
+
     /// Starts a worker with a [`CurveHeadset`] that uses the curve "own" and with
     /// `saved` in the settings.
     fn curve_harness(
@@ -16701,6 +16728,12 @@ mod tests {
     impl Harness {
         fn choose_preset(&mut self, preset: GamePreset, at: u64) {
             let command = Command::Apply(CURVE_KEY, game_preset(preset));
+            self.commands.send(command).unwrap();
+            self.turn_at(Duration::from_secs(at));
+        }
+
+        fn move_band(&mut self, at: u64) {
+            let command = Command::Apply(CURVE_KEY, first_band(Equalizer::Game));
             self.commands.send(command).unwrap();
             self.turn_at(Duration::from_secs(at));
         }
@@ -16898,8 +16931,192 @@ mod tests {
         assert_eq!(state.lock().unwrap().taken, ["Bass"]);
         assert_eq!(
             fs::read_to_string(&harness.path).unwrap(),
-            "1038:22a1.custom_curve.game = own\n"
+            format!("{SAVED_CURVE}1038:22a1.custom_curve.game.in_use = no\n")
         );
+    }
+
+    #[test]
+    fn preset_changed_right_before_the_exit_never_replaces_the_saved_curve() {
+        let dir = TempDir::new("curve-exit-changed");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, Some("own"));
+        for setting in [game_preset(GamePreset::Bass), first_band(Equalizer::Game)] {
+            let change = Change::Setting(setting);
+            harness.worker.pending.push((CURVE_KEY, change));
+        }
+
+        curve_restart(&mut harness, &state);
+        assert_eq!(state.lock().unwrap().taken, ["Bass", "band"]);
+        harness.choose_preset(GamePreset::Flat, 1);
+
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("own"));
+    }
+
+    #[test]
+    fn custom_over_a_changed_preset_needs_an_answer_first() {
+        let dir = TempDir::new("curve-changed-silent");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        harness.move_band(1);
+        state.lock().unwrap().unanswered = 2;
+
+        harness.choose_preset(GamePreset::Custom, 2);
+
+        assert_eq!(state.lock().unwrap().taken, ["band"]);
+        assert_eq!(failure_reasons(&harness).len(), 1);
+        let store = &harness.worker.store;
+        assert!(!store.is_curve_unfinished(CURVE_KEY, Equalizer::Game));
+        assert!(!store.is_curve_in_use(CURVE_KEY, Equalizer::Game));
+    }
+
+    #[test]
+    fn changed_preset_never_replaces_the_saved_curve() {
+        let dir = TempDir::new("curve-changed");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, Some("own"));
+        harness.choose_preset(GamePreset::Bass, 1);
+
+        harness.move_band(2);
+        harness.choose_preset(GamePreset::Flat, 3);
+        harness.choose_preset(GamePreset::Custom, 4);
+
+        assert_eq!(
+            state.lock().unwrap().taken,
+            ["Bass", "band", "Flat", "curve own"]
+        );
+        harness.worker.finish();
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), SAVED_CURVE);
+    }
+
+    /// Returns the saved curve once the settings are written.
+    fn curve_in_file(harness: &mut Harness) -> Option<String> {
+        harness.worker.finish();
+        let store = SettingsStore::load(&harness.path).content;
+        let curve = store.custom_curve(CURVE_KEY, Equalizer::Game);
+        curve.map(ToOwned::to_owned)
+    }
+
+    /// Starts the app anew with its file and the same headset.
+    fn curve_restart(harness: &mut Harness, state: &Arc<Mutex<CurveState>>) {
+        harness.worker.finish();
+        *harness = Harness::new(&harness.path, SettingsStore::load(&harness.path).content);
+        harness.will_find(vec![CurveHeadset::boxed(state)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+    }
+
+    #[test]
+    fn changed_preset_is_known_after_a_restart() {
+        let dir = TempDir::new("curve-changed-restart");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        harness.worker.save_now();
+        harness.move_band(1);
+
+        curve_restart(&mut harness, &state);
+        harness.choose_preset(GamePreset::Flat, 1);
+        harness.choose_preset(GamePreset::Custom, 2);
+
+        assert_eq!(state.lock().unwrap().taken, ["band", "Flat", "curve own"]);
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("own"));
+    }
+
+    #[test]
+    fn custom_brings_the_saved_curve_back_over_a_changed_preset() {
+        let dir = TempDir::new("curve-changed-custom");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Flat, Some("own"));
+        harness.choose_preset(GamePreset::Bass, 1);
+
+        harness.move_band(2);
+        harness.choose_preset(GamePreset::Custom, 3);
+
+        assert_eq!(state.lock().unwrap().taken, ["Bass", "band", "curve own"]);
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("own"));
+    }
+
+    #[test]
+    fn own_curve_follows_a_moved_band() {
+        let dir = TempDir::new("curve-follows");
+        let (mut harness, _state) = curve_harness(&dir, GamePreset::Bass, Some("own"));
+        harness.choose_preset(GamePreset::Custom, 1);
+
+        harness.move_band(2);
+        harness.choose_preset(GamePreset::Flat, 3);
+
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("changed"));
+    }
+
+    #[test]
+    fn first_changed_preset_becomes_the_own_curve() {
+        let dir = TempDir::new("curve-first-changed");
+        let (mut harness, _state) = curve_harness(&dir, GamePreset::Flat, None);
+        harness.choose_preset(GamePreset::Bass, 1);
+
+        harness.move_band(2);
+        harness.choose_preset(GamePreset::Flat, 3);
+
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("changed"));
+    }
+
+    #[test]
+    fn damaged_or_broken_off_curve_is_not_in_use() {
+        for (before, saved, restarts) in [
+            (GamePreset::Bass, "damaged", false),
+            (GamePreset::Bass, "own", false),
+            (GamePreset::Bass, "own", true),
+            // The own curve was in use, and a part of it was written over it.
+            (GamePreset::Custom, "own", false),
+            (GamePreset::Custom, "own", true),
+        ] {
+            let dir = TempDir::new("curve-not-in-use");
+            let (mut harness, state) = curve_harness(&dir, before, Some(saved));
+            state.lock().unwrap().breaks_off = true;
+            harness.choose_preset(GamePreset::Custom, 1);
+            assert_eq!(failure_reasons(&harness).len(), 1);
+            state.lock().unwrap().breaks_off = false;
+            if restarts {
+                curve_restart(&mut harness, &state);
+            } else {
+                harness.will_find(vec![CurveHeadset::boxed(&state)]);
+                harness.worker.start(harness.start);
+            }
+
+            harness.move_band(2);
+            harness.choose_preset(GamePreset::Flat, 3);
+
+            let taken = state.lock().unwrap().taken.clone();
+            assert!(taken.ends_with(&["band".to_owned(), "Flat".to_owned()]));
+            let curve = curve_in_file(&mut harness);
+            assert_eq!(curve.as_deref(), Some(saved), "{before:?} {restarts}");
+        }
+    }
+
+    #[test]
+    fn file_without_the_line_counts_as_in_use() {
+        let dir = TempDir::new("curve-old-file");
+        let (mut harness, state) = curve_harness(&dir, GamePreset::Custom, Some("own"));
+        state.lock().unwrap().curve = "changed".to_owned();
+        harness.worker.save_now();
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), SAVED_CURVE);
+
+        curve_restart(&mut harness, &state);
+        harness.choose_preset(GamePreset::Flat, 1);
+
+        assert_eq!(curve_in_file(&mut harness).as_deref(), Some("changed"));
+    }
+
+    #[test]
+    fn preset_of_one_equalizer_leaves_the_curve_of_the_other_alone() {
+        let dir = TempDir::new("curve-mic");
+        let (mut harness, _state) = curve_harness(&dir, GamePreset::Custom, Some("own"));
+        let voice = "voice".to_owned();
+        let worker = &mut harness.worker;
+        worker
+            .store
+            .set_custom_curve(CURVE_KEY, Equalizer::Mic, voice);
+        let preset = HeadsetSetting::MicPreset(mygearpanel_core::MicPreset::Flat);
+        worker.slots[0].kept.push(Setting::Headset(preset));
+
+        worker.follow_reported_presets();
+
+        assert!(worker.store.is_curve_in_use(CURVE_KEY, Equalizer::Game));
+        assert!(!worker.store.is_curve_in_use(CURVE_KEY, Equalizer::Mic));
     }
 
     /// What the keyboard has stored, as a whole backup.

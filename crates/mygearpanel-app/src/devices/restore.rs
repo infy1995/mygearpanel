@@ -578,7 +578,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Asks the device in slot `index`, once more after a timeout. One that is asleep then
     /// and reports when it wakes up is asked once.
-    fn ask_patiently<T>(
+    pub(super) fn ask_patiently<T>(
         &mut self,
         index: usize,
         mut ask: impl FnMut(&mut dyn Device) -> mygearpanel_core::Result<T>,
@@ -832,6 +832,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // A damaged curve was not sent.
         if matches!(result, Ok(()) | Err(Error::InvalidValue { .. })) {
             self.finish_curve(index, setting);
+        }
+        if result.is_ok() {
+            self.follow_preset(index, setting);
         }
         Ok(result?)
     }

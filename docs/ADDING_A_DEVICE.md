@@ -361,6 +361,9 @@ For headset equalizers, the driver declares each equalizer's frequencies,
 gain limit, and supported presets (in display order) in
 `Capabilities::equalizers` (`EqualizerSpec::presets`). Only those presets
 are offered on the page and accepted by `apply`.
+A driver with `Device::custom_curve` must report the preset (`Device::read`) whenever one is in
+use, and "Custom" once a band was moved: only so does the app know that the curve in the
+headset is not the user's own.
 
 ## 9. Test the driver with a scripted transport
 
