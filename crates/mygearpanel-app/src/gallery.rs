@@ -11,17 +11,17 @@ use mygearpanel_core::{PairRule, PollingRate};
 use mygearpanel_i18n::{Language, Strings};
 use mygearpanel_ui::widget::{
     Badge, Banner, BarChange, BarState, BarTone, BatteryBadge, Button, CALLOUT_ROOM, Card,
-    ChoiceButton, Choices, ColorField, ColorStrip, ColorSwatch, DevicePicture,
-    EDGE_LIGHTS_BODY_MARGIN, Equalizer, GradientBar, GradientStop, Group, Groups, HelpButton,
-    HexField, KEYS_BODY_MARGIN, KeyCaps, Label, LevelChart, LevelLine, LevelPoint, MapPart,
-    MapSign, Menu, MenuItem, NavItem, Note, Outline, PageHead, PartMap, PartTone, PictureKind,
-    PixelScreen, ProgressBar, Readout, RingGauge, Shape, ShapeLook, ShapeMap, Sidebar, StatTile,
-    Steps, Surface, SurfaceTone, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar, TimeLine,
-    Toggles,
+    ChoiceButton, Choices, ColorField, ColorStrip, ColorSwatch, DeviceLine, DevicePicture,
+    DrawingButton, EDGE_LIGHTS_BODY_MARGIN, Equalizer, GradientBar, GradientStop, Group, Groups,
+    HelpButton, HexField, KEYS_BODY_MARGIN, KeyCaps, Label, LevelChart, LevelLine, LevelPoint,
+    MapPart, MapSign, Menu, MenuItem, NavItem, Note, Outline, PageHead, PartMap, PartTone,
+    PictureKind, PixelScreen, ProgressBar, Readout, RingGauge, Shape, ShapeLook, ShapeMap, Sidebar,
+    StatTile, Steps, Surface, SurfaceTone, Switch, Tabs, TextField, Tile, TileMap, Tiles, TimeBar,
+    TimeLine, Toggles,
 };
 use mygearpanel_ui::{
-    Align, Color, Element, Glyph, Hsv, Length, Point, Rect, ScanCode, Size, Space, Step, TextRole,
-    Typing,
+    Align, Color, DeskItem, Element, Glyph, Hsv, Length, Point, Rect, ScanCode, Size, Space, Step,
+    TextRole, Typing,
 };
 
 use crate::app::{Msg, page};
@@ -69,6 +69,9 @@ const TIGHT_BAR: f32 = 390.0;
 /// not scroll on its own.
 const WORKBENCH: f32 = 560.0;
 const WORKBENCH_BARE: f32 = 290.0;
+
+/// Height of the sample with several devices: one row.
+const DESK: f32 = 280.0;
 
 /// Height of the sample drawings made of shapes: one DIP for each of their units.
 const SHAPES: f32 = 300.0;
@@ -289,6 +292,7 @@ pub fn view(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             section("BatteryBadge", battery_badges()),
             section("PageHead", page_heads(strings)),
             section("Element::workbench", workbenches(gallery, strings)),
+            section("Element::desk, DrawingButton, DeviceLine", desk(strings)),
             section("Group, Groups, Banner", panels(gallery, strings)),
             section("Badge", state_badges(strings)),
             section("Choices", settings(gallery, strings)),
@@ -468,6 +472,15 @@ fn workbenches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
             // Both have the same tabs and options.
             .key(name)
     };
+    Element::column(vec![
+        page(Some(rainbow_keyboard(strings)), "K100 RGB", WORKBENCH),
+        page(None, "Superlight 2", WORKBENCH_BARE),
+    ])
+    .spacing(Space::L)
+}
+
+/// Returns the drawing of a keyboard with a color on every key.
+fn rainbow_keyboard(strings: &Strings) -> PartMap {
     let layout = &mygearpanel_devices::K100_LAYOUT;
     let keys = layout.parts().map(|part| {
         // From red at the left to violet at the right.
@@ -475,12 +488,63 @@ fn workbenches(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
         let light = Hsv::new(u16::try_from(hue).unwrap_or(0), 85, 95).color();
         map_part(layout, part, strings).light(Some(light))
     });
-    let keyboard = keyboard_map(layout, keys.collect());
-    Element::column(vec![
-        page(Some(keyboard), "K100 RGB", WORKBENCH),
-        page(None, "Superlight 2", WORKBENCH_BARE),
+    keyboard_map(layout, keys.collect())
+}
+
+/// Returns several devices at once: a keyboard, and beside it two other devices of which
+/// one is away and has a name too long for its line.
+fn desk(strings: &Strings) -> Element<Msg> {
+    let item = |proportion, is_wide| DeskItem {
+        proportion,
+        least_width: 216.0,
+        is_wide,
+    };
+    let device =
+        |need, drawing: Element<Msg>, name: &str, line: DeviceLine, control: Switch<Msg>| {
+            let drawing = DrawingButton::new(drawing, name, gallery_msg(GalleryMsg::DismissSample));
+            let control = Element::from(control).key((name, "control"));
+            let caption = Element::column(vec![line.into(), control]).spacing(Space::Xs);
+            (need, drawing.into(), caption)
+        };
+    let switch = || Switch::new(strings.noise_cancellation, true);
+    let mouse = |is_on| {
+        let bounds = Rect::new(-90.0, 0.0, 180.0, 300.0);
+        ShapeMap::new(bounds, sample_shapes()).enabled(is_on)
+    };
+    let keyboard = rainbow_keyboard(strings);
+    let low = BarState::new(percent(15))
+        .tone(BarTone::Warning)
+        .sign(Glyph::BATTERY_LOW)
+        .warning_sign(Glyph::MIC_OFF);
+    Element::desk(vec![
+        device(
+            item(5.0 / 3.0, false),
+            mouse(true).into(),
+            "Superlight 2",
+            DeviceLine::new("Superlight 2", low),
+            switch().on_toggle(gallery_msg(GalleryMsg::DismissSample)),
+        ),
+        device(
+            item(5.0 / 3.0, false),
+            mouse(false).into(),
+            "Superlight 2 (2)",
+            DeviceLine::new(
+                "A name too long for its line",
+                BarState::new(strings.bar_error).tone(BarTone::Danger),
+            )
+            .number(2),
+            switch(),
+        ),
+        device(
+            item(keyboard.proportion(), true),
+            keyboard.into(),
+            "K100 RGB",
+            DeviceLine::new("K100", BarState::new(strings.connection_cable)),
+            switch().on_toggle(gallery_msg(GalleryMsg::DismissSample)),
+        ),
     ])
-    .spacing(Space::L)
+    .height(Length::Fixed(DESK))
+    .key("desk")
 }
 
 /// Returns groups and banners as they lie on the panel with the options, narrow and wide.

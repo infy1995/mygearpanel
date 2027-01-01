@@ -81,6 +81,69 @@ impl BarState {
         self.warnings.push(glyph);
         self
     }
+
+    /// Returns the width of the text in `style` with all signs.
+    pub(super) fn width(
+        &self,
+        style: &TextStyle,
+        text: &mut (impl TextMeasure + ?Sized),
+        theme: &Theme,
+    ) -> f32 {
+        self.signs_width(theme) + width_of(&self.text, style, text)
+    }
+
+    /// Paints the text with its signs in `line`, at the side that `style` says. The color of
+    /// `style` is that of a state with nothing to do.
+    pub(super) fn paint(
+        &self,
+        line: Rect,
+        style: &TextStyle,
+        canvas: &mut dyn Canvas,
+        theme: &Theme,
+    ) {
+        let colors = &theme.colors;
+        let color = match self.tone {
+            BarTone::Muted => style.color,
+            BarTone::Warning => colors.warning,
+            BarTone::Danger => colors.danger,
+        };
+        let style = TextStyle { color, ..*style };
+        let (size, gap) = (theme.metrics.icon_size_small, theme.spacing.xs);
+        let signs_width = self.signs_width(theme);
+        let room = (line.width - signs_width).max(0.0);
+        let width = width_of(&self.text, &style, canvas).min(room);
+
+        let free = line.width - signs_width - width;
+        let mut x = match style.align {
+            TextAlign::Start => line.x,
+            TextAlign::Center => line.x + free / 2.0,
+            TextAlign::End => line.x + free,
+        };
+        let sign = |x| Rect {
+            x,
+            width: size,
+            ..line
+        };
+        for &(glyph, is_warning) in &self.signs {
+            let color = if is_warning { colors.warning } else { color };
+            canvas.icon(glyph, sign(x), size, color);
+            x += size + gap;
+        }
+        canvas.text_trimmed(&self.text, Rect { x, width, ..line }, &style);
+        x += width;
+        for glyph in &self.warnings {
+            x += gap;
+            canvas.icon(*glyph, sign(x), size, colors.warning);
+            x += size;
+        }
+    }
+
+    /// Returns the width of the signs with the gaps between them and the text.
+    fn signs_width(&self, theme: &Theme) -> f32 {
+        let width = theme.metrics.icon_size_small + theme.spacing.xs;
+        let signs = self.signs.iter().map(|_| width);
+        signs.chain(self.warnings.iter().map(|_| width)).sum()
+    }
 }
 
 /// An item of the [`Sidebar`](crate::widget::Sidebar): a device with its state, or another
@@ -230,55 +293,6 @@ impl NavItemFace {
             theme.colors.text_muted
         }
     }
-
-    /// Paints `state` with its signs in the middle of `line`.
-    fn paint_state(&self, state: &BarState, line: Rect, canvas: &mut dyn Canvas, theme: &Theme) {
-        let colors = &theme.colors;
-        let color = match state.tone {
-            BarTone::Muted => self.color(theme),
-            BarTone::Warning => colors.warning,
-            BarTone::Danger => colors.danger,
-        };
-        let style = text_style(color, theme);
-        let (size, gap) = (theme.metrics.icon_size_small, theme.spacing.xs);
-        let signs = state.signs.iter().map(|_| size + gap);
-        let warnings = state.warnings.iter().map(|_| size + gap);
-        let signs_width = signs.chain(warnings).sum::<f32>();
-        let room = (line.width - signs_width).max(0.0);
-        let width = width_of(&state.text, &style, canvas).min(room);
-
-        let mut x = line.x + (line.width - signs_width - width) / 2.0;
-        for &(glyph, is_warning) in &state.signs {
-            let color = if is_warning { colors.warning } else { color };
-            canvas.icon(
-                glyph,
-                Rect {
-                    x,
-                    width: size,
-                    ..line
-                },
-                size,
-                color,
-            );
-            x += size + gap;
-        }
-        canvas.text_trimmed(&state.text, Rect { x, width, ..line }, &style);
-        x += width;
-        for glyph in &state.warnings {
-            x += gap;
-            canvas.icon(
-                *glyph,
-                Rect {
-                    x,
-                    width: size,
-                    ..line
-                },
-                size,
-                colors.warning,
-            );
-            x += size;
-        }
-    }
 }
 
 impl Draw for NavItemFace {
@@ -337,7 +351,7 @@ impl Draw for NavItemFace {
                 y: name.bottom(),
                 ..name
             };
-            self.paint_state(state, line, canvas, theme);
+            state.paint(line, &style, canvas, theme);
         }
     }
 

@@ -68,7 +68,7 @@ know nothing about devices, and the drivers know nothing about windows. Only
     with hover, press, drag, keyboard focus and scrolling (`program`; a popup that opens
     for a resting mouse takes one timer of the window, which fires once), and the
     reusable widgets (`widget`: `Banner`, `BatteryBadge`, `Button`, `Card`,
-    `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DevicePicture`, `GradientBar`, `Group`, `Groups`, `HexField`, `Icon`, `KeyCaps`,
+    `ChoiceButton`, `Choices`, `ColorField`, `ColorStrip`, `ColorSwatch`, `DeviceLine`, `DevicePicture`, `DrawingButton`, `GradientBar`, `Group`, `Groups`, `HexField`, `Icon`, `KeyCaps`,
     `Label`, `LevelChart`, `Menu`, `NavItem`, `NumberField`, `PageHead`, `PairScene`, `PartMap`, `ProgressBar`,
     `RingGauge`, `Sidebar`, `Slider`, `StatTile`, `Surface`,
     `Switch`, `Tabs`, `TextField`, `Tiles`, `TimeLine`, `Toggles`). An element that follows the
@@ -109,7 +109,8 @@ know nothing about devices, and the drivers know nothing about windows. Only
     uses its rectangles. So the numbers, the focus, an open popup and the offset outlive a
     resize. A drawing or tabs that are missing are empty children. Only the options scroll;
     the element around a region tells it where else the wheel scrolls it (the head, the
-    drawing, the tabs).
+    drawing, the tabs). The pure function `desk` beside it does the same for several drawings
+    at once (`Element::desk`).
     `Draw::show_pointed` tells an element whether the user points at its control, so the
     preview on a tile (`Tile::moving`) needs a timer only then.
     A popup is no child of its element, so walks through `Element::children` do not see it. One

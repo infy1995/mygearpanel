@@ -43,7 +43,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::arrange::{Arrangement, DrawingRoom, arrange};
+use crate::arrange::{Arrangement, DeskItem, DrawingRoom, arrange, desk};
 use crate::canvas::{Canvas, TextMeasure};
 use crate::geometry::{Point, Rect, Size};
 use crate::held_key::{AskedKeys, ScanCode};
@@ -1047,6 +1047,28 @@ impl<Msg> Element<Msg> {
             });
         }
         page.width(Length::Fill)
+    }
+
+    /// Creates the devices of a page that shows several at once: what each drawing needs, the
+    /// drawing itself and what stands below it (a line and a control). All drawings have
+    /// one height, the largest that fits (`desk` in `arrange.rs`), with the wide ones first. The
+    /// order for the keyboard is that of the eye: a drawing, what is below it, the next device.
+    ///
+    /// It fills the height that it is given and is at least as high as its lowest drawings need,
+    /// so put it into a [scrolling region](Self::scrollable). Give the parts of each device
+    /// [keys](Self::key) of their own.
+    #[must_use]
+    pub fn desk(mut items: Vec<(DeskItem, Self, Self)>) -> Self {
+        items.sort_by_key(|(item, ..)| !item.is_wide);
+        let needs = items.iter().map(|(item, ..)| *item).collect();
+        let parts = items
+            .into_iter()
+            .flat_map(|(_, drawing, caption)| [drawing, caption]);
+        let mut desk = Self::column(parts.collect());
+        if let Content::Stack(stack) = &mut desk.content {
+            stack.role = Role::Desk(needs);
+        }
+        desk.width(Length::Fill).height(Length::Fill)
     }
 
     /// Returns the element in two densities: roomy where all of it fits, with the whole
@@ -2683,7 +2705,7 @@ struct Stack<Msg> {
 }
 
 /// What a stack is beside a row or a column of children.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Role {
     /// Nothing else.
     Plain,
@@ -2699,6 +2721,8 @@ enum Role {
     Named,
     /// See [`Element::trough`].
     Trough,
+    /// See [`Element::desk`]: what the drawings need, in the order of the children.
+    Desk(Vec<DeskItem>),
 }
 
 /// The measures of a [strip](Element::strip).
@@ -2825,6 +2849,11 @@ impl<Msg> Stack<Msg> {
         if matches!(self.role, Role::Workbench(_)) {
             return available;
         }
+        if let Role::Desk(items) = &self.role {
+            // The height with the lowest drawings; a layout gives it what there is.
+            let least = desk(Size::new(inner.width, 0.0), items, theme);
+            return Size::new(available.width, least.height + 2.0 * padding.height);
+        }
         let mut main = self.total_spacing(theme);
         let mut cross: f32 = 0.0;
         let (mut sizes, _) = self.child_sizes(inner, text, theme);
@@ -2851,6 +2880,12 @@ impl<Msg> Stack<Msg> {
         };
         if let Role::Workbench(workbench) = self.role {
             self.layout_workbench(workbench, inner, text, theme, next_id);
+            return;
+        }
+        if let Role::Desk(items) = &self.role {
+            let places = desk(inner.size(), items, theme).places;
+            let origin = Point::new(inner.x, inner.y);
+            self.layout_at(origin, places.into_flattened(), text, theme, next_id);
             return;
         }
         if matches!(self.role, Role::Named) {
@@ -3968,6 +4003,49 @@ mod tests {
         );
 
         assert_eq!(measured.height, 356.0);
+    }
+
+    /// Returns a desk with a mouse, a keyboard and a headset, each a drawing and a control.
+    fn sample_desk() -> Element<u8> {
+        let item = |proportion, is_wide| DeskItem {
+            proportion,
+            least_width: 216.0,
+            is_wide,
+        };
+        let part = |msg| block(10.0, 10.0).on_click(msg);
+        Element::desk(vec![
+            (item(1.9, false), part(3), part(4)),
+            (item(0.3, true), part(1), part(2)),
+            (item(0.9, false), part(5), part(6)),
+        ])
+    }
+
+    #[test]
+    fn desk_goes_from_each_drawing_to_what_is_below_it_with_keyboards_first() {
+        let desk = laid_out(sample_desk(), Size::new(900.0, 700.0));
+
+        let messages: Vec<_> = numbered(&desk).into_iter().map(|(_, msg)| msg).collect();
+        assert_eq!(messages, [1, 2, 3, 4, 5, 6]);
+        for device in desk.children().chunks(2) {
+            let [drawing, caption] = [0, 1].map(|index| device[index].rect());
+            assert!(caption.y >= drawing.bottom(), "{caption:?}");
+            assert!(caption.x <= drawing.x, "{caption:?}");
+            assert_eq!(caption.height, 56.0);
+        }
+    }
+
+    #[test]
+    fn desk_in_a_region_fills_the_page_and_scrolls_only_below_its_least_height() {
+        // Two rows of the lowest drawings with what stands below them.
+        let least = 2.0 * (72.0 + 64.0) + 24.0;
+        for (height, limit) in [(700.0, 0.0), (least, 0.0), (least - 50.0, 50.0)] {
+            let page = Element::column(vec![sample_desk()]).scrollable();
+
+            let page = laid_out(page, Size::new(600.0, height));
+
+            assert_eq!(page.scroll_limit(), Some(limit), "{height}");
+            assert_eq!(page.children()[0].rect().height, height.max(least));
+        }
     }
 
     /// Returns the page of a device: a head, a drawing a third as high as wide, two tabs and

@@ -48,6 +48,9 @@ const SNUG: f32 = 0.99;
 /// How much of the height of its place an icon takes at most.
 const ICON_PART: f32 = 0.7;
 
+/// How much of the height of the body the glyph of [`PartMap::glyph`] takes.
+const GLYPH_PART: f32 = 0.4;
+
 /// How much farther the face of a picked key reaches on every side.
 const LIFT: f32 = 3.0;
 
@@ -315,6 +318,9 @@ struct Scale {
     unit: f32,
     /// How much larger than usual the labels and icons are.
     sign: f32,
+    /// Whether the map is too small for anything to be read on it: then no part has a sign,
+    /// and the color of its light fills a key.
+    is_colors_only: bool,
 }
 
 impl Scale {
@@ -326,6 +332,7 @@ impl Scale {
         Self {
             unit: width / units,
             sign: growth.sqrt(),
+            is_colors_only: false,
         }
     }
 
@@ -395,6 +402,8 @@ pub struct PartMap {
     parts: Vec<MapPart>,
     scenery: Vec<Rect>,
     screen: Option<MapPart>,
+    /// See [`PartMap::glyph`].
+    glyph: Option<Glyph>,
     cursor: Option<usize>,
     enabled: bool,
     /// Whether its parts are picked, see [`PartMap::on_pick`].
@@ -465,6 +474,7 @@ impl PartMap {
             parts,
             scenery: Vec::new(),
             screen: None,
+            glyph: None,
             cursor: None,
             enabled: true,
             picks: false,
@@ -478,6 +488,9 @@ impl PartMap {
 
     /// Returns the map on a dark body that reaches `margin`, in the unit of the map,
     /// beyond its size on every side. The map is that much larger then.
+    ///
+    /// Narrower than [`Metrics::drawing_min_width`](crate::theme::Metrics::drawing_min_width)
+    /// it shows no labels and signs: its keys are filled with their lights.
     #[must_use]
     pub fn body(mut self, margin: f32) -> Self {
         let inside = |part: &mut Rect| {
@@ -517,7 +530,7 @@ impl PartMap {
         text: &mut dyn TextMeasure,
         theme: &Theme,
     ) -> Vec<Option<&str>> {
-        let scale = Scale::new(width, self.size.width, theme);
+        let scale = self.scale(width, theme);
         let labels = self.parts.iter().map(|part| {
             if matches!(part.shape, Shape::Ring(_)) {
                 return None;
@@ -563,6 +576,14 @@ impl PartMap {
         self
     }
 
+    /// Returns the map with `glyph` large in its middle, for a device whose parts are not
+    /// known.
+    #[must_use]
+    pub const fn glyph(mut self, glyph: Glyph) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
     /// Returns the map with the arrow keys at the part with index `cursor`.
     #[must_use]
     pub const fn cursor(mut self, cursor: Option<usize>) -> Self {
@@ -586,6 +607,15 @@ impl PartMap {
     pub fn replayed(mut self, parts: impl IntoIterator<Item = (usize, Range<f32>)>) -> Self {
         self.replayed = Replayed(parts.into_iter().collect());
         self
+    }
+
+    /// Returns the scale of the map where it is `width` wide. Only the drawing of a whole
+    /// device, on its body, can get too small to read.
+    fn scale(&self, width: f32, theme: &Theme) -> Scale {
+        Scale {
+            is_colors_only: self.margin > 0.0 && width < theme.metrics.drawing_min_width,
+            ..Scale::new(width, self.size.width, theme)
+        }
     }
 
     /// Tells whether a replay holds the part at `index` down now.
@@ -822,6 +852,13 @@ impl PartMap {
         }
         let radius = part.radius(theme);
         let (face, sign) = self.key_colors(part, touch, theme);
+        let face = match part.light {
+            Some(light) if scale.is_colors_only && self.enabled => {
+                let is_lit = light.r.max(light.g).max(light.b) > 0;
+                if is_lit { light } else { theme.colors.control }
+            }
+            _ => face,
+        };
         canvas.fill_rect(rect, radius, Fill::Solid(face));
         if let Some(color) = self.outline(part, touch, theme) {
             let width = theme.metrics.focus_width;
@@ -984,6 +1021,9 @@ impl MapPart {
         canvas: &mut dyn Canvas,
         theme: &Theme,
     ) {
+        if scale.is_colors_only {
+            return;
+        }
         let face = Size::new(rect.width, rect.height);
         let icon = if let Some(MapSign::Icon(icon)) = &self.sign {
             Some(*icon)
@@ -1007,13 +1047,17 @@ impl MapPart {
     /// Returns the text of the part that can be read on a `face` of this size, and how
     /// large it is: the longest form that fits at the smallest size or above it. A word
     /// that has shorter forms keeps [`WORD_ROOM`] more at each side of the face. `None`
-    /// for an icon, a part without text and one too small for every form.
+    /// for an icon, a part without text, one too small for every form and a map too small to
+    /// read.
     fn fitted(
         &self,
         (face, scale): (Size, Scale),
         text: &mut dyn TextMeasure,
         theme: &Theme,
     ) -> Option<(&str, f32)> {
+        if scale.is_colors_only {
+            return None;
+        }
         let full = match &self.sign {
             Some(MapSign::Icon(_)) => return None,
             Some(MapSign::Text(sign)) => sign,
@@ -1142,7 +1186,7 @@ impl Draw for PartMap {
         if self.size.width <= 0.0 {
             return;
         }
-        let scale = Scale::new(rect.width, self.size.width, theme);
+        let scale = self.scale(rect.width, theme);
         let place = |part: Rect| {
             Rect::new(
                 rect.x + part.x * scale.unit,
@@ -1157,6 +1201,10 @@ impl Draw for PartMap {
             .map(|area| frame(area, self.size));
         self.paint_body(rect, canvas, theme);
         self.paint_scenery(&place, scale, canvas, theme);
+        if let Some(glyph) = self.glyph {
+            let size = rect.height * GLYPH_PART;
+            canvas.icon(glyph, rect, size, theme.colors.text_muted);
+        }
         // Where the cell of a part is now.
         let cell = |index: usize| {
             let cell = place(self.parts[index].rect);
@@ -2163,6 +2211,64 @@ mod tests {
     }
 
     #[test]
+    fn part_map_with_a_body_narrower_than_a_readable_one_shows_colors_and_no_signs() {
+        let theme = Theme::dark();
+        let least = theme.metrics.drawing_min_width;
+        let light = Color::rgba(0, 0, 90, 255);
+        let mut map = bodied().screen(Rect::new(0.0, 0.0, 1.0, 1.0), "OLED");
+        map.parts[0] = map.parts[0].clone().light(Some(light));
+        map.parts[1] = map.parts[1].clone().icon(Some(Glyph::KEYBOARD));
+        map.parts[2] = map.parts[2].clone().or_icon(Glyph::KEYBOARD);
+        map.parts[3] = MapPart::strip(map.parts[3].rect)
+            .named("Logo")
+            .light(Some(light));
+        let shown = |width| {
+            let (_, canvas) = render::<()>(map.clone(), Size::new(width, 360.0), None);
+            canvas
+        };
+
+        let (narrow, readable) = (shown(least - 1.0), shown(least));
+
+        assert_eq!(narrow.texts(), Vec::<&str>::new());
+        let has_icon = |call: &DrawCall| matches!(call, DrawCall::Icon { .. });
+        assert!(!narrow.calls().iter().any(has_icon));
+        assert!(narrow.fill_colors().contains(&light));
+        assert!(narrow.fill_colors().contains(&theme.colors.control));
+        assert!(readable.texts().contains(&"OLED"));
+        assert!(readable.calls().iter().any(has_icon));
+        assert!(!readable.fill_colors().contains(&light));
+        let mut text = RecordingCanvas::new();
+        assert_eq!(map.labels(least - 1.0, &mut text, &theme), [None; 4]);
+    }
+
+    #[test]
+    fn part_map_key_whose_light_is_off_is_seen_on_a_narrow_body() {
+        let black = Color::rgba(0, 0, 0, 255);
+        let mut map = bodied();
+        map.parts[0] = map.parts[0].clone().light(Some(black));
+
+        let (_, canvas) = render::<()>(map, Size::new(200.0, 120.0), None);
+
+        assert!(!canvas.fill_colors().contains(&black));
+    }
+
+    #[test]
+    fn part_map_glyph_stands_large_on_a_body_of_every_width() {
+        let size_on = |width: f32| {
+            let map = PartMap::new(Size::new(2.0, 1.0), Vec::new()).body(0.5);
+            let map = map.glyph(Glyph::KEYBOARD);
+            let (_, canvas) = render::<()>(map, Size::new(width, width / 1.5), None);
+            canvas.calls().iter().find_map(|call| match call {
+                DrawCall::Icon { size, .. } => Some(*size),
+                _ => None,
+            })
+        };
+
+        assert_eq!(size_on(150.0), Some(100.0 * GLYPH_PART));
+        assert_eq!(size_on(900.0), Some(600.0 * GLYPH_PART));
+    }
+
+    #[test]
     fn part_map_proportion_is_that_of_its_measured_size() {
         for map in [map(), bodied()] {
             let proportion = map.proportion();
@@ -2464,12 +2570,12 @@ mod tests {
         let parts = vec![MapPart::new(Rect::new(1.0, 0.0, 1.0, 1.0), "Esc").titled("Escape")];
         let map = PartMap::new(Size::new(3.0, 3.0), parts).body(0.1);
 
-        let canvas = under_mouse(map, Size::new(320.0, 320.0), 0, true);
+        let canvas = under_mouse(map, Size::new(640.0, 640.0), 0, true);
 
-        // No room above: the face of the key ends at 109.
+        // No room above: the face of the key ends at 219.
         let name = name_face(&canvas);
         assert!(
-            (name.y - (109.0 + theme.spacing.xs)).abs() < 0.01,
+            (name.y - (219.0 + theme.spacing.xs)).abs() < 0.01,
             "{name:?}"
         );
         assert_eq!(canvas.texts(), ["Esc", "Escape"]);
@@ -2479,7 +2585,7 @@ mod tests {
     fn part_map_shows_no_name_that_stands_on_the_part_already() {
         let shown = |part: MapPart| {
             let map = PartMap::new(Size::new(3.0, 3.0), vec![part]).body(0.1);
-            let canvas = under_mouse(map, Size::new(320.0, 320.0), 0, true);
+            let canvas = under_mouse(map, Size::new(640.0, 640.0), 0, true);
             canvas
                 .texts()
                 .iter()
