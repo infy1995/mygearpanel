@@ -422,7 +422,8 @@ follows within the set time (text of G HUB).
 
 - **Set** (function 2): request `[0]` = time in ms / 10, `00` = off; the reply echoes
   it [S14][S9]. G HUB offers 100 to 1000 ms in steps of 10, and so does MyGearPanel.
-- No request that reads the time is known, so the app remembers it.
+- No request that reads the time in host mode is known, so the app remembers it. The time of
+  onboard mode is in the stored profile ("Onboard profiles").
 - **Belongs to the mode**: with G HUB closed the mouse was in onboard mode and the filter
   was off, as in the active profile; G HUB sends its saved value after each switch to
   host mode [S9]. So MyGearPanel sends the saved value after every connect. Whether host mode
@@ -702,19 +703,24 @@ the Battery tab shows only what it measured itself.
 - **First run on a mouse in onboard mode.** When no setting of the mouse is saved,
   MyGearPanel reads what the mouse uses in onboard mode and saves it **before** the first
   switch to host mode, so that the mouse feels the same. It sends functions 2, 0, 4 and 11
-  of 0x8100 and reads the sector of the active profile with function 5 (20 requests). In
-  host mode it stops after function 2: what the mouse uses then is what getDpi and getRate
-  tell.
+  of 0x8100 and reads the sector of the active profile with function 5 (20 requests, and up
+  to 3 of getDpi for what the profile lacks). In host mode it stops after function 2: what
+  the mouse uses then is what getDpi and getRate tell.
   - Taken over: DPI and lift-off of the slot in use, the report rate over the air and the
     BHOP time. A value without a known meaning, or one that the mouse does not offer, is
-    left out alone. If the slot is off or does not exist, getDpi tells the DPI, still before
-    the switch. The rate over the cable is left out, because its byte is not confirmed.
-  - Buttons are not taken over; the driver only tells that some are not the factory ones.
+    left out alone. getDpi tells a DPI or lift-off distance that is left out, for example
+    because the slot is off, still before the switch. The rate over the cable is left out,
+    because its byte is not confirmed.
+  - Buttons are not taken over; the driver tells that some are not the factory
+    ones, and the page of the mouse says so until the user hides it or the app ends.
   - The profile counts only with format 7, 255 bytes, an active profile from 1 to the number
     of profiles and a right checksum. A wrong checksum is read once more. Otherwise the
     values come from getDpi and getRate, still before the switch. Whether those tell the
     values of the profile is not known.
-  - If the mouse does not answer, nothing is taken over.
+  - A request answered with the error "busy" is sent once more after 50 ms (our choice; the
+    error was never recorded), because the import happens only once.
+  - If the mouse does not answer, nothing is saved and the switch is not made. It is tried again
+    with the next connect.
 
 - **Finding the mice (discovery).** Every Logitech HID interface with an
   `FF00` usage `0x0002` collection is probed, known model or not. A ping

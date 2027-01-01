@@ -38,7 +38,10 @@ Change these settings in the app, or with the `mygearpanel-cli` command
 
 The mouse stores the surface mode and the switch mode itself. It does not store the
 other settings: MyGearPanel saves them and sends them again every time the mouse
-connects, so keep it running.
+connects, so keep it running. The first time, it takes the sensitivity, the lift-off distance,
+the polling rate of the wireless connection and the scroll step filter over from the memory of
+the mouse. Buttons that you assigned there work as from the factory while MyGearPanel controls
+the mouse; the assignments stay in its memory.
 
 ### SteelSeries
 

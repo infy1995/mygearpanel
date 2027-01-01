@@ -348,6 +348,12 @@ Decide for every setting who keeps it:
 - The app, for a value that the device cannot tell: `read` returns `Ok(None)`. The
   app shows and sends only what the user chose.
 
+A device that works with settings of its own until `Device::take_control` also implements
+`Device::own_settings`, so that it feels the same under the control of the app. Send only
+requests that were recorded as reads, and check the answer (format, size, checksum) before you
+believe it. Leave out a value whose meaning is not confirmed. Example: the stored profile of a
+Logitech mouse ([protocols/logitech.md](protocols/logitech.md), "Decisions").
+
 When one setter carries several settings, the driver reads the ones it
 does not change first and sends them back unchanged. Example: Logitech's
 setDpi also carries the lift-off distance, so setting the DPI reads the
