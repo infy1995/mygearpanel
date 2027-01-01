@@ -627,6 +627,7 @@ mod tests {
                 strings.not_connected,
                 strings.restarting,
                 strings.not_connected_hint,
+                strings.buttons_left_out,
                 strings.dpi_separate_xy,
                 strings.lift_off,
                 strings.lift_off_hint,

@@ -31,6 +31,8 @@ pub(crate) const EN: Strings = Strings {
     in_use: "In use by another program",
     not_connected_hint: "The device is asleep, off or out of range. These values are applied \
                          when it connects again.",
+    buttons_left_out: "Buttons use their factory functions. Your own are still stored in \
+                       the mouse.",
     battery_level,
     battery_not_connected,
     battery_last,

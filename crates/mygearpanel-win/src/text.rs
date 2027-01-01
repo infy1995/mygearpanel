@@ -991,19 +991,21 @@ mod tests {
     }
 
     #[test]
-    fn notices_about_a_device_take_one_line_in_the_smallest_window() {
+    fn notices_take_one_line_in_the_smallest_window_and_two_with_dismiss() {
         let mut theme = Theme::dark();
         // The window is 880 wide; beside the bar, inside the panel.
         let inside = 880.0 - theme.metrics.sidebar_width - 2.0 * theme.spacing.xl;
+        // The panel of a mouse is narrower: it stands beside the drawing.
+        let beside = theme.metrics.options_width_narrow - 2.0 * theme.spacing.xl;
         for family in [theme.fonts.text, &["Segoe UI"]] {
             theme.fonts.text = family;
             let mut system = TextSystem::new(&theme.fonts).unwrap();
-            let mut height = |banner: Banner<()>| {
+            let mut height = |banner: Banner<()>, width| {
                 let banner = Element::from(banner.in_panel());
-                let room = Size::new(inside, f32::INFINITY);
+                let room = Size::new(width, f32::INFINITY);
                 banner.measure(room, &mut system, &theme).height
             };
-            let one_line = height(Banner::note("x"));
+            let one_line = height(Banner::note("x"), inside);
             for language in Language::ALL {
                 let strings = language.strings();
                 for text in [
@@ -1012,8 +1014,15 @@ mod tests {
                     strings.keyboard_on_bluetooth,
                     strings.charging_not_told,
                 ] {
-                    assert_eq!(height(Banner::note(text)), one_line, "{text}");
+                    assert_eq!(height(Banner::note(text), inside), one_line, "{text}");
                 }
+                let mut dismissed = |text| {
+                    let banner = Banner::note(text).action(strings.dismiss, ());
+                    height(banner, beside)
+                };
+                let two_lines = dismissed("x\nx");
+                let text = strings.buttons_left_out;
+                assert!(dismissed(text) <= two_lines, "{text}");
             }
         }
     }

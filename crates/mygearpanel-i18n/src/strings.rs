@@ -82,6 +82,10 @@ pub struct Strings {
     /// device is asleep, off or out of range. These values are applied when
     /// it connects again."
     pub not_connected_hint: &'static str,
+    /// Note above the settings of a mouse from whose memory the assignments of its buttons were
+    /// not taken over: "Buttons use their factory functions. Your own are still stored in the
+    /// mouse."
+    pub buttons_left_out: &'static str,
     /// Battery level of a device, in its hint in the bar at the left and under its title,
     /// with whether it charges: "85%" or "85%, charging". The one that does not charge is
     /// in the bar too.

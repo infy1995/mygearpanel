@@ -32,6 +32,7 @@ pub(crate) const PL: Strings = Strings {
     in_use: "Używane przez inny program",
     not_connected_hint: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem. Te wartości \
                          zostaną ustawione, gdy znów się połączy.",
+    buttons_left_out: "Przyciski działają fabrycznie. Twoje przypisania są nadal w myszy.",
     battery_level,
     battery_not_connected,
     battery_last,

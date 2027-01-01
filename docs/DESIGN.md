@@ -367,7 +367,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   would get narrower than 180, below it, `spacing.s` apart.
 - **A notice about the device** is for what is rare and needs the user: the cable or the
   receiver is missing, or the settings cannot be changed on Bluetooth. It takes one line in the
-  smallest window, so the first control stays in view: what is wrong and what helps.
+  smallest window, so the first control stays in view: what is wrong and what helps. One that the
+  user can dismiss may take two.
 - **Wide windows**: the content stops growing and stands in the middle of the room beside the
   bar; what is beside it stays empty. A device stops by the rules of its workbench.
 - **Settings**: groups (`Group` in `Groups`) on `background`, without a panel, in a column

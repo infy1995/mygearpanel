@@ -293,3 +293,35 @@ fn every_sample_state_with_a_failed_change_shows_its_banner() {
     }
     assert!(seen > 0, "no sample state has a failed change");
 }
+
+#[test]
+fn note_about_the_buttons_stays_on_every_tab_of_its_mouse_until_it_is_dismissed() {
+    for language in Language::ALL {
+        let mut devices = devices_in(SampleState::Several);
+        let mut app = app_with_wireless_keyboard(SampleState::Several, language);
+        let note = app.strings().buttons_left_out;
+        let dismiss = Msg::ButtonsLeftOut(mouse().key, false);
+        app.worker(Msg::OpenDevice(mouse().key));
+        app.worker(Msg::ButtonsLeftOut(mouse().key, true));
+        for is_away in [false, true] {
+            if is_away {
+                devices[0].connection = None;
+                app.worker(Msg::DevicesChanged(devices.clone()));
+            }
+            for tab in 0..tab_count(&app) {
+                app.worker(Msg::SelectTab(tab));
+                assert!(app.shows(note) && app.can_send(&dismiss), "{tab}");
+            }
+        }
+        app.worker(Msg::OpenDevice(devices[1].key));
+        assert!(!app.shows(note));
+        app.worker(Msg::OpenDevice(mouse().key));
+        app.effects();
+
+        app.focus(|msg| *msg == dismiss);
+        app.key(Key::Activate);
+
+        assert!(!app.shows(note));
+        assert_eq!(app.effects(), Vec::new());
+    }
+}

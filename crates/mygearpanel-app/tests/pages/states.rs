@@ -267,6 +267,13 @@ fn mouse_states(language: Language) -> Vec<(&'static str, Model)> {
                 vec![Msg::SelectTab(1)],
             ),
         ),
+        (
+            "mouse-buttons-left-out",
+            main(
+                devices_in(SampleState::MouseButtonsLeftOut),
+                steps_in(SampleState::MouseButtonsLeftOut),
+            ),
+        ),
         ("mouse-device", main(vec![mouse()], vec![Msg::SelectTab(3)])),
         (
             "mouse-device-help",
