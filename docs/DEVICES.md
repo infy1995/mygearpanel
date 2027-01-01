@@ -16,6 +16,13 @@ and commit the file. -->
 The drawing of a keyboard shows the keys that Windows gets: a key with other work shows
 that work, and with two keyboards a press on one also shows on the page of the other.
 
+The tab "Keys" of every keyboard with a drawing has a test of its keys. It shows which keys were
+pressed, and which typed twice: pressed again almost at once after they came up. Keys
+that Windows never gets cannot be tested (such as Fn, the keys G1 to G6 and the wheel of the
+K100), nor can keys that do something else than what is printed on them, and the Windows key
+gives no answer while it is locked. Keys of another keyboard count too. Nothing is saved, and nothing is sent to
+the keyboard.
+
 The tab "Device" of every device ends with how it is connected. With it stands the firmware
 version, if the device tells one: the PRO X SUPERLIGHT 2 (and its receiver, while the mouse uses
 that), the K100 RGB, the Apex Pro, the Stealth Pro II (and the transmitter that it answers

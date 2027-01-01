@@ -43,8 +43,8 @@ nothing
   ALU104 Onionite, Connected: Lighting, Keys, Snap Tap, Battery, Device
   ALU104 Onionite, Away: Lighting, Keys, Snap Tap, Battery, Device
   ALU104 Onionite, BluetoothAway: Lighting, Keys, Snap Tap, Battery, Device
-  Apex Pro, Connected: Lighting, Display, Device
-  Apex Pro, AppRuns: Lighting, Display, Device
+  Apex Pro, Connected: Lighting, Keys, Display, Device
+  Apex Pro, AppRuns: Lighting, Keys, Display, Device
   Arctis Nova 7 Wireless, Connected: Sound, Microphone, Battery, Device
   Arctis Nova 7 Wireless, Away: Sound, Microphone, Battery, Device
   Arctis Nova 7 Wireless, AppRuns: Sound, Microphone, Battery, Device
@@ -73,8 +73,8 @@ warning: A change of a macro was not finished. Finish it before you change a pai
   ALU104 Onionite, Away: Snap Tap in keyboard-stored-macro-unfinished and keyboard-stored-macro-unfinished-ask and keyboard-stored-macro-finishing and keyboard-stored-macro-unfinished-removal and keyboard-stored-macro-unclear
   ALU104 Onionite, BluetoothAway: Snap Tap in keyboard-stored-macro-unfinished and keyboard-stored-macro-unfinished-ask and keyboard-stored-macro-finishing and keyboard-stored-macro-unfinished-removal and keyboard-stored-macro-unclear
 warning: The device is asleep, off or out of range. These values are applied when it connects again.
-  Apex Pro, Away: Lighting, Display, Device
-  Apex Pro, AppRunsAway: Lighting, Display, Device
+  Apex Pro, Away: Lighting, Keys, Display, Device
+  Apex Pro, AppRunsAway: Lighting, Keys, Display, Device
   K100 RGB, Away: Device in several and failure
   K100 RGB, AppRunsAway: Device in several and failure
 warning: The keyboard is not connected.

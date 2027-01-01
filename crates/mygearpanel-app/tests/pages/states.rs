@@ -15,6 +15,7 @@ use mygearpanel_app::devices::{
 use mygearpanel_app::effects::{EdgeLight, EffectKind};
 use mygearpanel_app::key_actions::{KeyAction, key_parts, parse_action};
 use mygearpanel_app::key_editor::{ActionKind, KeysMsg};
+use mygearpanel_app::key_test::KeyTestMsg;
 use mygearpanel_app::keyboard_page::LightsView;
 use mygearpanel_app::macros::{Macro, Pauses, PlayMode};
 use mygearpanel_app::pair_pick::PairsMsg;
@@ -165,6 +166,7 @@ pub fn states(language: Language) -> Vec<State> {
     .chain(controlled_keyboard_states(language))
     .chain(profile_states(language))
     .chain(key_states(language))
+    .chain(key_test_states(language))
     .chain(effect_states(language))
     .chain(effect_help_states(language))
     .chain(macro_states(language))
@@ -339,6 +341,38 @@ fn moved_battery(mut model: Model) -> Model {
     model
 }
 
+/// Returns the states of a test of the keys, by name.
+fn key_test_states(language: Language) -> Vec<(&'static str, Model)> {
+    let sample = |view: DeviceView, msgs: Vec<Msg>| {
+        let first = Msg::DevicesChanged(vec![view]);
+        let steps = steps_in(SampleState::KeyboardKeyTest);
+        let msgs = std::iter::once(first).chain(steps).chain(msgs);
+        model(Page::Main, language, msgs)
+    };
+    let onionite = || devices_in(SampleState::KeyboardKeyTest).remove(0);
+    let k100 = || devices_in(SampleState::Keyboard).remove(0);
+    let stop = || Msg::KeyTest(KeyTestMsg::Stop);
+    let help = || Msg::ToggleHelp(HelpTopic::KeyTest);
+    let over = {
+        let steps = steps_in(SampleState::KeyboardKeyTestOver);
+        let first = Msg::DevicesChanged(vec![onionite()]);
+        model(Page::Main, language, std::iter::once(first).chain(steps))
+    };
+    vec![
+        ("keyboard-key-test", sample(onionite(), Vec::new())),
+        ("keyboard-key-test-over", over),
+        (
+            "keyboard-key-test-paused",
+            sample(onionite(), vec![Msg::WindowFocused(false)]),
+        ),
+        ("keyboard-key-test-help", sample(onionite(), vec![help()])),
+        ("keyboard-key-test-k100", sample(k100(), Vec::new())),
+        ("keyboard-key-test-k100-over", sample(k100(), vec![stop()])),
+        ("keyboard-key-test-k100-help", sample(k100(), vec![help()])),
+        ("keyboard-key-test-alone", sample(apex_pro(), vec![stop()])),
+    ]
+}
+
 /// Returns the states of the Battery tab, by name.
 fn battery_states(language: Language) -> Vec<(&'static str, Model)> {
     let battery_tab = |state, tab, range| {
@@ -456,7 +490,7 @@ fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
         ),
         (
             "keyboard-device-one-color",
-            keyboard(apex_pro(), vec![Msg::SelectTab(2)]),
+            keyboard(apex_pro(), vec![Msg::SelectTab(3)]),
         ),
         (
             "keyboard-help",
@@ -938,11 +972,11 @@ fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
         ),
         (
             "keyboard-screen",
-            one_color_keyboard(language, vec![Msg::SelectTab(1)]),
+            one_color_keyboard(language, vec![Msg::SelectTab(2)]),
         ),
         (
             "keyboard-screen-dark",
-            one_color_keyboard(language, vec![Msg::SelectTab(1), Msg::OledChanged(None)]),
+            one_color_keyboard(language, vec![Msg::SelectTab(2), Msg::OledChanged(None)]),
         ),
         (
             "keyboard-now-playing",
@@ -953,7 +987,7 @@ fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
                     SampleState::KeyboardNowPlaying,
                 )))
                 .chain(steps_in(SampleState::KeyboardNowPlaying))
-                .chain([Msg::SelectTab(1)]),
+                .chain([Msg::SelectTab(2)]),
             ),
         ),
         (
@@ -997,7 +1031,7 @@ fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
                 language,
                 vec![
                     Msg::ChangeControl(apex_pro_controlled().key, ControlChange::Enabled(true)),
-                    Msg::SelectTab(2),
+                    Msg::SelectTab(3),
                     Msg::ToggleHelp(HelpTopic::Control),
                 ],
             ),

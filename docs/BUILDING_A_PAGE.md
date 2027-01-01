@@ -224,7 +224,8 @@ values of its bands.
 
 A drawing or a chart says its own words. `PartMap` tells each part that can be
 picked by its name: add what the open tab is about with `MapPart::says`, and
-light colors with `PartMap::told_colors`. `ShapeMap` names a part by its notes,
+light colors with `PartMap::told_colors`. `PartMap::told_parts` tells them also while
+none can be picked. `ShapeMap` names a part by its notes,
 so each part that takes a click needs a note with words. `GradientBar` needs
 `GradientBar::told_colors` and `Element::told`, a `LevelChart` `LevelChart::spoken`
 and `Element::told`, a `TimeLine` `Element::told` and `Element::told_value`. A new
@@ -289,6 +290,7 @@ can happen again, `Banner::announced_times` tells it again.
 | a battery | the Battery tab: nothing to build once the driver declares `Capabilities::battery` | `battery_page.rs` |
 | a polling rate, a sleep time, another setting of no part of the device | the tab "Device", for all kinds. The first two need no group of their own: offer the setting; a polling rate also needs `Capabilities::polling_rates` | `device_tab.rs` |
 | a debounce level | the last group on the tab "Keys", nothing to build: offer the setting and set `Capabilities::debounce_levels`. A keyboard with nothing else about its keys gets the tab for it | `keys_page.rs`, `device_page.rs` |
+| a test of the keys | the group above the debounce level on the tab "Keys", nothing to build: every keyboard with a layout has it, and gets the tab for it. Which of its keys Windows tells is in `scan_codes.rs` | `key_test.rs`, `key_test_page.rs` |
 | DPI, or one of a few values of a mouse | `dpi_group`; a group with `setting_choices`, on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel | `mouse_page.rs` |
 | sound, a microphone, an equalizer of a headset | the tabs of the headset. The equalizer offers only the presets of `EqualizerSpec::presets`, in their order, plus "Custom" while it is active or a curve is saved. A changed preset beside a saved curve (`DeviceView::changed_presets`) selects none and has the button "Save as Custom" in the last row | `headset_page.rs` |
 | a firmware version that can be read | nothing to build: implement `Device::tells_firmware` and `Device::firmware`. Read the version only, never a unit ID or a serial number | `device_tab.rs` |

@@ -332,7 +332,7 @@ fn separating_a_pair_shows_the_next_one() {
 }
 
 /// Clicks the element that shows `text` twice, as fast as a double click.
-fn double_click(app: &mut TestApp, text: &str) {
+pub(super) fn double_click(app: &mut TestApp, text: &str) {
     let (_, at) = app.clickables(text)[0];
     app.click_at(at);
     app.program.advance(Duration::from_millis(100));

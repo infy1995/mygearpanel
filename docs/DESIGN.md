@@ -180,7 +180,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   one under the pointer. The gallery page has no bar.
   Another device, another tab and Settings open at their top, also when a message
   brings them (the open device went away); on "Keys" also another picked key and another
-  layer, so the key and what it does are in view after every pick. A choice, another size of
+  layer, so the key and what it does are in view after every pick. A test of the keys opens at
+  the top too. A choice, another size of
   the window and a message that changes none of these leave the page where it is
   (`Element::scroll_name`).
 - **Head of a page**: the name of the device, "Settings" or "Desk" (`PageHead`), one
@@ -207,7 +208,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **Kept in view**: the chosen item of a list that scrolls
   (`Element::kept_in_view`) is in view, `spacing.xl` away from the ends, when the
   window opens, when the list gets lower and when another one is chosen. Otherwise it
-  stays where the user scrolled it.
+  stays where the user scrolled it. While a key is chosen on the drawing, the line that
+  says so is kept in view instead, and after a test of the keys its result.
 - **Popup beside**: a popup is above its owner, or below it without room there. In
   a narrow bar it is on the right with the tops in line (`Element::popup_beside`),
   so it covers no other item. It moves left or up to stay inside the window.
@@ -283,7 +285,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   no row. A tab stands for the part of the device whose behaviour is changed there. How
   strictly a keyboard filters double presses belongs to its keys: it is the last group on
   "Keys", whose title says that it is for the whole keyboard, and is not there on the layer
-  with Fn.
+  with Fn. Right above it is the test of the keys, on every keyboard with a known layout,
+  and it too is not there on the layer with Fn.
   "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
   controls it, then what belongs to no part of it, such as the polling rate and the
   sleep time, then the backup. Every device has it, because its last group is always there:
@@ -412,7 +415,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   options do, and what is chosen changes only what is below it. The room of the tallest
   content is kept only where something changes in place under the user's eyes or pointer: the
   hint on "Keys", the line of the switch on "Snap Tap" and the rows to come while a new pair
-  is chosen, the sleep time, the picked press and the recording of a macro. Inside one row
+  is chosen, the sleep time, the picked press, the recording of a macro and the test of the
+  keys. Inside one row
   the place is kept (`Element::room_for`, `Element::only_place`), so a text or a button that
   comes moves nothing. Only what went wrong gets no room kept: its text may make the row higher, and the
   button beside it stays where it is (the row that saves a macro). A button that can do
@@ -459,6 +463,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   | --- | ------- | ---------------- |
   | Lighting | the lights, with a moving effect | picks it where each key has a color |
   | Keys | what the keys do; with Fn that layer | picks it |
+  | Keys, while its keys are tested | which keys were pressed | nothing |
   | Snap Tap | a dot on the keys in a pair, the pair in view filled | picks it only while a new pair is chosen |
   | every other tab, and Keys while the keyboard is in its own control | the lights, standing still | nothing |
 
@@ -520,6 +525,9 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   held, and has no function of its own. The sign is a glyph
   that says it at a glance, or two or three characters where there is none ("B1").
   The options say it in words, together with the real name of the key.
+- **A test of the keys**: a key not pressed yet is plain, a pressed one is lighter and has a
+  dot, one that is down has the look of a picked key, and one that typed twice shows
+  `Glyph::WARNING` in place of its label. A key that cannot be tested is dim, without a dot.
 - **A drawing without choices** has the same tones as any other, not those of a disabled
   control. Nothing on it can be picked, so it is no stop for the Tab key. A keyboard with one
   color for all keys is drawn in that color, as bright as it looks at the chosen brightness.

@@ -86,6 +86,7 @@ pub mod key_editor;
 mod key_names;
 pub mod key_recording;
 pub mod key_test;
+pub(crate) mod key_test_page;
 pub mod keyboard_macros;
 pub mod keyboard_page;
 mod keys_page;

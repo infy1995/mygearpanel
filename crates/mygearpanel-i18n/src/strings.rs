@@ -253,6 +253,42 @@ pub struct Strings {
     pub debounce_of_all_keys: &'static str,
     /// What the levels of the filter do.
     pub debounce_help: &'static str,
+    /// Title of the group that tests the keys: "Key test".
+    pub key_test: &'static str,
+    /// What the test is for.
+    pub key_test_hint: &'static str,
+    /// Button that starts it.
+    pub start_key_test: &'static str,
+    /// Button that ends it.
+    pub end_key_test: &'static str,
+    /// What to do during the test, and how to end it with the keyboard.
+    pub key_test_how: &'static str,
+    /// In place of that while the window is not active.
+    pub key_test_paused: &'static str,
+    /// How many keys were pressed, of those that can be tested: "Tested: 61 of 98".
+    pub tested_keys: fn(usize, usize) -> String,
+    /// During the test, with the keys and how often: "Double presses: E (2×)".
+    pub double_presses: fn(&str) -> String,
+    /// The same while there is none.
+    pub no_double_presses: &'static str,
+    /// The result without one.
+    pub no_key_typed_twice: &'static str,
+    /// The keys that were not pressed or do not work: "No press seen: F7, Num 5".
+    pub no_press_seen: fn(&str) -> String,
+    /// After the names of some keys: "and 3 more".
+    pub more_keys: fn(usize) -> String,
+    /// Heard on a key that was pressed during the test.
+    pub key_tested: &'static str,
+    /// Heard on a key that typed twice.
+    pub key_typed_twice: &'static str,
+    /// Heard on a key that the test cannot see.
+    pub key_cannot_be_tested: &'static str,
+    /// Explanation of the test: these keys cannot be tested.
+    pub key_test_dimmed: fn(&str) -> String,
+    /// How to test, and what counts.
+    pub key_test_help: &'static str,
+    /// The same for a keyboard with a filter for double presses: what may help.
+    pub key_test_debounce_help: &'static str,
     /// Title of the group about the backup of a device: "Backup of the settings".
     pub backup: &'static str,
     /// Explanation of that group: what the backup is and what is not in it.

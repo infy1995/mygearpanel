@@ -115,6 +115,27 @@ pub(crate) const EN: Strings = Strings {
     debounce_help: "A worn switch can report one press twice. A higher level is meant to filter \
                     that, but keys may react a little later. The levels are those of the maker; \
                     no difference could be measured on short taps.",
+    key_test: "Key test",
+    key_test_hint: "Find a key that does not work or types twice.",
+    start_key_test: "Start the test",
+    end_key_test: "End",
+    key_test_how: "Press each key a few times. Hold Esc for 2 seconds and let go to end.",
+    key_test_paused: "Paused: click this window to go on.",
+    tested_keys,
+    double_presses,
+    no_double_presses: "Double presses: none",
+    no_key_typed_twice: "No key typed twice in this test.",
+    no_press_seen,
+    more_keys,
+    key_tested: "tested",
+    key_typed_twice: "double press",
+    key_cannot_be_tested: "cannot be tested",
+    key_test_dimmed,
+    key_test_help: "Press calmly, one key at a time. A single double press can come from very fast \
+                    tapping: test that key again. Keys of another keyboard count too.\nVolume keys \
+                    still change the volume, and the Windows key may open Start. While it is \
+                    locked, its press is not seen.\nNothing is saved.",
+    key_test_debounce_help: "If a key types twice, a higher debounce level can help.",
     backup: "Backup of the settings",
     backup_help: "MyGearPanel saves the settings of the device before it changes them for the first time, and never overwrites that file. Here you can put them back.",
     backup_help_macros: "Macros are not part of it.",
@@ -1112,6 +1133,29 @@ fn charge_notice_at(percent: u8) -> String {
 
 fn charged_line(name: &str) -> String {
     format!("{name}: charged")
+}
+
+fn tested_keys(tested: usize, all: usize) -> String {
+    format!("Tested: {tested} of {all}")
+}
+
+fn double_presses(keys: &str) -> String {
+    format!("Double presses: {keys}")
+}
+
+fn no_press_seen(keys: &str) -> String {
+    format!("No press seen: {keys}")
+}
+
+fn more_keys(count: usize) -> String {
+    format!("and {count} more")
+}
+
+fn key_test_dimmed(keys: &str) -> String {
+    format!(
+        "Dimmed keys cannot be tested: {keys}. If a key does something else, set it to \"Default\" \
+         first."
+    )
 }
 
 fn macro_more_keys(count: usize) -> String {

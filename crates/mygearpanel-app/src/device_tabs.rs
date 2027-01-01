@@ -139,6 +139,8 @@ fn has_tab(view: &DeviceView, tab: DeviceTab) -> bool {
             view.control.is_some_and(|can| can.keys)
                 || stored_keys_of(view).is_some()
                 || has_setting_on(view, tab)
+                // Its keys can be tested.
+                || view.layout.is_some()
         }
         DeviceTab::SnapTap => pairs_layout(view).is_some(),
         DeviceTab::Display => view.capabilities.oled.is_some(),
@@ -192,11 +194,11 @@ mod tests {
             ),
             (
                 SampleState::KeyboardOneColor,
-                vec![Tab::Lighting, Tab::Display, Tab::Device],
+                vec![Tab::Lighting, Tab::Keys, Tab::Display, Tab::Device],
             ),
             (
                 SampleState::KeyboardLights,
-                vec![Tab::Lighting, Tab::Display, Tab::Device],
+                vec![Tab::Lighting, Tab::Keys, Tab::Display, Tab::Device],
             ),
             (
                 SampleState::KeyboardWireless,

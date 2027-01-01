@@ -8839,7 +8839,6 @@ mod tests {
             harness.will_find(vec![keyboard]);
             harness.worker.start(harness.start);
 
-            // Its only tab is the one of the display.
             let mut model = crate::app::Model::new(
                 crate::app::Page::Main,
                 mygearpanel_i18n::Language::English,
@@ -8848,6 +8847,9 @@ mod tests {
             );
             let views = vec![harness.last_view_for(OLED_KEY).unwrap()];
             crate::app::update(&mut model, Msg::DevicesChanged(views));
+            // With a layout it has the tab "Keys" before the one of the display.
+            let keys = usize::from(layout.is_some());
+            crate::app::update(&mut model, Msg::SelectTab(keys));
             crate::app::update(&mut model, Msg::WindowVisible(true));
             harness.show(crate::app::shown(&model));
             harness.look_at_oled(crate::app::oled_in_view(&model));

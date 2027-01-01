@@ -24,7 +24,7 @@ fn app_with(keyboard: &DeviceView) -> TestApp {
 }
 
 /// Returns the control with the debounce levels, if one can be chosen.
-fn levels(app: &TestApp) -> Option<WidgetId> {
+pub(super) fn levels(app: &TestApp) -> Option<WidgetId> {
     let root = app.program.root();
     let mut ids = root.clickable_ids().into_iter();
     ids.find(|&id| {
@@ -35,7 +35,7 @@ fn levels(app: &TestApp) -> Option<WidgetId> {
 }
 
 /// Returns where the bar of `level` is.
-fn bar(app: &TestApp, level: u8) -> Point {
+pub(super) fn bar(app: &TestApp, level: u8) -> Point {
     let id = levels(app).unwrap();
     let rect = app.program.root().find(id).unwrap().rect();
     let theme = app.program.theme();
@@ -52,7 +52,7 @@ fn bar(app: &TestApp, level: u8) -> Point {
     inside.next().unwrap()
 }
 
-fn debounce(level: u8) -> Effect {
+pub(super) fn debounce(level: u8) -> Effect {
     let level = DebounceLevel::new(level).unwrap();
     Effect::ApplySetting(keyboard().key, Setting::Debounce(level))
 }
@@ -140,7 +140,7 @@ fn levels_have_their_group_only_when_the_keyboard_has_them() {
 }
 
 /// Tells whether nothing that can be used stands below the levels.
-fn is_last(app: &TestApp) -> bool {
+pub(super) fn is_last(app: &TestApp) -> bool {
     let options = app.program.root().regions().pop().expect("the options");
     let title = place(app, app.strings().debounce_of_all_keys);
     let ids = options.clickable_ids().into_iter();

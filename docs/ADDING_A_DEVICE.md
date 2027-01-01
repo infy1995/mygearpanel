@@ -303,6 +303,8 @@ returned by `Device::keyboard_layout`:
   never into a comparison with its name.
 - A keyboard with a debounce level lists `SettingKind::Debounce` and says how many levels it has
   in `Capabilities::debounce_levels`. A level that is not known is read as `None`.
+- A layout is enough for the test of the keys on the tab "Keys". A key that Windows tells and
+  that has no common number needs its scan code in `scan_codes.rs`.
 - Effects that MyGearPanel computes, other work for keys and profiles show only
   with a `Device::computer_control`; so do colors for single keys, unless the keyboard stores
   them itself (`StoredEffects::key_colors`). `ComputerControl::control_capabilities` says

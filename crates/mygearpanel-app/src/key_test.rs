@@ -64,6 +64,8 @@ pub struct KeyTest {
     /// The debounce level under which `twice` was counted.
     debounce: Option<DebounceLevel>,
     is_over: bool,
+    /// Whether the user went on with the keys after its end.
+    is_left: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +101,7 @@ impl KeyTest {
             pressed_last: None,
             debounce: None,
             is_over: false,
+            is_left: false,
         }
     }
 
@@ -114,6 +117,12 @@ impl KeyTest {
         &self.tested
     }
 
+    /// Returns those that are down now.
+    #[must_use]
+    pub const fn down(&self) -> &BTreeSet<PartId> {
+        &self.down
+    }
+
     /// Returns those that typed twice, and how often.
     #[must_use]
     pub const fn twice(&self) -> &BTreeMap<PartId, u32> {
@@ -124,6 +133,11 @@ impl KeyTest {
     #[must_use]
     pub const fn is_over(&self) -> bool {
         self.is_over
+    }
+
+    /// Tells whether its result is to be kept in view: until the user goes on with the keys.
+    pub(crate) const fn has_new_result(&self) -> bool {
+        self.is_over && !self.is_left
     }
 
     fn record(&mut self, raw: RawKey) {
@@ -229,7 +243,11 @@ impl KeyTest {
 
 /// Returns the keys of `layout` that the test can see: those that Windows hears of and that
 /// have no work of their own on the keyboard `view`.
-fn testable(model: &Model, view: &DeviceView, layout: &KeyboardLayout) -> BTreeSet<PartId> {
+pub(crate) fn testable(
+    model: &Model,
+    view: &DeviceView,
+    layout: &KeyboardLayout,
+) -> BTreeSet<PartId> {
     let control = model.preferences.control_config(view.key);
     let is_controlled = view.control.is_some() && control.enabled;
     let mut own = if is_controlled {
@@ -245,15 +263,21 @@ fn testable(model: &Model, view: &DeviceView, layout: &KeyboardLayout) -> BTreeS
     heard.filter(|part| !own.contains(part)).collect()
 }
 
+/// Tells whether a test of the keyboard `view` can start now: it is connected, and no macro is
+/// recorded.
+pub(crate) const fn can_start(model: &Model, view: &DeviceView) -> bool {
+    let records = model.key_recording.is_some() || model.recording.is_some();
+    view.connection.is_some() && !records
+}
+
 /// Starts a test of the keyboard in view. Nothing starts if one runs, a macro is recorded,
 /// the keyboard is not connected or the user is not at this window.
 pub(crate) fn start(model: &mut Model) {
     let runs = model.key_test.as_ref().is_some_and(|test| !test.is_over);
-    let records = model.key_recording.is_some() || model.recording.is_some();
-    if runs || records || !is_typed_here(model) {
+    if runs || !is_typed_here(model) {
         return;
     }
-    let view = tab_in_view(model, DeviceTab::Keys).filter(|view| view.connection.is_some());
+    let view = tab_in_view(model, DeviceTab::Keys).filter(|view| can_start(model, view));
     let test = view.and_then(|view| {
         let layout = view.layout?;
         let keys = testable(model, view, layout);
@@ -262,6 +286,8 @@ pub(crate) fn start(model: &mut Model) {
         Some(test)
     });
     if let Some(test) = test {
+        // No key stays picked, so the result is in view once the options are back.
+        model.key_editor.show_layer(KeyLayer::Plain);
         model.key_test = Some(test);
     }
 }
@@ -297,6 +323,11 @@ pub(crate) fn follow(model: &mut Model) {
     let is_gone = view.connection.is_none();
     let level = shown_debounce(model, view);
     let listens = listens(model);
+    let editor = &model.key_editor;
+    let goes_on = editor.part().is_some() || editor.layer() != KeyLayer::Plain;
+    if let Some(test) = &mut model.key_test {
+        test.is_left |= goes_on;
+    }
     let Some(test) = model.key_test.as_mut().filter(|test| !test.is_over) else {
         return;
     };

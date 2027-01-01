@@ -28,6 +28,7 @@ use crate::device_tab::{self, DeviceTabState};
 use crate::device_tabs::{tab_name, tabs_of};
 use crate::devices::{DeviceView, MacrosState};
 use crate::headset_page;
+use crate::key_test_page;
 use crate::keyboard_page::{self, Drawing, lights_map, plain_drawing};
 use crate::keys_page;
 use crate::macro_drafts::can_change_keys;
@@ -465,10 +466,20 @@ fn debounce(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
     ))
 }
 
-/// Returns the tab "Keys" of the keyboard `view`, which MyGearPanel may `control`. How its keys
-/// react stands last, but not on the layer with Fn: that is only about what they do there.
+/// Returns the tab "Keys" of the keyboard `view`, which MyGearPanel may `control`. The test of its
+/// keys and how they react stand last, but not on the layer with Fn: that is only about what they
+/// do there. While a test runs nothing else is there.
 fn keys_tab(model: &Model, view: &DeviceView, control: Option<ControlConfig>) -> TabContent {
     let strings = model.strings();
+    let running = model.key_test.as_ref().filter(|test| !test.is_over());
+    if let Some((test, layout)) = running.zip(view.layout) {
+        let drawing = key_test_page::drawing(test, layout, strings);
+        let group = key_test_page::group(model, view, layout);
+        return TabContent {
+            drawing: Some(drawing),
+            ..TabContent::new([group].into_iter().chain(debounce(model, view)))
+        };
+    }
     let state = keyboard_tab_state(model);
     let control = control.unwrap_or_default();
     let layout = view.controlled_layout().filter(|_| control.enabled);
@@ -499,6 +510,9 @@ fn keys_tab(model: &Model, view: &DeviceView, control: Option<ControlConfig>) ->
             strings,
         )])
     };
+    let test = view.layout;
+    let test = test.map(|layout| key_test_page::group(model, view, layout));
+    tab.groups.extend(test);
     tab.groups.extend(debounce(model, view));
     tab
 }

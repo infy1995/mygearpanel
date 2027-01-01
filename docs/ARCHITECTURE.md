@@ -605,7 +605,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   Windows gives its own window (`key_recording.rs`), by the place of each key,
   without the Windows keys, with the same `Recorder`: until the user stops it, the
   room in the keyboard is used up, a minute is over, or the window or the key is
-  left. If the keyboard
+  left. The test of the keys takes the same keys (`key_test.rs`), for 10 minutes at most,
+  and never while a macro is recorded; it keeps nothing and sends nothing. If the keyboard
   refuses a change of its keys while some do not type, or may not after a lost reply,
   the control starts anew. If the refusal lasts, it ends after the usual tries and the
   user is told: a keyboard that could not give its keys back
