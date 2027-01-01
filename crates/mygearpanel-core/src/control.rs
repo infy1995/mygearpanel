@@ -104,14 +104,25 @@ impl Shortcut {
 /// ([`ComputerControl::control_capabilities`]).
 ///
 /// The default is a device whose lights are all there is.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ControlCapabilities {
     /// It reports the keys that type ([`ComputerControl::watch_typing`],
     /// [`ComputerControl::watch_releases`]).
     pub typing: bool,
     /// It hands over its keys, extra buttons and wheel
-    /// ([`ComputerControl::take_keys`]).
+    /// ([`ComputerControl::take_keys`]). Every key of its layout that Windows does not hear of
+    /// ([`PartKind::Key`](crate::PartKind::Key), such as a G key) and the wheel are then
+    /// reported as [`InputEvent`]s without being asked for, while the computer is in control.
     pub keys: bool,
+    /// It reports also the keys that work only inside it
+    /// ([`PartKind::Fixed`](crate::PartKind::Fixed), such as Fn), as the extra buttons. Needs
+    /// `keys`. Say so only if a recording or a trial shows it: the test of the keys takes such a
+    /// key that never arrives for a broken one.
+    pub fixed_keys: bool,
     /// It can keep shortcuts of Windows from working
     /// ([`ComputerControl::lock_shortcuts`]). Needs `keys`: the lock is switched
     /// with one of them.

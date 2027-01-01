@@ -127,14 +127,29 @@ pub(crate) const EN: Strings = Strings {
     no_key_typed_twice: "No key typed twice in this test.",
     no_press_seen,
     more_keys,
+    more_keys_without_dot,
     key_tested: "tested",
+    key_tested_by_signal: "tested, signal only",
     key_typed_twice: "double press",
     key_cannot_be_tested: "cannot be tested",
-    key_test_dimmed,
-    key_test_help: "Press calmly, one key at a time. A single double press can come from very fast \
-                    tapping: test that key again. Keys of another keyboard count too.\nVolume keys \
-                    still change the volume, and the Windows key may open Start. While it is \
-                    locked, its press is not seen.\nNothing is saved.",
+    key_not_seen: "no press seen",
+    keys_cannot_be_tested,
+    keys_not_at_default,
+    keys_need_control,
+    keys_by_signal,
+    wheel_misses,
+    wheel_turn: "turning",
+    wheel_turn_back: "turn the other way",
+    wheel_press: "pressing",
+    wheel_how: "Turn slowly one way, stop, then the other way.",
+    wheel_jumps,
+    wheel_jumps_back: "jumps back",
+    key_test_wheel_help: "“Wheel jumps back”: you turn one way, but it signals both.",
+    key_test_no_roller: "The volume roller is not tested.",
+    key_test_help: "Press calmly, one key at a time. Test a single double press again: fast \
+                    tapping can cause it. Keys of another keyboard count too.\nThe Windows key may \
+                    open Start; while it is locked, the test does not see it. Volume keys still \
+                    work. Nothing is saved.",
     key_test_debounce_help: "If a key types twice, a higher debounce level can help.",
     backup: "Backup of the settings",
     backup_help: "MyGearPanel saves the settings of the device before it changes them for the first time, and never overwrites that file. Here you can put them back.",
@@ -1151,11 +1166,32 @@ fn more_keys(count: usize) -> String {
     format!("and {count} more")
 }
 
-fn key_test_dimmed(keys: &str) -> String {
-    format!(
-        "Dimmed keys cannot be tested: {keys}. If a key does something else, set it to \"Default\" \
-         first."
-    )
+fn keys_cannot_be_tested(keys: &str) -> String {
+    format!("Cannot be tested: {keys}.")
+}
+
+fn keys_not_at_default(keys: &str) -> String {
+    format!("Not tested: {keys}. Choose \"Default\" to test.")
+}
+
+fn keys_need_control(keys: &str) -> String {
+    format!("Only while MyGearPanel controls the keyboard: {keys}.")
+}
+
+fn keys_by_signal(keys: &str) -> String {
+    format!("Signal only, no double presses: {keys}.")
+}
+
+fn wheel_jumps(count: u32) -> String {
+    format!("Wheel jumps back: {count}×")
+}
+
+fn wheel_misses(what: &str) -> String {
+    format!("Wheel, missing: {what}")
+}
+
+fn more_keys_without_dot(count: usize) -> String {
+    format!("and {count} more, without a dot on the drawing")
 }
 
 fn macro_more_keys(count: usize) -> String {

@@ -277,14 +277,44 @@ pub struct Strings {
     pub no_press_seen: fn(&str) -> String,
     /// After the names of some keys: "and 3 more".
     pub more_keys: fn(usize) -> String,
+    /// The same of keys without an answer, while the drawing shows which were pressed.
+    pub more_keys_without_dot: fn(usize) -> String,
     /// Heard on a key that was pressed during the test.
     pub key_tested: &'static str,
+    /// Heard on a key that was pressed during the test and that only the keyboard itself tells of.
+    pub key_tested_by_signal: &'static str,
     /// Heard on a key that typed twice.
     pub key_typed_twice: &'static str,
     /// Heard on a key that the test cannot see.
     pub key_cannot_be_tested: &'static str,
-    /// Explanation of the test: these keys cannot be tested.
-    pub key_test_dimmed: fn(&str) -> String,
+    /// Heard on a key that can be tested and was not pressed.
+    pub key_not_seen: &'static str,
+    /// These keys cannot be tested.
+    pub keys_cannot_be_tested: fn(&str) -> String,
+    /// These keys do something else, which the test cannot see: what to do.
+    pub keys_not_at_default: fn(&str) -> String,
+    /// These keys are told only while MyGearPanel controls the keyboard.
+    pub keys_need_control: fn(&str) -> String,
+    /// These keys are tested, but not for double presses.
+    pub keys_by_signal: fn(&str) -> String,
+    /// During the test, what the wheel did not do yet: "Wheel, missing: pressing".
+    pub wheel_misses: fn(&str) -> String,
+    /// What it misses: turning, either way.
+    pub wheel_turn: &'static str,
+    /// What it misses: turning the other way.
+    pub wheel_turn_back: &'static str,
+    /// What it misses: pressing.
+    pub wheel_press: &'static str,
+    /// How to turn the wheel in the test.
+    pub wheel_how: &'static str,
+    /// The wheel turned back and forth within one turn, and how often.
+    pub wheel_jumps: fn(u32) -> String,
+    /// Heard on such a wheel.
+    pub wheel_jumps_back: &'static str,
+    /// What the test says about the wheel, and what not.
+    pub key_test_wheel_help: &'static str,
+    /// The roller for the volume is no part of the test.
+    pub key_test_no_roller: &'static str,
     /// How to test, and what counts.
     pub key_test_help: &'static str,
     /// The same for a keyboard with a filter for double presses: what may help.

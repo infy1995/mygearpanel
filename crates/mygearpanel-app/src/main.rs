@@ -327,6 +327,7 @@ struct ToldView {
     on_taskbar: std::collections::BTreeSet<mygearpanel_app::settings_store::DeviceKey>,
     oled: Option<mygearpanel_app::settings_store::DeviceKey>,
     lights: Option<mygearpanel_app::settings_store::DeviceKey>,
+    key_test: Option<mygearpanel_app::settings_store::DeviceKey>,
     battery: Option<mygearpanel_app::settings_store::DeviceKey>,
     stored_light: Option<mygearpanel_app::settings_store::DeviceKey>,
     key_pairs: Option<mygearpanel_app::settings_store::DeviceKey>,
@@ -362,6 +363,11 @@ fn report_view(model: &mygearpanel_app::app::Model, background: &Background, tol
     if now_in_view != told.lights {
         told.lights = now_in_view;
         background.send(Command::SetLightsInView(now_in_view));
+    }
+    let now_in_view = app::key_test_in_view(model);
+    if now_in_view != told.key_test {
+        told.key_test = now_in_view;
+        background.send(Command::SetKeyTest(now_in_view));
     }
     let now_in_view = app::battery_in_view(model);
     if now_in_view != told.battery {

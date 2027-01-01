@@ -9,7 +9,8 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    KeyboardFunction, KeyboardLayout, LightFrame, PartId, PartKind, RgbColor, Shortcut,
+    KeyboardFunction, KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, RgbColor,
+    Shortcut,
 };
 
 use crate::effects::{
@@ -301,9 +302,13 @@ impl ControlConfig {
     }
 
     /// Returns what `part` of a keyboard with `layout` does; `None` if it
-    /// types as usual or does nothing.
+    /// types as usual, does nothing or cannot be given work, such as Fn.
     #[must_use]
     pub fn action_of(&self, layout: &KeyboardLayout, part: PartId) -> Option<KeyAction> {
+        let is_fixed = |it: &KeyboardPart| it.id == part && it.kind == PartKind::Fixed;
+        if layout.parts().any(is_fixed) {
+            return None;
+        }
         let own = self.keys.get(&part).copied();
         own.or_else(|| default_action(layout, part))
     }
@@ -403,40 +408,41 @@ pub fn typing_keys(layout: &KeyboardLayout) -> impl Iterator<Item = PartId> {
         .map(|part| part.id)
 }
 
+/// One movement of a worn wheel: milliseconds and steps.
+#[cfg(test)]
+pub(crate) const WORN_TURN: [(u64, i32); 26] = [
+    (0, -1),
+    (0, -1),
+    (1, 1),
+    (2, 1),
+    (3, 1),
+    (4, -1),
+    (17, -1),
+    (17, -1),
+    (19, 1),
+    (21, 1),
+    (25, -1),
+    (26, 1),
+    (27, -1),
+    (28, 1),
+    (29, 1),
+    (31, -1),
+    (38, 1),
+    (39, 1),
+    (42, 1),
+    (44, 1),
+    (162, 1),
+    (165, -1),
+    (166, -1),
+    (167, 1),
+    (167, 1),
+    (173, -1),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::effects::EffectKind;
-
-    /// One movement of a worn wheel: milliseconds and steps.
-    const WORN_TURN: [(u64, i32); 26] = [
-        (0, -1),
-        (0, -1),
-        (1, 1),
-        (2, 1),
-        (3, 1),
-        (4, -1),
-        (17, -1),
-        (17, -1),
-        (19, 1),
-        (21, 1),
-        (25, -1),
-        (26, 1),
-        (27, -1),
-        (28, 1),
-        (29, 1),
-        (31, -1),
-        (38, 1),
-        (39, 1),
-        (42, 1),
-        (44, 1),
-        (162, 1),
-        (165, -1),
-        (166, -1),
-        (167, 1),
-        (167, 1),
-        (173, -1),
-    ];
 
     #[test]
     fn wheel_filter_makes_one_direction_of_a_worn_turn() {

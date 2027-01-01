@@ -303,8 +303,14 @@ returned by `Device::keyboard_layout`:
   never into a comparison with its name.
 - A keyboard with a debounce level lists `SettingKind::Debounce` and says how many levels it has
   in `Capabilities::debounce_levels`. A level that is not known is read as `None`.
-- A layout is enough for the test of the keys on the tab "Keys". A key that Windows tells and
-  that has no common number needs its scan code in `scan_codes.rs`.
+- The test of the keys on the tab "Keys" covers every key of the layout. A layout is enough for
+  the keys that Windows tells; one of them without a common number needs its scan code in
+  `scan_codes.rs`. Every other key must arrive from the driver: with `ControlCapabilities::keys`,
+  `poll_event` reports `InputEvent::Down` and `Up` for it and `Wheel` for a wheel, without a
+  request made for the test. A key that never arrives is shown as one that gives no answer, so
+  check each of them on the device. Say `fixed_keys` only if a recording or a trial shows that the keyboard
+  tells also of the keys that cannot be given other work (`PartKind::Fixed`, such as Fn);
+  otherwise the page says that they cannot be tested.
 - Effects that MyGearPanel computes, other work for keys and profiles show only
   with a `Device::computer_control`; so do colors for single keys, unless the keyboard stores
   them itself (`StoredEffects::key_colors`). `ComputerControl::control_capabilities` says

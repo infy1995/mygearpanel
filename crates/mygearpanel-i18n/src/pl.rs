@@ -130,16 +130,30 @@ pub(crate) const PL: Strings = Strings {
     no_key_typed_twice: "W tym teście żaden klawisz nie pisał podwójnie.",
     no_press_seen,
     more_keys,
+    more_keys_without_dot,
     key_tested: "sprawdzony",
+    key_tested_by_signal: "sprawdzony, tylko sygnał",
     key_typed_twice: "podwójne naciśnięcie",
     key_cannot_be_tested: "nie da się sprawdzić",
-    key_test_dimmed,
-    key_test_help: "Naciskaj spokojnie, po jednym klawiszu. Jedno podwójne naciśnięcie może \
-                    wynikać z bardzo szybkiego stukania: sprawdź ten klawisz jeszcze raz. Klawisze \
-                    innej klawiatury też się liczą.\nKlawisze głośności dalej zmieniają głośność, a klawisz \
-                    Windows może otworzyć Start. Gdy jest zablokowany, jego naciśnięcia nie \
-                    widać.\nNic nie jest zapisywane.",
-    key_test_debounce_help: "Jeśli klawisz pisze podwójnie, może pomóc wyższy poziom filtra drgań.",
+    key_not_seen: "bez reakcji",
+    keys_cannot_be_tested,
+    keys_not_at_default,
+    keys_need_control,
+    keys_by_signal,
+    wheel_misses,
+    wheel_turn: "obrót",
+    wheel_turn_back: "obrót w drugą stronę",
+    wheel_press: "naciśnięcie",
+    wheel_how: "Kręć powoli w jedną stronę, zatrzymaj się, potem w drugą.",
+    wheel_jumps,
+    wheel_jumps_back: "cofa się",
+    key_test_wheel_help: "„Pokrętło cofa się”: kręcisz w jedną stronę, a sygnał idzie w obie.",
+    key_test_no_roller: "Rolki głośności test nie obejmuje.",
+    key_test_help: "Naciskaj spokojnie, po jednym klawiszu. Jedno podwójne naciśnięcie sprawdź \
+                    jeszcze raz: mogło wyjść z szybkiego stukania. Klawisze innej klawiatury też \
+                    się liczą.\nKlawisz Windows może otworzyć Start; zablokowanego test nie widzi. \
+                    Klawisze głośności działają dalej. Nic nie jest zapisywane.",
+    key_test_debounce_help: "Na podwójne naciśnięcia pomaga wyższy filtr drgań.",
     backup: "Kopia ustawień",
     backup_help: "MyGearPanel zapisuje ustawienia urządzenia, zanim zmieni je pierwszy raz, i nigdy nie nadpisuje tego pliku. Tutaj można je przywrócić.",
     backup_help_macros: "Kopia nie zawiera makr.",
@@ -1168,11 +1182,32 @@ fn more_keys(count: usize) -> String {
     format!("i {count} więcej")
 }
 
-fn key_test_dimmed(keys: &str) -> String {
-    format!(
-        "Przygaszonych klawiszy nie da się sprawdzić: {keys}. Zmienionemu \
-         klawiszowi ustaw najpierw „Domyślnie”."
-    )
+fn keys_cannot_be_tested(keys: &str) -> String {
+    format!("Nie da się sprawdzić: {keys}.")
+}
+
+fn keys_not_at_default(keys: &str) -> String {
+    format!("Nie sprawdzono: {keys}. Ustaw „Domyślnie”, aby sprawdzić.")
+}
+
+fn keys_need_control(keys: &str) -> String {
+    format!("Tylko gdy MyGearPanel steruje klawiaturą: {keys}.")
+}
+
+fn keys_by_signal(keys: &str) -> String {
+    format!("Tylko sygnał, bez podwójnych naciśnięć: {keys}.")
+}
+
+fn wheel_jumps(count: u32) -> String {
+    format!("Pokrętło cofa się: {count}×")
+}
+
+fn wheel_misses(what: &str) -> String {
+    format!("Pokrętło, brakuje: {what}")
+}
+
+fn more_keys_without_dot(count: usize) -> String {
+    format!("i {count} więcej, na rysunku bez kropki")
 }
 
 fn macro_more_keys(count: usize) -> String {

@@ -23,10 +23,11 @@ const KEYS_AT: usize = 3;
 // The two collections must never be mixed up.
 const _: () = assert!(EVENT_LEN != REPORT_LEN);
 
-/// The buttons that type nothing by themselves: shortcut lock, profile, G1 to
-/// G6 and the middle of the wheel. They are always reported.
-pub const BUTTONS: [PartId; 9] = [
+/// The buttons that type nothing by themselves: shortcut lock, Fn, profile, G1
+/// to G6 and the middle of the wheel. They are always reported.
+pub const BUTTONS: [PartId; 10] = [
     PartId(114),
+    PartId(122),
     PartId(128),
     PartId(131),
     PartId(132),
@@ -125,7 +126,7 @@ mod tests {
     fn decode_event_keeps_typed_keys_to_itself() {
         let mut typed = report(&[0x00, 0x00, 0x02]);
         // Every key up to Fn except the shortcut lock.
-        for bit in (4..=122).filter(|&bit| bit != 114) {
+        for bit in (4..=121).filter(|&bit| bit != 114) {
             typed[KEYS_AT + bit / 8] |= 1 << (bit % 8);
         }
 

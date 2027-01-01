@@ -209,7 +209,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   (`Element::kept_in_view`) is in view, `spacing.xl` away from the ends, when the
   window opens, when the list gets lower and when another one is chosen. Otherwise it
   stays where the user scrolled it. While a key is chosen on the drawing, the line that
-  says so is kept in view instead, and after a test of the keys its result.
+  says so is kept in view instead, and after a test of the keys its result, until the next pick.
 - **Popup beside**: a popup is above its owner, or below it without room there. In
   a narrow bar it is on the right with the tops in line (`Element::popup_beside`),
   so it covers no other item. It moves left or up to stay inside the window.
@@ -528,6 +528,11 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **A test of the keys**: a key not pressed yet is plain, a pressed one is lighter and has a
   dot, one that is down has the look of a picked key, and one that typed twice shows
   `Glyph::WARNING` in place of its label. A key that cannot be tested is dim, without a dot.
+  The result names these keys and why, so that the count never hides a gap. The wheel has its dot
+  after a turn each way and a press; until then the line below the count says what is missing.
+  One that jumps back and forth shows the warning sign too. After the end the drawing keeps
+  these looks until a key is picked, and a line of keys without an answer that is cut short
+  says that they have no dot on it. A screen reader hears "no press seen" on each of them.
 - **A drawing without choices** has the same tones as any other, not those of a disabled
   control. Nothing on it can be picked, so it is no stop for the Tab key. A keyboard with one
   color for all keys is drawn in that color, as bright as it looks at the chosen brightness.

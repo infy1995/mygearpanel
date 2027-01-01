@@ -606,7 +606,11 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   without the Windows keys, with the same `Recorder`: until the user stops it, the
   room in the keyboard is used up, a minute is over, or the window or the key is
   left. The test of the keys takes the same keys (`key_test.rs`), for 10 minutes at most,
-  and never while a macro is recorded; it keeps nothing and sends nothing. If the keyboard
+  and never while a macro is recorded; it keeps nothing and sends nothing. What only the driver
+  hears (the keys without a place in Windows, the wheel, keys with other work) the worker hands
+  to it (`KeyTestMsg::Heard`) instead of doing the work of these keys, and only while the test is
+  in view (`Command::SetKeyTest`), the window is in front and the press is not old; that a key came up is always told. At the start
+  held keys and macros are let go; after it the work goes on with the next press. If the keyboard
   refuses a change of its keys while some do not type, or may not after a lost reply,
   the control starts anew. If the refusal lasts, it ends after the usual tries and the
   user is told: a keyboard that could not give its keys back
@@ -869,7 +873,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   later ones still wait). What
   the keyboard has besides lights is told by `ControlCapabilities`: `typing` brings
   the effects that follow the keys and the indicator of Caps Lock, `keys` the tab
-  "Keys" with the macros, and `shortcut_lock` the lock and its indicator.
+  "Keys" with the macros, `shortcut_lock` the lock and its indicator, and `fixed_keys` Fn in the
+  test of the keys.
 
 ## Updates
 

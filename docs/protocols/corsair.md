@@ -201,13 +201,15 @@ show them, and never put them in a capture file.
 | `3` | 1 | wheel: `0x60` |
 | `5..9` | 4 | wheel: signed steps, little endian; positive is clockwise [S2], [S4] |
 
+Fn (`122`) is among the keys too, although it works only inside the keyboard [T4].
+
 The volume roller sends keys `103` (up) and `104` (down), pressing the wheel
 sends key `137`. The wheel and the roller of the recorded keyboard are worn:
 one step gives a burst of reports in both directions within milliseconds, so
 this recording cannot confirm the direction of the wheel. In [T2] one movement
 gave 26 reports within 0.2 s, 15 forwards and 11 backwards.
 
-Source: [S2], [S4], [C]
+Source: [S2], [S4], [C], [T4]
 
 ## Open questions
 
@@ -239,6 +241,8 @@ from it.
 - [T3] Our third test of 2026-12-25 on the same keyboard, vendor app closed:
   the control taken, a keep alive after 50 and 100 s, the controller read after
   150 s, the control given back.
+- [T4] Our trial of 2027-01-02 on the same keyboard, seen through an effect: with "Key glow",
+  which lights the keys that the events name, Fn lit up when it was pressed.
 - [S2] ckb-next, the daemon's Bragi files, and its issues
   [#1037](https://github.com/ckb-next/ckb-next/issues/1037) and
   [#1340](https://github.com/ckb-next/ckb-next/issues/1340):

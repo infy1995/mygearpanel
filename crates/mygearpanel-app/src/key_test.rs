@@ -5,12 +5,20 @@
 //! key to the test and to nothing else ([`Element::on_raw_key`]), which [`crate::app::view`]
 //! asks for; away from the window no key is read and the test waits. A key counts by its
 //! place, not its letter, and the order of the keys is not kept.
+//!
+//! Keys that Windows does not hear of, such as a G key, a key with other work on a keyboard that
+//! MyGearPanel controls, and the wheel, come from the device worker ([`KeyTestMsg::Heard`]).
+//! Meanwhile they do nothing else. Each key has one `Source`, so no press counts twice. The
+//! worker knows only when it read a press, which may be later than it was made: such a key
+//! counts as tested, but is never said to type twice.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use mygearpanel_core::{DebounceLevel, KeyLayer, KeyboardLayout, PartId};
+use mygearpanel_core::{
+    DebounceLevel, InputEvent, KeyLayer, KeyboardLayout, KeyboardPart, PartId, PartKind,
+};
 #[cfg(doc)]
 use mygearpanel_ui::Element;
 use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode};
@@ -18,15 +26,24 @@ use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode};
 use crate::app::{
     DeviceTab, Model, Page, is_typed_here, open_tab, shown_debounce, shown_works, tab_in_view,
 };
-use crate::devices::DeviceView;
-use crate::scan_codes::scan_code_of;
+use crate::devices::{DeviceView, FailedAction};
+use crate::key_actions::key_parts;
+use crate::scan_codes::{scan_code_of, scan_code_of_work, scan_codes_of_work};
 use crate::settings_store::DeviceKey;
+use crate::stored_works::ShownWorks;
 
 /// A key that goes down this soon after it came up, or sooner, typed twice.
 // Measured between a release and the next press of one key, pressed as fast as possible: 31 ms
 // once, then at least 46 (137 gaps). The time of a message goes in steps of 15 to 16 ms, and this
 // is two of them: a bounce of up to 16 ms always counts.
 pub(crate) const TOO_SOON: Duration = Duration::from_millis(32);
+
+/// A wheel that turns back and forth again within this time jumps: no hand does that. A
+/// judgement, because no healthy wheel was recorded.
+const JUMP: Duration = Duration::from_millis(50);
+
+/// From so many jumps on the wheel is told to jump.
+const TELLING_JUMPS: u32 = 2;
 
 /// How long a test takes the keys at most, from its start or its last pause.
 pub(crate) const LONGEST_TEST: Duration = Duration::from_secs(600);
@@ -43,8 +60,87 @@ pub enum KeyTestMsg {
     Start,
     /// A key went down or came up.
     Key(RawKey),
+    /// The device worker heard this from this keyboard, which Windows does not get, and read it
+    /// then; without a time if it may have happened long before. Only a key that comes up is told
+    /// without one: it is let go in any case.
+    Heard(DeviceKey, InputEvent, Option<Instant>),
     /// End it, keeping its result: the user asked, or it took as long as one can take.
     Stop,
+}
+
+/// Who tells of a press of a key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// Windows, as the key at this place.
+    Windows(ScanCode),
+    /// The same, but another key sends this too, so that two presses may be of two keys.
+    Shared(ScanCode),
+    /// Only the keyboard itself, to its driver.
+    Driver,
+    /// Nobody until it gets its usual work back: its own is none that could be told from that of
+    /// other keys.
+    Changed,
+    /// Only the keyboard itself, but not before MyGearPanel controls it.
+    Uncontrolled,
+}
+
+impl Source {
+    /// Tells whether a press of the key reaches the test.
+    pub(crate) const fn can_answer(self) -> bool {
+        matches!(self, Self::Windows(_) | Self::Shared(_) | Self::Driver)
+    }
+}
+
+/// What the wheel still has to do in a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WheelCheck {
+    /// Turn, either way.
+    Turn,
+    /// Turn the other way than until now.
+    TurnBack,
+    /// Be pressed.
+    Press,
+}
+
+/// What the wheel did in a test.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Wheel {
+    went_forward: bool,
+    went_back: bool,
+    was_pressed: bool,
+    /// Whether it turned forward last; `None` at the start and after a pause.
+    is_forward: Option<bool>,
+    /// When it changed the way it turns, unless that was part of a jump.
+    turned_back: Option<Instant>,
+    /// How often it jumped back and forth.
+    jumps: u32,
+}
+
+impl Wheel {
+    /// Takes a turn by `steps`, read at `at`.
+    fn turn(&mut self, steps: i32, at: Instant) {
+        if steps == 0 {
+            return;
+        }
+        let is_forward = steps > 0;
+        self.went_forward |= is_forward;
+        self.went_back |= !is_forward;
+        let before = self.is_forward.replace(is_forward);
+        if before.is_none_or(|before| before == is_forward) {
+            return;
+        }
+        let first = self.turned_back.replace(at);
+        if first.is_some_and(|first| at.saturating_duration_since(first) <= JUMP) {
+            self.jumps += 1;
+            self.turned_back = None;
+        }
+    }
+
+    /// Forgets which way it turned.
+    const fn forget_way(&mut self) {
+        self.is_forward = None;
+        self.turned_back = None;
+    }
 }
 
 /// A test that runs, or its result.
@@ -52,8 +148,12 @@ pub enum KeyTestMsg {
 pub struct KeyTest {
     device: DeviceKey,
     layout: &'static KeyboardLayout,
-    testable: BTreeSet<PartId>,
+    /// The keys of the drawing but those that nobody ever tells of.
+    sources: BTreeMap<PartId, Source>,
     tested: BTreeSet<PartId>,
+    wheel: Wheel,
+    /// Whether the wheel was used last, and no key since.
+    is_at_wheel: bool,
     /// The keys that are down. Emptied at a pause, as `released` is.
     down: BTreeSet<PartId>,
     released: BTreeMap<PartId, Instant>,
@@ -79,7 +179,7 @@ struct Press {
 impl fmt::Debug for KeyTest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("KeyTest")
-            .field("testable", &self.testable.len())
+            .field("testable", &self.sources.len())
             .field("tested", &self.tested.len())
             .field("twice", &self.twice.len())
             .field("is_over", &self.is_over)
@@ -88,12 +188,18 @@ impl fmt::Debug for KeyTest {
 }
 
 impl KeyTest {
-    fn new(device: DeviceKey, layout: &'static KeyboardLayout, testable: BTreeSet<PartId>) -> Self {
+    fn new(
+        device: DeviceKey,
+        layout: &'static KeyboardLayout,
+        sources: BTreeMap<PartId, Source>,
+    ) -> Self {
         Self {
             device,
             layout,
-            testable,
+            sources,
             tested: BTreeSet::new(),
+            wheel: Wheel::default(),
+            is_at_wheel: false,
             down: BTreeSet::new(),
             released: BTreeMap::new(),
             twice: BTreeMap::new(),
@@ -105,13 +211,24 @@ impl KeyTest {
         }
     }
 
-    /// Returns the keys that can be tested.
-    #[must_use]
-    pub const fn testable(&self) -> &BTreeSet<PartId> {
-        &self.testable
+    /// Returns the keyboard.
+    pub(crate) const fn device(&self) -> DeviceKey {
+        self.device
     }
 
-    /// Returns those of them that were pressed.
+    /// Returns how many keys there are to test, with those that first need their usual work or
+    /// the control of MyGearPanel.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// Returns who tells of a press of `part`; `None` if nobody ever does.
+    pub(crate) fn source(&self, part: PartId) -> Option<Source> {
+        self.sources.get(&part).copied()
+    }
+
+    /// Returns those of them that were pressed, and the wheel once it did everything.
     #[must_use]
     pub const fn tested(&self) -> &BTreeSet<PartId> {
         &self.tested
@@ -140,37 +257,55 @@ impl KeyTest {
         self.is_over && !self.is_left
     }
 
+    /// Returns the wheel, if it is tested.
+    pub(crate) fn wheel(&self) -> Option<PartId> {
+        let wheel = self.layout.wheel_button.filter(|_| self.layout.has_wheel)?;
+        (self.source(wheel) == Some(Source::Driver)).then_some(wheel)
+    }
+
+    /// Returns what the wheel did not do yet; nothing where it is not tested.
+    pub(crate) fn wheel_misses(&self) -> Vec<WheelCheck> {
+        if self.wheel().is_none() {
+            return Vec::new();
+        }
+        let turn = match (self.wheel.went_forward, self.wheel.went_back) {
+            (false, false) => Some(WheelCheck::Turn),
+            (true, true) => None,
+            _ => Some(WheelCheck::TurnBack),
+        };
+        let press = (!self.wheel.was_pressed).then_some(WheelCheck::Press);
+        turn.into_iter().chain(press).collect()
+    }
+
+    /// Returns how often the wheel jumped back and forth within one turn, if that was no chance.
+    pub(crate) fn wheel_jumps(&self) -> Option<u32> {
+        Some(self.wheel.jumps).filter(|&jumps| jumps >= TELLING_JUMPS)
+    }
+
+    /// Tells whether the wheel was used last, and no key since.
+    pub(crate) const fn is_at_wheel(&self) -> bool {
+        self.is_at_wheel
+    }
+
     fn record(&mut self, raw: RawKey) {
         if self.is_over {
             return;
         }
         // By its place, so that it ends the test also with other work.
         if raw.key == ESCAPE {
-            match raw.change {
-                RawKeyChange::Down => {
-                    self.escape_since.get_or_insert(raw.at);
-                }
-                RawKeyChange::Up => {
-                    let since = self.escape_since.take();
-                    self.is_over = since.is_some_and(|since| {
-                        raw.at.saturating_duration_since(since) >= ESCAPE_HELD
-                    });
-                }
-                RawKeyChange::NeverDown | RawKeyChange::NeverUp => {}
-            }
+            self.follow_escape(raw.change, raw.at);
         }
-        let mut parts = self.layout.parts();
-        let part = parts.find(|part| scan_code_of(part) == Some(raw.key));
-        let Some(part) = part.map(|part| part.id) else {
+        let mut sources = self.sources.iter();
+        let is_at =
+            |source: Source| [Source::Windows(raw.key), Source::Shared(raw.key)].contains(&source);
+        let part = sources.find(|(_, source)| is_at(**source));
+        let Some((&part, &source)) = part else {
             return;
         };
-        if !self.testable.contains(&part) {
-            return;
-        }
         match raw.change {
             RawKeyChange::Down => self.went_down(part, raw.at),
             RawKeyChange::Up => {
-                if self.down.remove(&part) {
+                if self.down.remove(&part) && source == Source::Windows(raw.key) {
                     self.released.insert(part, raw.at);
                 }
             }
@@ -182,10 +317,85 @@ impl KeyTest {
         }
     }
 
+    /// Takes what only the driver heard, which the worker read at `at`. Without a time a key only
+    /// comes up, and was not held for any time.
+    fn hear(&mut self, input: InputEvent, at: Option<Instant>) {
+        if self.is_over {
+            return;
+        }
+        let Some(at) = at else {
+            self.wheel.forget_way();
+            if let InputEvent::Up(part) = input {
+                self.down.remove(&part);
+                if self.is_escape(part) {
+                    self.escape_since = None;
+                }
+            }
+            return;
+        };
+        let (part, change) = match input {
+            InputEvent::Down(part) => (part, RawKeyChange::Down),
+            InputEvent::Up(part) => (part, RawKeyChange::Up),
+            InputEvent::Wheel(steps) => {
+                self.wheel.turn(steps, at);
+                return self.used_wheel();
+            }
+            // Windows gets these.
+            InputEvent::Typed(_) | InputEvent::Released(_) => return,
+        };
+        if self.source(part) != Some(Source::Driver) {
+            return;
+        }
+        if self.is_escape(part) {
+            self.follow_escape(change, at);
+        }
+        if change == RawKeyChange::Up {
+            // When it came up is not kept: the time is too rough to tell a double press.
+            self.down.remove(&part);
+        } else if self.wheel() == Some(part) {
+            self.down.insert(part);
+            self.wheel.was_pressed = true;
+            self.used_wheel();
+        } else {
+            self.went_down(part, at);
+        }
+    }
+
+    fn is_escape(&self, part: PartId) -> bool {
+        let mut parts = self.layout.parts();
+        parts.any(|it| it.id == part && scan_code_of(it) == Some(ESCAPE))
+    }
+
+    /// Takes the wheel for tested once it did everything.
+    fn used_wheel(&mut self) {
+        let Some(wheel) = self.wheel() else {
+            return;
+        };
+        self.is_at_wheel = true;
+        if self.wheel_misses().is_empty() {
+            self.tested.insert(wheel);
+        }
+    }
+
+    fn follow_escape(&mut self, change: RawKeyChange, at: Instant) {
+        match change {
+            RawKeyChange::Down => {
+                self.escape_since.get_or_insert(at);
+            }
+            RawKeyChange::Up => {
+                let since = self.escape_since.take();
+                self.is_over =
+                    since.is_some_and(|since| at.saturating_duration_since(since) >= ESCAPE_HELD);
+            }
+            RawKeyChange::NeverDown | RawKeyChange::NeverUp => {}
+        }
+    }
+
     fn went_down(&mut self, part: PartId, at: Instant) {
         if !self.down.insert(part) {
             return;
         }
+        self.is_at_wheel = false;
         let released = self.released.get(&part);
         let is_twice =
             released.is_some_and(|&released| at.saturating_duration_since(released) <= TOO_SOON);
@@ -226,6 +436,15 @@ impl KeyTest {
         self.released.clear();
         self.escape_since = None;
         self.pressed_last = None;
+        self.wheel.forget_way();
+    }
+
+    /// Notes who tells of each key now. One that is held then may come up unheard.
+    fn follow_sources(&mut self, sources: BTreeMap<PartId, Source>) {
+        if self.sources != sources {
+            self.sources = sources;
+            self.pause();
+        }
     }
 
     /// Notes the debounce `level` of the keyboard; a new one starts the count of the
@@ -241,26 +460,68 @@ impl KeyTest {
     }
 }
 
-/// Returns the keys of `layout` that the test can see: those that Windows hears of and that
-/// have no work of their own on the keyboard `view`.
-pub(crate) fn testable(
+/// Returns who tells of a press of each key of `layout` on the keyboard `view`. A key that is
+/// missing is one that nobody ever tells of.
+pub(crate) fn sources(
     model: &Model,
     view: &DeviceView,
     layout: &KeyboardLayout,
-) -> BTreeSet<PartId> {
+) -> BTreeMap<PartId, Source> {
+    let can = view.control.unwrap_or_default();
     let control = model.preferences.control_config(view.key);
-    let is_controlled = view.control.is_some() && control.enabled;
-    let mut own = if is_controlled {
+    let mut failures = model.failures.iter().map(|shown| shown.failure);
+    let has_failed = failures
+        .any(|failure| failure.device == view.key && failure.action == FailedAction::TakeControl);
+    let is_controlled = view.control.is_some() && control.enabled && !has_failed;
+    let taken = if is_controlled && can.keys {
         control.taken_keys(layout)
     } else {
         Vec::new()
     };
-    if let Some(works) = shown_works(model, view, KeyLayer::Plain) {
-        own.extend(works.changed());
+    let works = shown_works(model, view, KeyLayer::Plain);
+    let changed: BTreeSet<PartId> = works.iter().flat_map(ShownWorks::changed).collect();
+    let source = |part: &KeyboardPart| {
+        if taken.contains(&part.id) {
+            return Some(Source::Driver);
+        }
+        if changed.contains(&part.id) {
+            let work = works.as_ref().and_then(|works| works.work(part.id));
+            let sent = work.and_then(scan_code_of_work);
+            return Some(sent.map_or(Source::Changed, Source::Windows));
+        }
+        if let Some(place) = scan_code_of(part) {
+            return Some(Source::Windows(place));
+        }
+        let is_told = can.keys && (part.kind == PartKind::Key || can.fixed_keys);
+        is_told.then_some(if is_controlled {
+            Source::Driver
+        } else {
+            Source::Uncontrolled
+        })
+    };
+    let all = key_parts(layout).filter_map(|part| Some((part.id, source(part)?)));
+    let mut all: BTreeMap<PartId, Source> = all.collect();
+    // Windows cannot tell a changed key from another one that sends the same.
+    let is_unclear = |part: &PartId| {
+        let same = all.values().filter(|&source| Some(source) == all.get(part));
+        same.count() > 1
+    };
+    let unclear: Vec<PartId> = changed.iter().copied().filter(is_unclear).collect();
+    all.extend(unclear.into_iter().map(|part| (part, Source::Changed)));
+    let work = |part: PartId| works.as_ref().and_then(|works| works.work(part));
+    let sent = changed
+        .iter()
+        .filter_map(|&part| Some((part, work(part)?)))
+        .flat_map(|(part, work)| scan_codes_of_work(work).map(move |code| (part, code)));
+    let sent: Vec<(PartId, ScanCode)> = sent.collect();
+    for (part, source) in &mut all {
+        if let Source::Windows(code) = *source
+            && sent.iter().any(|(by, sent)| by != part && *sent == code)
+        {
+            *source = Source::Shared(code);
+        }
     }
-    let heard = layout.parts().filter(|part| scan_code_of(part).is_some());
-    let heard = heard.map(|part| part.id);
-    heard.filter(|part| !own.contains(part)).collect()
+    all
 }
 
 /// Tells whether a test of the keyboard `view` can start now: it is connected, and no macro is
@@ -280,8 +541,7 @@ pub(crate) fn start(model: &mut Model) {
     let view = tab_in_view(model, DeviceTab::Keys).filter(|view| can_start(model, view));
     let test = view.and_then(|view| {
         let layout = view.layout?;
-        let keys = testable(model, view, layout);
-        let mut test = KeyTest::new(view.key, layout, keys);
+        let mut test = KeyTest::new(view.key, layout, sources(model, view, layout));
         test.debounce = shown_debounce(model, view);
         Some(test)
     });
@@ -299,6 +559,17 @@ pub(crate) fn take(model: &mut Model, raw: RawKey) {
     }
 }
 
+/// Takes what the worker heard from the keyboard `device`, if it is tested and the user is at
+/// this window.
+pub(crate) fn hear(model: &mut Model, device: DeviceKey, input: InputEvent, at: Option<Instant>) {
+    if !listens(model) {
+        return;
+    }
+    if let Some(test) = model.key_test.as_mut().filter(|test| test.device == device) {
+        test.hear(input, at);
+    }
+}
+
 /// Ends the test and keeps its result.
 pub(crate) fn stop(model: &mut Model) {
     if let Some(test) = &mut model.key_test {
@@ -308,7 +579,8 @@ pub(crate) fn stop(model: &mut Model) {
 
 /// Forgets the test once its keyboard's tab is left, ends it with a keyboard that is not
 /// connected, pauses it away from the window and forgets the doubles with a new debounce
-/// level, after any change of `model`.
+/// level, after any change of `model`. Who tells of a key changes with the profile, the control
+/// and what was read from the keyboard.
 pub(crate) fn follow(model: &mut Model) {
     let Some(test) = &model.key_test else {
         return;
@@ -322,6 +594,9 @@ pub(crate) fn follow(model: &mut Model) {
     };
     let is_gone = view.connection.is_none();
     let level = shown_debounce(model, view);
+    let runs = model.key_test.as_ref().is_some_and(|test| !test.is_over);
+    let layout = view.layout.filter(|_| runs && !is_gone);
+    let sources = layout.map(|layout| sources(model, view, layout));
     let listens = listens(model);
     let editor = &model.key_editor;
     let goes_on = editor.part().is_some() || editor.layer() != KeyLayer::Plain;
@@ -333,6 +608,9 @@ pub(crate) fn follow(model: &mut Model) {
     };
     test.is_over = is_gone;
     test.follow_debounce(level);
+    if let Some(sources) = sources {
+        test.follow_sources(sources);
+    }
     if !listens {
         test.pause();
     }
@@ -346,11 +624,11 @@ pub(crate) fn listens(model: &Model) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use mygearpanel_core::KeyboardFunction;
+    use mygearpanel_core::{KeyUsage, KeyWork, KeyboardFunction, MediaKey, Modifiers, StoredWork};
     use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
 
     use super::*;
-    use crate::control::{ControlChange, ControlConfig};
+    use crate::control::{ControlChange, ControlConfig, WORN_TURN};
     use crate::key_actions::KeyAction;
     use crate::sample::{SampleState, devices_in};
 
@@ -365,8 +643,9 @@ mod tests {
 
     fn test_of(layout: &'static KeyboardLayout) -> KeyTest {
         let view = devices_in(SampleState::KeyboardKeys).remove(0);
-        let all = layout.parts().map(|part| part.id).collect();
-        KeyTest::new(view.key, layout, all)
+        let parts = key_parts(layout);
+        let all = parts.filter_map(|part| Some((part.id, Source::Windows(scan_code_of(part)?))));
+        KeyTest::new(view.key, layout, all.collect())
     }
 
     /// Gives `test` the `keys`, each with its time in milliseconds after `start`.
@@ -496,7 +775,7 @@ mod tests {
 
         // It ends also if Escape was given other work and cannot be tested.
         let mut test = test_of(&ALU104_LAYOUT);
-        test.testable.clear();
+        test.sources.clear();
         press(
             &mut test,
             Instant::now(),
@@ -505,47 +784,339 @@ mod tests {
         assert!(test.is_over && test.tested.is_empty());
     }
 
-    #[test]
-    fn changed_and_silent_keys_cannot_be_tested() {
+    /// Returns a keyboard with `layout` that MyGearPanel can control, and the app that does so if
+    /// `is_controlled`, with `keys` that do other work.
+    fn controlled(
+        layout: &'static KeyboardLayout,
+        is_controlled: bool,
+        keys: &[PartId],
+    ) -> (Model, DeviceView) {
+        let mut view = devices_in(SampleState::Keyboard).remove(0);
+        view.layout = Some(layout);
+        let lock = KeyAction::Keyboard(KeyboardFunction::ShortcutLock);
+        let mut config = ControlConfig::default().with(ControlChange::Enabled(is_controlled));
+        for &key in keys {
+            config = config.with(ControlChange::Key(key, Some(lock)));
+        }
         let mut model = Model::default();
-        let onionite = devices_in(SampleState::KeyboardKeys).remove(0);
-        // Every key but those that Windows does not hear of.
+        model.preferences.set_control_config(view.key, config);
+        (model, view)
+    }
+
+    /// Returns a test of a controlled K100 whose `keys` do other work.
+    fn controlled_test(keys: &[PartId]) -> KeyTest {
+        let (model, view) = controlled(&K100_LAYOUT, true, keys);
+        KeyTest::new(view.key, &K100_LAYOUT, sources(&model, &view, &K100_LAYOUT))
+    }
+
+    fn hear(test: &mut KeyTest, start: Instant, inputs: &[(InputEvent, u64)]) {
+        for &(input, at) in inputs {
+            test.hear(input, Some(start + Duration::from_millis(at)));
+        }
+    }
+
+    const G1: PartId = PartId(131);
+    const WHEEL: PartId = PartId(137);
+    const FN: PartId = PartId(122);
+    const ESCAPE_KEY: PartId = PartId(41);
+
+    #[test]
+    fn every_part_of_every_layout_has_a_source_or_is_named() {
         for layout in [&ALU104_LAYOUT, &APEX_PRO_LAYOUT, &K100_LAYOUT] {
-            let mut view = onionite.clone();
-            view.stored_keys.clear();
-            let keys = testable(&model, &view, layout);
-            for part in layout.parts() {
-                let heard = scan_code_of(part).is_some();
-                assert_eq!(keys.contains(&part.id), heard, "{part:?}");
-            }
-            // No two of them are told alike.
-            let places = layout.parts().filter_map(scan_code_of);
-            let places: Vec<ScanCode> = places.collect();
-            for (index, place) in places.iter().enumerate() {
-                assert!(!places[index + 1..].contains(place));
+            for is_controlled in [false, true] {
+                let (model, view) = controlled(layout, is_controlled, &[]);
+                let all = sources(&model, &view, layout);
+                for part in key_parts(layout) {
+                    let expected = match scan_code_of(part) {
+                        Some(place) => Some(Source::Windows(place)),
+                        None if is_controlled => Some(Source::Driver),
+                        None => Some(Source::Uncontrolled),
+                    };
+                    assert!(all.get(&part.id).copied() == expected, "{part:?}");
+                }
+                // No two of them are told alike.
+                let places = all.values().filter(|it| matches!(it, Source::Windows(_)));
+                let places: Vec<_> = places.collect();
+                for (index, place) in places.iter().enumerate() {
+                    assert!(!places[index + 1..].contains(place));
+                }
             }
         }
 
-        // A key that the keyboard changed itself.
-        let all = testable(&model, &onionite, &ALU104_LAYOUT);
-        let works = shown_works(&model, &onionite, KeyLayer::Plain).expect("read");
-        let changed: Vec<PartId> = works.changed().collect();
-        assert_ne!(changed, Vec::<PartId>::new());
-        assert!(changed.iter().all(|part| !all.contains(part)));
+        // A keyboard that hands over no keys never tells of them, and one that says so tells of Fn.
+        let (model, mut view) = controlled(&K100_LAYOUT, true, &[]);
+        let can = view.control.unwrap();
+        for (keys, fixed_keys, sources_of) in [
+            (false, false, [None, None]),
+            (true, false, [Some(Source::Driver), None]),
+            (true, true, [Some(Source::Driver); 2]),
+        ] {
+            view.control = Some(mygearpanel_core::ControlCapabilities {
+                keys,
+                fixed_keys,
+                ..can
+            });
+            let all = sources(&model, &view, &K100_LAYOUT);
+            assert!([G1, FN].map(|part| all.get(&part).copied()) == sources_of);
+        }
+    }
 
-        // A key that MyGearPanel takes, only while it controls the keyboard.
-        let mut k100 = onionite.clone();
-        k100.stored_keys.clear();
-        k100.layout = Some(&K100_LAYOUT);
-        k100.control = Some(mygearpanel_core::ControlCapabilities::default());
-        let key = k100.key;
-        let lock = KeyAction::Keyboard(KeyboardFunction::ShortcutLock);
-        let mut config = ControlConfig::default().with(ControlChange::Key(A, Some(lock)));
-        model.preferences.set_control_config(key, config.clone());
-        assert!(testable(&model, &k100, &K100_LAYOUT).contains(&A));
-        config = config.with(ControlChange::Enabled(true));
-        model.preferences.set_control_config(key, config);
-        assert!(!testable(&model, &k100, &K100_LAYOUT).contains(&A));
+    #[test]
+    fn key_with_other_work_is_told_by_the_driver_while_the_app_controls_the_keyboard() {
+        let source =
+            |model: &Model, view: &DeviceView| sources(model, view, &K100_LAYOUT).get(&A).copied();
+        let (mut model, view) = controlled(&K100_LAYOUT, true, &[A]);
+        assert!(source(&model, &view) == Some(Source::Driver));
+
+        // Without the control it types, and nobody tells of the others.
+        model.failures.push(crate::app::ShownFailure {
+            failure: crate::devices::DeviceFailure {
+                device: view.key,
+                action: FailedAction::TakeControl,
+                setting: None,
+                reason: crate::devices::FailureReason::TimedOut,
+            },
+            name: None,
+            times: 0,
+        });
+        assert!(source(&model, &view) == Some(Source::Windows(KEY_A)));
+        let all = sources(&model, &view, &K100_LAYOUT);
+        assert!(all.get(&G1) == Some(&Source::Uncontrolled));
+
+        let (model, view) = controlled(&K100_LAYOUT, false, &[A]);
+        assert!(source(&model, &view) == Some(Source::Windows(KEY_A)));
+    }
+
+    /// Returns who tells of the keys of a keyboard with these `works`.
+    fn stored(works: &[(PartId, StoredWork)]) -> BTreeMap<PartId, Source> {
+        let mut view = devices_in(SampleState::KeyboardKeys).remove(0);
+        let plain = view.stored_keys.get_mut(&KeyLayer::Plain).unwrap();
+        plain.works = works.iter().copied().collect();
+        sources(&Model::default(), &view, &ALU104_LAYOUT)
+    }
+
+    const fn types(modifiers: Modifiers, key: u8) -> StoredWork {
+        let key = KeyUsage(key);
+        StoredWork::Set(KeyWork::Press { modifiers, key })
+    }
+
+    #[test]
+    fn swapped_keys_count_each_by_what_it_sends() {
+        let (caps, escape) = (PartId(57), PartId(41));
+        let all = stored(&[
+            (caps, types(Modifiers::NONE, escape.0)),
+            (escape, types(Modifiers::NONE, caps.0)),
+        ]);
+        let view = devices_in(SampleState::KeyboardKeys).remove(0);
+        let mut test = KeyTest::new(view.key, &ALU104_LAYOUT, all);
+
+        press(&mut test, Instant::now(), &[(ESCAPE, Down, 0)]);
+
+        assert_eq!(test.tested, BTreeSet::from([caps]));
+        // A media key does not need another key that sends it.
+        let next = StoredWork::Set(KeyWork::Media(MediaKey::NextTrack));
+        assert!(stored(&[(A, next)])[&A] == Source::Windows(ScanCode::extended(0x19)));
+    }
+
+    #[test]
+    fn code_that_several_keys_send_counts_but_never_as_twice() {
+        let b = PartId(5);
+        let ctrl = PartId(0xE0);
+        // A types what B does, with Ctrl before it or without.
+        for modifiers in [Modifiers::NONE, Modifiers::CTRL] {
+            let all = stored(&[(A, types(modifiers, b.0))]);
+            let view = devices_in(SampleState::KeyboardKeys).remove(0);
+            let mut test = KeyTest::new(view.key, &ALU104_LAYOUT, all);
+            let start = Instant::now();
+            let (key_b, key_c) = (ScanCode::new(0x30), ScanCode::new(0x2E));
+            let twice = |key| {
+                [
+                    (key, Down, 0),
+                    (key, Up, 10),
+                    (key, Down, 20),
+                    (key, Up, 30),
+                ]
+            };
+
+            press(&mut test, start, &twice(key_b));
+            assert_eq!(test.tested, BTreeSet::from([b]));
+            assert!(test.twice.is_empty());
+            press(&mut test, start, &twice(ScanCode::new(0x1D)));
+            let is_shared = modifiers == Modifiers::CTRL;
+            assert_eq!(test.twice.contains_key(&ctrl), !is_shared);
+            press(&mut test, start, &twice(key_c));
+            assert_eq!(test.twice.get(&PartId(6)), Some(&1), "an ordinary key");
+        }
+    }
+
+    #[test]
+    fn key_of_a_keyboard_with_lights_alone_is_told_by_windows() {
+        let (model, mut view) = controlled(&K100_LAYOUT, true, &[A]);
+        view.control = Some(mygearpanel_core::ControlCapabilities::default());
+        let all = sources(&model, &view, &K100_LAYOUT);
+        assert!(matches!(all.get(&A), Some(&Source::Windows(KEY_A))));
+    }
+
+    #[test]
+    fn key_whose_work_cannot_be_told_waits_for_its_default() {
+        let ctrl = PartId(0xE0);
+        for work in [
+            // The same as another key.
+            types(Modifiers::NONE, 5),
+            types(Modifiers::NONE, ctrl.0),
+            StoredWork::Set(KeyWork::Media(MediaKey::Mute)),
+            // Looks like typing.
+            types(Modifiers::CTRL, 6),
+            // F14, whose number is that of the left Ctrl on another keyboard.
+            types(Modifiers::NONE, 105),
+            StoredWork::Set(KeyWork::Nothing),
+            StoredWork::Set(KeyWork::Keyboard(KeyboardFunction::ShortcutLock)),
+            StoredWork::Reset,
+            StoredWork::Other([6, 0, 0, 1]),
+        ] {
+            let all = stored(&[(A, work)]);
+            assert!(all[&A] == Source::Changed, "{work:?}");
+            let others = all.values().filter(|&&source| source == Source::Changed);
+            assert_eq!(others.count(), 1, "{work:?}: the unchanged one counts");
+            assert_eq!(all.len(), stored(&[]).len(), "it stays in the total");
+        }
+        // Two keys with the same work.
+        let all = stored(&[
+            (A, types(Modifiers::NONE, 57)),
+            (PartId(5), types(Modifiers::NONE, 57)),
+            (PartId(57), types(Modifiers::NONE, 4)),
+        ]);
+        assert!(all[&A] == Source::Changed && all[&PartId(5)] == Source::Changed);
+        assert!(all[&PartId(57)] == Source::Windows(KEY_A));
+    }
+
+    #[test]
+    fn press_told_by_the_driver_counts_but_never_as_twice() {
+        let mut test = controlled_test(&[A]);
+        let start = Instant::now();
+        let taps = [
+            (InputEvent::Down(G1), 0),
+            (InputEvent::Up(G1), 0),
+            (InputEvent::Down(G1), 0),
+            (InputEvent::Down(A), 5),
+        ];
+        hear(&mut test, start, &taps);
+        assert_eq!(test.tested, BTreeSet::from([A, G1]));
+        assert_eq!(test.down, BTreeSet::from([A, G1]));
+        assert!(test.twice.is_empty());
+        hear(&mut test, start, &[(InputEvent::Up(A), 9)]);
+        assert_eq!(test.down, BTreeSet::from([G1]));
+
+        // Each key has one source.
+        let b = PartId(5);
+        hear(&mut test, start, &[(InputEvent::Down(b), 10)]);
+        press(&mut test, start, &[(KEY_A, Down, 10)]);
+        assert_eq!(test.tested.len(), 2);
+        hear(&mut test, start, &[(InputEvent::Typed(b), 10)]);
+        assert_eq!(test.tested.len(), 2);
+    }
+
+    #[test]
+    fn wheel_needs_both_ways_and_a_press() {
+        use InputEvent::{Down as Press, Wheel};
+        use WheelCheck::{Turn, TurnBack};
+        let mut test = controlled_test(&[]);
+        let start = Instant::now();
+        assert_eq!(test.wheel_misses(), [Turn, WheelCheck::Press]);
+        assert!(!test.is_at_wheel());
+
+        hear(&mut test, start, &[(Wheel(-2), 0)]);
+        assert_eq!(test.wheel_misses(), [TurnBack, WheelCheck::Press]);
+        assert!(test.is_at_wheel());
+        hear(&mut test, start, &[(Press(G1), 0)]);
+        assert!(!test.is_at_wheel(), "until the next key");
+        hear(&mut test, start, &[(Press(WHEEL), 0)]);
+        assert!(test.down.contains(&WHEEL));
+        hear(&mut test, start, &[(InputEvent::Up(WHEEL), 0)]);
+        assert!(!test.down.contains(&WHEEL));
+        assert_eq!(test.wheel_misses(), [TurnBack]);
+        assert_eq!(test.tested, BTreeSet::from([G1]));
+        hear(&mut test, start, &[(Wheel(1), 0)]);
+
+        assert_eq!(test.wheel_misses(), []);
+        assert_eq!(test.tested, BTreeSet::from([G1, WHEEL]));
+        // A keyboard without one misses nothing.
+        assert_eq!(test_of(&ALU104_LAYOUT).wheel_misses(), []);
+    }
+
+    #[test]
+    fn key_that_came_up_at_an_unknown_time_is_let_go_and_was_not_held() {
+        let mut test = controlled_test(&[ESCAPE_KEY]);
+        let start = Instant::now();
+        let down = [(InputEvent::Down(ESCAPE_KEY), 0), (InputEvent::Down(G1), 0)];
+        hear(&mut test, start, &down);
+
+        test.hear(InputEvent::Up(G1), None);
+        test.hear(InputEvent::Up(ESCAPE_KEY), None);
+        assert!(test.down.is_empty() && !test.is_over);
+
+        let tap = [
+            (InputEvent::Down(ESCAPE_KEY), 5000),
+            (InputEvent::Up(ESCAPE_KEY), 5050),
+        ];
+        hear(&mut test, start, &tap);
+        assert!(!test.is_over, "a short tap");
+        // A press without a time does not count.
+        test.hear(InputEvent::Down(PartId(132)), None);
+        assert_eq!(test.tested, BTreeSet::from([ESCAPE_KEY, G1]));
+    }
+
+    #[test]
+    fn wheel_that_jumps_back_and_forth_within_a_turn_is_told() {
+        let start = Instant::now();
+        let turn = |test: &mut KeyTest, steps: &[(u64, i32)]| {
+            for &(at, steps) in steps {
+                hear(test, start, &[(InputEvent::Wheel(steps), at)]);
+            }
+        };
+        let mut worn = controlled_test(&[]);
+        turn(&mut worn, &WORN_TURN);
+        assert_eq!(worn.wheel_jumps(), Some(5));
+
+        // One turn each way, in one read and quickly after each other.
+        let mut healthy = controlled_test(&[]);
+        turn(&mut healthy, &[(0, 1), (0, 2), (0, -1), (0, -1)]);
+        turn(&mut healthy, &[(60, 1), (70, 1), (120, -1), (180, 1)]);
+        assert_eq!(healthy.wheel.jumps, 0);
+        // Once may be chance.
+        turn(&mut healthy, &[(181, -1)]);
+        assert_eq!((healthy.wheel.jumps, healthy.wheel_jumps()), (1, None));
+    }
+
+    #[test]
+    fn pause_or_a_time_nobody_knows_forgets_which_way_the_wheel_turned() {
+        let start = Instant::now();
+        let ways: [fn(&mut KeyTest); 2] = [KeyTest::pause, |test| {
+            test.hear(InputEvent::Wheel(1), None);
+        }];
+        for forget in ways {
+            let mut test = controlled_test(&[]);
+            for _ in 0..3 {
+                hear(&mut test, start, &[(InputEvent::Wheel(1), 0)]);
+                hear(&mut test, start, &[(InputEvent::Wheel(-1), 0)]);
+                forget(&mut test);
+            }
+            assert_eq!(test.wheel.jumps, 0);
+        }
+    }
+
+    #[test]
+    fn escape_with_other_work_still_ends_the_test() {
+        let held = [
+            (InputEvent::Down(ESCAPE_KEY), 0),
+            (InputEvent::Up(ESCAPE_KEY), 2000),
+        ];
+        let mut test = controlled_test(&[ESCAPE_KEY]);
+        let tap = [held[0], (held[1].0, 1999)];
+        hear(&mut test, Instant::now(), &tap);
+        assert!(!test.is_over);
+        hear(&mut test, Instant::now(), &held);
+        assert!(test.is_over);
     }
 
     #[test]

@@ -17,11 +17,11 @@ use mygearpanel_core::{
     ButtonFunction, Capabilities, Connection, ControlCapabilities, DebounceLevel, DeviceInfo,
     DeviceKind, DeviceParts, Dpi, DpiLevels, DpiRange, DpiSegment, Equalizer, FirmwarePart,
     FirmwareVersion, Gain, GamePreset, HeadsetSetting, HeadsetSettingKind, HearingBoostMode,
-    HubLight, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyUsage, KeyWork, KeyboardFunction,
-    KeyboardLayout, Level, LiftOff, Lighting, LightingCapabilities, MediaKey, MicPreset, Modifiers,
-    MuteLedBrightness, OledSpec, PairRule, PartId, PartKind, PartLabel, PlayCount, PollingRate,
-    RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, SpareBattery, StoredKeys, StoredWork,
-    SurfaceMode, SwitchMode, WheelFunction,
+    HubLight, InputEvent, KeyColors, KeyLayer, KeyPair, KeyPairs, KeyUsage, KeyWork,
+    KeyboardFunction, KeyboardLayout, Level, LiftOff, Lighting, LightingCapabilities, MediaKey,
+    MicPreset, Modifiers, MuteLedBrightness, OledSpec, PairRule, PartId, PartKind, PartLabel,
+    PlayCount, PollingRate, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, SpareBattery,
+    StoredKeys, StoredWork, SurfaceMode, SwitchMode, WheelFunction,
 };
 use mygearpanel_ui::widget::{MapPick, Picking};
 use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode, Typing};
@@ -288,6 +288,9 @@ pub enum SampleState {
     KeyboardKeyTest,
     /// The same keyboard after that test.
     KeyboardKeyTestOver,
+    /// A keyboard that MyGearPanel controls, in the middle of such a test: some of the keys were
+    /// pressed that only the driver hears of, and the wheel was turned one way just now.
+    KeyboardKeyTestControlled,
     /// The same keyboard with Pause picked and its macro in this state.
     KeyboardStoredMacro(StoredMacroState),
     /// The headset with a backup that differs, whose curve replaces a kept one and whose
@@ -301,7 +304,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 124] = [
+    pub const ALL: [Self; 125] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -383,6 +386,7 @@ impl SampleState {
         Self::KeyboardKeysHeld,
         Self::KeyboardKeyTest,
         Self::KeyboardKeyTestOver,
+        Self::KeyboardKeyTestControlled,
         Self::KeyboardStoredMacro(StoredMacroState::Empty),
         Self::KeyboardStoredMacro(StoredMacroState::Saved),
         Self::KeyboardStoredMacro(StoredMacroState::Press),
@@ -513,6 +517,7 @@ impl SampleState {
             Self::KeyboardKeysHeld => "keyboard-keys-held",
             Self::KeyboardKeyTest => "keyboard-key-test",
             Self::KeyboardKeyTestOver => "keyboard-key-test-over",
+            Self::KeyboardKeyTestControlled => "keyboard-key-test-controlled",
             Self::KeyboardStoredMacro(state) => state.name(),
             Self::HeadsetBackup(BackupSample::Failed) => "headset-backup-failed",
             Self::HeadsetBackup(_) => "headset-backup-differs",
@@ -685,6 +690,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         | SampleState::KeyboardMacroPress
         | SampleState::KeyboardMacroTimes
         | SampleState::KeyboardWheel
+        | SampleState::KeyboardKeyTestControlled
         | SampleState::KeyboardLock => {
             return vec![keyboard_with_settings()];
         }
@@ -850,6 +856,7 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
         SampleState::MouseButtonsLeftOut => vec![Msg::ButtonsLeftOut(sample_mouse().key, true)],
         SampleState::Failure => vec![failed_change()],
         SampleState::KeyboardKeyTest | SampleState::KeyboardKeyTestOver => key_test_steps(state),
+        SampleState::KeyboardKeyTestControlled => controlled_key_test_steps(),
         SampleState::KeyboardInUse => vec![
             Msg::ChangeControl(keyboard().key, ControlChange::Enabled(true)),
             Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
@@ -1232,6 +1239,30 @@ fn key_test_steps(state: SampleState) -> Vec<Msg> {
     steps
 }
 
+/// Returns the steps to the middle of a test of the keys of the K100, whose Caps Lock copies.
+fn controlled_key_test_steps() -> Vec<Msg> {
+    /// Caps Lock, G1 and G2.
+    const TOLD_BY_DRIVER: [PartId; 3] = [KEY_CAPS, PartId(131), PartId(132)];
+    static AT: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+    let key = keyboard_with_settings().key;
+    let copy = KeyAction::Press {
+        modifiers: Modifiers::CTRL,
+        key: KeyUsage(0x06),
+    };
+    let heard = |input| Msg::KeyTest(KeyTestMsg::Heard(key, input, Some(*AT)));
+    let mut steps = vec![
+        Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::ChangeControl(key, ControlChange::Key(KEY_CAPS, Some(copy))),
+    ];
+    steps.extend(key_test_steps(SampleState::KeyboardKeyTest));
+    for part in TOLD_BY_DRIVER {
+        steps.extend([InputEvent::Down(part), InputEvent::Up(part)].map(heard));
+    }
+    steps.push(heard(InputEvent::Wheel(1)));
+    steps
+}
+
 /// Returns the message that picks `part` on the drawing of the K100.
 fn pick(part: PartId) -> Option<Msg> {
     pick_on(&mygearpanel_devices::K100_LAYOUT, part)
@@ -1381,6 +1412,7 @@ fn keyboard_with_settings() -> DeviceView {
     view.control = Some(ControlCapabilities {
         typing: true,
         keys: true,
+        fixed_keys: true,
         shortcut_lock: true,
     });
     view.capabilities.polling_rates = PollingRate::ALL.to_vec();

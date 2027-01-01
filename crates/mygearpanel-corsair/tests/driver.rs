@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use mygearpanel_core::{
     Brightness, BrightnessControl, ComputerControl, Connection, ControlCapabilities, Device,
-    DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, InputEvent, LightFrame, MockTransport,
-    PartId, PollingRate, Result, RgbColor, Setting, SettingKind, Shortcut, Transport,
+    DeviceEvent, Dpi, Error, FirmwarePart, FirmwareVersion, InputEvent, KeyboardPart, LightFrame,
+    MockTransport, PartId, PartKind, PollingRate, Result, RgbColor, Setting, SettingKind, Shortcut,
+    Transport,
 };
 use mygearpanel_corsair::{
     CorsairKeyboard, EVENT_LEN, MODELS, REPORT_LEN, find_keyboards_noting, is_control_collection,
@@ -615,6 +616,7 @@ fn keyboard_hands_over_everything() {
         ControlCapabilities {
             typing: true,
             keys: true,
+            fixed_keys: true,
             shortcut_lock: true,
         }
     );
@@ -1137,6 +1139,22 @@ fn watch_typing_reports_presses_of_keys_that_still_type() {
     assert_eq!(keyboard.0.borrow().silent, [57], "all others still type");
 }
 
+// It reports itself always, so an effect that follows the keys hears of it once.
+#[test]
+fn watch_typing_tells_of_fn_only_as_a_button() {
+    let fn_key = PartId(122);
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    driver.watch_typing(true);
+
+    keyboard.report_event(&only_down(fn_key.0));
+    keyboard.report_event(&[0x00, 0x00, 0x02]);
+
+    let both = [InputEvent::Down(fn_key), InputEvent::Up(fn_key)];
+    assert_eq!(inputs_of(&mut driver), both);
+}
+
 #[test]
 fn watch_typing_ends_when_it_is_switched_off_or_the_control_goes_back() {
     let none = [0x00, 0x00, 0x02];
@@ -1239,4 +1257,35 @@ fn every_known_model_has_a_short_name() {
         .collect();
 
     assert_eq!(names, [Some("K100")]);
+}
+
+// The contract of `ControlCapabilities::keys`, which the test of the keys relies on.
+#[test]
+fn every_button_of_the_layout_is_reported_without_a_request() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    driver.start().unwrap();
+    let requests = keyboard.commands();
+    let layout = driver.keyboard_layout().unwrap();
+    let is_button =
+        |part: &&KeyboardPart| layout.is_silent(part.id) || part.kind == PartKind::Fixed;
+    let buttons = layout.parts().filter(is_button);
+    let buttons: Vec<PartId> = buttons.map(|part| part.id).collect();
+    assert_eq!(buttons.len(), 10);
+
+    for &part in &buttons {
+        let mut report = [0; 24];
+        report[2] = 0x02;
+        report[3 + usize::from(part.0 / 8)] = 1 << (part.0 % 8);
+        keyboard.report_event(&report);
+        keyboard.report_event(&[0x00, 0x00, 0x02]);
+        let both = [InputEvent::Down(part), InputEvent::Up(part)];
+        assert!(inputs_of(&mut driver) == both, "{part:?}");
+    }
+    for (steps, bytes) in [(1, [1, 0, 0, 0]), (-1, [0xFF; 4])] {
+        let [a, b, c, d] = bytes;
+        keyboard.report_event(&[0x00, 0x00, 0x05, 0x60, 0x00, a, b, c, d]);
+        assert_eq!(inputs_of(&mut driver), [InputEvent::Wheel(steps)]);
+    }
+    assert_eq!(keyboard.commands(), requests);
 }
