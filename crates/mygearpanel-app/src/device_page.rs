@@ -228,8 +228,8 @@ fn failure_banners(model: &Model) -> impl Iterator<Item = (DeviceKey, Banner<Msg
 }
 
 /// Returns what helps with the device `view`, a wireless keyboard or mouse or a headset that
-/// does not answer, in a few words, and the whole reason why it may not. The head says it, because it
-/// happens many times a day and nothing may move then.
+/// does not answer, in a few words, and the whole reason why it may not. The head says it,
+/// because it happens many times a day and nothing may move then.
 ///
 /// `None` if it answers, restarts or is left alone while the application of its vendor runs
 /// (`left_alone`), and for all others, of which the [`notice`] tells.

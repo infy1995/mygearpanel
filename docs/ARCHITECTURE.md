@@ -190,16 +190,18 @@ know nothing about devices, and the drivers know nothing about windows. Only
     page. The page of a device is a workbench. Its head has
     the name, muted beside it the level of the battery or else the connection, badges for a
     low battery and a muted microphone, and the profiles of a keyboard
-    (`profile_menu.rs`). With it stand the drawing of the device, if its layout is known, the
-    per-device tabs (shown from two tabs on; `device_tabs.rs` alone decides which there are,
-    from what the device declares) and one panel with the options, which alone scrolls.
+    (`profile_menu.rs`). With it stand the drawing of the device (not of a
+    keyboard whose layout is not known), the per-device tabs (shown from two tabs on;
+    `device_tabs.rs` alone decides which there are, from what the device declares) and one
+    panel with the options, which alone scrolls.
     `device_page.rs` alone builds it, for every kind of device: the head, the drawing, the
     tabs, the messages, one notice and the groups of options. A tab hands over a
     `TabContent`: its groups, its drawing if its options are about one, what it plays once and what it
-    alone has to say. Beside every other tab of a keyboard stand its still lights;
-    `device_page::notice` says why the settings cannot be changed; its message then stands in
-    place of the tab's own. A wireless keyboard or mouse or a headset that does not answer says it
-    in the head (`device_page::silence`).
+    alone has to say. Beside every other tab of a keyboard stand its still lights,
+    beside all of a mouse or a headset its one drawing (`drawings.rs`,
+    `device_page::still_drawing`); `device_page::notice` says why the settings cannot be changed;
+    its message then stands in place of the tab's own. A wireless keyboard or mouse or a headset
+    that does not answer says it in the head (`device_page::silence`).
     `device_tab.rs` (the tab "Device", the same for every device), `mouse_page.rs`, `keyboard_page.rs`,
     `stored_light_page.rs` (light that a keyboard computes itself),
     `effects_box.rs` (the effects of both, at first in at most three rows, with a filter and a search),

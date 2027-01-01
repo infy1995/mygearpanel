@@ -180,9 +180,21 @@ and to the dev-dependencies of `mygearpanel-win`. The driver returns the name
 from `Device::short_name`; for a model that it does not know by name it returns `None`, and the
 kind of the device stands for it.
 
-The row of a mouse also says what no setting tells of it: `DeviceParts`, how many buttons are on
-each side and whether there is one for the sensitivity. The driver returns it from
-`Device::parts`, and the drawing of the mouse shows it.
+A mouse and a headset have one drawing each for every model, built from what the device can do:
+
+| On the drawing | Where it comes from |
+| -------------- | ------------------- |
+| mouse: body, main buttons, wheel | always there |
+| mouse: side buttons, button for the sensitivity | the row of the model: `DeviceParts` (`left_buttons`, `right_buttons`, `dpi_button`), which the driver returns from `Device::parts` |
+| mouse: the texts | the sensitivity, `SettingKind::ScrollGuard`, `SettingKind::Switches` |
+| headset: band and cups | always there |
+| headset: wheel, button | `HeadsetSettingKind::Wheel`, `HeadsetSettingKind::Button` in the supported settings |
+| headset: microphone | `HeadsetSettingKind::MicMuted` or `HeadsetSettingKind::MicSensitivity` |
+| headset: the rows | the settings that it told |
+
+So only a mouse declares something for it, and only what no setting tells. Count the buttons on a
+picture of the maker; more than two on a side are drawn as two. A headset declares nothing: what it
+has stands on the left cup of the wearer. Do not add a drawing for a model.
 
 A device that stores its settings itself says so with `Device::keeps_settings`,
 and one that never reports on its own with `Device::must_be_asked`; the notes
