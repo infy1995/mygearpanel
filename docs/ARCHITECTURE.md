@@ -457,7 +457,14 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`Device::own_settings`) and saves it to disk, so this happens once. A save that fails is
   tried again later and does not stop the control. If the device
   stops answering meanwhile, nothing is saved and it is not taken over; the usual retries or
-  the next `Connected` try again. Requests for the same
+  the next `Connected` try again. If the user chose the device's own memory
+  (`Device::can_release_control`, `devices/memory.rs`), the same place calls
+  `Device::release_control` instead. The device then gets no setting on any path
+  (`Slot::is_closed`); what its memory holds is read on each connect, shown and never saved.
+  While its vendor app runs it is only read, and the exit of that app releases it. A failed
+  release is tried again at the next connect. A memory chosen right before the exit gets its
+  release as the last step of `finish`, unless the time is up. Only a keyboard never chosen waits for the app of its
+  vendor; a mouse is taken over anyway. Requests for the same
   setting are merged, so only the latest value is sent. Between turns the
   worker sleeps until a device's HID read event (`Device::wait_handles`), a
   command (the UI's `wake::CommandSender` sets an event after every send and
@@ -587,7 +594,7 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   line (`enabled`) is not understood:
   `app.ini` then gets the line `choices_lost = true` (`Preferences::are_choices_lost`), and from
   then on, in later starts too, a keyboard never chosen counts as one on its memory
-  (`Source::or_memory_if`). The file that could not be read is kept as `.bad`, unless another program
+  (`Source::or_memory_if`); a mouse is sent to its memory only by a click. The file that could not be read is kept as `.bad`, unless another program
   holds it at that moment: then it is not replaced (`DataFile::write`). A light picked without the control counts
   for it too (`Preferences::follow_light`, also at the start). Not every keyboard shows that a vendor app
   started. So while one is connected for which the user never chose, the worker looks

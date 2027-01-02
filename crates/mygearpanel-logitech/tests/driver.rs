@@ -7,7 +7,7 @@
 //! not hold say "Built here".
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -1627,6 +1627,24 @@ fn own_settings_of_a_mouse_in_host_mode_asks_only_for_the_mode() {
     );
 }
 
+/// It tells of our last change, and not of what the memory holds.
+#[test]
+fn own_settings_forget_the_dpi_that_was_told_before() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // logitech.md, setDpi: the event of 800 DPI; then the receiver tells that the link is down.
+    transport.push(&[0x11, 0x01, 0x09, 0x00, 0x00, 0x03, 0x20, 0x03, 0x20, 0x02]);
+    transport.push_short(&[0x10, 0x01, 0x41, 0x11, 0x62, 0xa9, 0x40]);
+    push_profile_2(&transport, 2);
+    push_sector(&transport, &test_profile());
+
+    let own = mouse.own_settings().unwrap();
+
+    assert_eq!(own, own_settings_of_the_test_profile().unwrap());
+    let event = mouse.poll_event(Duration::ZERO).unwrap();
+    assert_eq!(event, Some(DeviceEvent::Disconnected), "the others stay");
+    assert_eq!(mouse.poll_event(Duration::ZERO).unwrap(), None);
+}
+
 #[test]
 fn own_settings_reads_a_mixed_up_sector_once_more() {
     let (mut mouse, transport) = connect_receiver().unwrap();
@@ -3068,11 +3086,13 @@ fn poll_event_captured_sleep_and_wake_is_disconnected_then_connected() {
         events.push(event);
     }
 
+    let dpi = Dpi::new(800).unwrap();
     assert_eq!(
         events,
         [
             DeviceEvent::Disconnected,
             DeviceEvent::Connected,
+            DeviceEvent::SettingChanged(Setting::DpiXy { x: dpi, y: dpi }),
             DeviceEvent::Battery(Battery::new(92, false).unwrap()),
         ]
     );
@@ -3106,4 +3126,259 @@ fn every_known_model_has_a_short_name() {
 
     assert_eq!(names, [Some("Superlight 2")]);
     assert_eq!(short_name(&UNTESTED_MOUSE), None);
+}
+
+// The requests of the onboard profiles that ask for the mode and that change it. Built here:
+// logitech.md, setOnboardMode takes 1 (onboard) or 2 (host).
+const GET_MODE: [u8; 4] = [0x11, 0x01, 0x0d, 0x2a];
+const SET_ONBOARD: [u8; 5] = [0x11, 0x01, 0x0d, 0x1a, 0x01];
+
+#[test]
+fn release_sends_function_1_with_1_only_in_host_mode() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    transport.push(&ONBOARD_MODE_HOST);
+    // Built here: as set 2 in the capture, answered with zero parameters.
+    transport.push(&[0x11, 0x01, 0x0d, 0x1a]);
+    transport.push(&ONBOARD_MODE_ONBOARD);
+
+    mouse.release_control().unwrap();
+
+    assert_eq!(
+        transport.written()[before..],
+        [long(&GET_MODE), long(&SET_ONBOARD), long(&GET_MODE)]
+    );
+}
+
+#[test]
+fn release_in_onboard_mode_only_reads() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    let before = transport.written_count();
+    transport.push(&ONBOARD_MODE_ONBOARD);
+
+    mouse.release_control().unwrap();
+
+    assert_eq!(transport.written()[before..], [long(&GET_MODE)]);
+}
+
+#[test]
+fn release_sends_nothing_more_when_the_mode_is_not_known() {
+    // Built here: no answer, and a mode that is not documented.
+    for reply in [None, Some([0x11, 0x01, 0x0d, 0x2a, 0x03])] {
+        let (mut mouse, transport) = connect_receiver().unwrap();
+        let before = transport.written_count();
+        if let Some(reply) = reply {
+            transport.push(&reply);
+        }
+
+        assert!(mouse.release_control().is_err());
+
+        assert_eq!(transport.written()[before..], [long(&GET_MODE)]);
+    }
+}
+
+#[test]
+fn release_fails_when_the_mouse_stays_in_host_mode() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    transport.push(&ONBOARD_MODE_HOST);
+    transport.push(&[0x11, 0x01, 0x0d, 0x1a]);
+    transport.push(&ONBOARD_MODE_HOST);
+
+    let result = mouse.release_control();
+
+    assert!(matches!(result, Err(Error::Protocol { .. })), "{result:?}");
+}
+
+#[test]
+fn only_a_tested_mouse_with_a_memory_can_go_back_to_it() {
+    let (mouse, _transport) = connect_receiver().unwrap();
+    assert!(mouse.can_release_control());
+
+    let waiting = LogitechMouse::waiting(
+        ScriptedTransport::default(),
+        RECEIVER_SLOT,
+        &MODELS[0],
+        Connection::Wireless,
+    );
+    assert!(!waiting.can_release_control());
+
+    let transport = ScriptedTransport::default();
+    let pages = DPI_LIST_PAGES.each_ref().map(|page| &page[..]);
+    push_connect(&transport, RECEIVER_SLOT, &pages, &RATE_LIST_RECEIVER);
+    push_name(&transport, RECEIVER_SLOT);
+    let other = LogitechMouse::connect(
+        transport,
+        RECEIVER_SLOT,
+        &UNTESTED_MOUSE,
+        Connection::Wireless,
+    );
+    assert!(!other.unwrap().can_release_control());
+}
+
+/// A mouse that answers every request, in the mode that was set last, and stays in it if
+/// `is_stuck`. What it was sent is in `written`.
+struct AnsweringMouse {
+    written: Rc<RefCell<Vec<Vec<u8>>>>,
+    mode: u8,
+    /// The mode that it told last.
+    told: u8,
+    is_stuck: bool,
+    /// The profile that it tells, of which the checksum may be wrong.
+    sector: [u8; SECTOR_LEN],
+    reply: Option<Vec<u8>>,
+}
+
+impl AnsweringMouse {
+    /// Returns what follows the header in the reply to `request`.
+    fn answer(&mut self, request: &[u8]) -> Vec<u8> {
+        match (request[2], request[3] >> 4) {
+            (0x00, _) => {
+                let features = [
+                    &FEATURE_DPI[..],
+                    &FEATURE_RATE,
+                    &FEATURE_BATTERY,
+                    &FEATURE_ONBOARD,
+                    &FEATURE_WIRELESS_STATUS,
+                    &FEATURE_MODE_STATUS,
+                    &FEATURE_SCROLL_GUARD,
+                ];
+                let asked = [
+                    [0x22, 0x02],
+                    [0x80, 0x61],
+                    [0x10, 0x04],
+                    [0x81, 0x00],
+                    [0x1d, 0x4b],
+                    [0x80, 0x90],
+                    [0x80, 0xe0],
+                ];
+                let feature = asked.iter().position(|it| it == &request[4..6]);
+                feature.map_or_else(Vec::new, |index| features[index][4..].to_vec())
+            }
+            (0x09, 1) => SENSOR_CAPABILITIES[4..].to_vec(),
+            (0x09, 2) => DPI_LIST_PAGES[usize::from(request[6])][4..].to_vec(),
+            (0x09, 5) => GET_DPI_800[4..].to_vec(),
+            (0x0a, 2) => MODE_CONFIG[4..].to_vec(),
+            (0x0c, 1) => RATE_LIST_RECEIVER[4..].to_vec(),
+            (0x0c, 2) => GET_RATE_1000[4..].to_vec(),
+            (0x0d, 0) => PROFILE_MEMORY[4..].to_vec(),
+            (0x0d, 1) => {
+                // Each only if it changes something.
+                assert_eq!((request[4], self.told), (3 - self.told, self.told));
+                if !self.is_stuck {
+                    self.mode = request[4];
+                }
+                Vec::new()
+            }
+            (0x0d, 2) => {
+                self.told = self.mode;
+                vec![self.mode]
+            }
+            (0x0d, 4) => ACTIVE_PROFILE_2[4..].to_vec(),
+            (0x0d, 5) => sector_reply(&self.sector, request[7])[4..].to_vec(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl Transport for AnsweringMouse {
+    fn write(&mut self, report: &[u8]) -> Result<()> {
+        self.written.borrow_mut().push(report.to_vec());
+        let answer = self.answer(report);
+        self.reply = Some(long(&[&report[..4], &answer].concat()));
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<usize> {
+        let reply = self.reply.take().ok_or(Error::Timeout)?;
+        buf[..reply.len()].copy_from_slice(&reply);
+        Ok(reply.len())
+    }
+}
+
+// Calls every method of the driver that may ask the mouse for something. What fails does not
+// matter here, only what is sent.
+fn call_everything(mouse: &mut LogitechMouse<AnsweringMouse>) -> Result<()> {
+    let dpi = Dpi::new(1200)?;
+    let _ = mouse.capabilities();
+    let _ = mouse.battery();
+    let _ = mouse.firmware();
+    let _ = mouse.own_settings();
+    for kind in mouse.supported_settings().to_vec() {
+        let _ = mouse.read(kind);
+    }
+    let _ = mouse.release_control();
+    let _ = mouse.own_settings();
+    let _ = mouse.take_control();
+    let _ = mouse.release_control();
+    for setting in [
+        Setting::Dpi(dpi),
+        Setting::DpiXy { x: dpi, y: dpi },
+        Setting::DpiLevels("800 [1200]".parse()?),
+        Setting::PollingRate(PollingRate::Hz2000),
+        Setting::LiftOff(LiftOff::High),
+        Setting::Surface(SurfaceMode::Gaming),
+        Setting::Switches(SwitchMode::Optical),
+        Setting::ScrollGuard(ScrollGuard::OFF),
+    ] {
+        let _ = mouse.apply(setting);
+        let _ = mouse.release_control();
+    }
+    let _ = mouse.save_changes();
+    let _ = mouse.backup();
+    let _ = mouse.clear_oled();
+    let _ = mouse.poll_event(Duration::ZERO);
+    Ok(())
+}
+
+#[test]
+fn no_request_of_0x8100_but_0_1_2_4_5_11() {
+    let mut broken = test_profile();
+    broken[0] ^= 1;
+    let (mut functions, mut sent_modes) = (BTreeSet::new(), BTreeSet::new());
+    for (mode, is_stuck) in [(1, false), (2, false), (1, true), (2, true)] {
+        for sector in [test_profile(), broken] {
+            let written = Rc::default();
+            let transport = AnsweringMouse {
+                written: Rc::clone(&written),
+                mode,
+                told: 0,
+                is_stuck,
+                sector,
+                reply: None,
+            };
+            let model = &MODELS[0];
+            let mouse =
+                LogitechMouse::connect(transport, RECEIVER_SLOT, model, Connection::Wireless);
+
+            call_everything(&mut mouse.unwrap()).unwrap();
+
+            let written = written.borrow();
+            let sent: Vec<&Vec<u8>> = written.iter().filter(|it| it[2] == 0x0d).collect();
+            for (index, request) in sent.iter().enumerate() {
+                let function = request[3] >> 4;
+                functions.insert(function);
+                if function == 1 {
+                    // The mode was asked for right before, and every other byte is 0.
+                    assert_eq!(sent[index - 1][3] >> 4, 2, "{request:02x?}");
+                    sent_modes.insert(request[4]);
+                    assert!(request[5..].iter().all(|&byte| byte == 0), "{request:02x?}");
+                }
+            }
+        }
+    }
+    assert_eq!(functions, [0, 1, 2, 4, 5, 11].into());
+    assert_eq!(sent_modes, [1, 2].into());
+}
+
+#[test]
+fn dpi_that_changes_in_the_mouse_is_told() {
+    let (mut mouse, transport) = connect_receiver().unwrap();
+    // logitech.md, setDpi: the event carries the new values, here 800 and 1600.
+    transport.push(&[0x11, 0x01, 0x09, 0x00, 0x00, 0x03, 0x20, 0x06, 0x40, 0x02]);
+
+    let event = mouse.poll_event(POLL_TIMEOUT).unwrap();
+
+    let (x, y) = (Dpi::new(800).unwrap(), Dpi::new(1600).unwrap());
+    let changed = DeviceEvent::SettingChanged(Setting::DpiXy { x, y });
+    assert_eq!(event, Some(changed));
 }

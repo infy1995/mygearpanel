@@ -26,7 +26,7 @@ use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
 use crate::device_tab::{self, DeviceTabState};
 use crate::device_tabs::{tab_name, tabs_of};
-use crate::devices::{DeviceView, MacrosState, VendorApp};
+use crate::devices::{DeviceView, FailedAction, MacrosState, VendorApp};
 use crate::headset_page;
 use crate::key_test_page;
 use crate::keyboard_page::{self, Drawing, lights_map, plain_drawing};
@@ -101,11 +101,15 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             let left_alone = is_left_alone(model, view);
             let why =
                 notice(view, active, left_alone, strings).or_else(|| buttons_note(model, view));
-            let on_memory = control
-                .as_ref()
-                .is_some_and(|control| control.source != Source::App);
-            // The banner about the program of its vendor says enough.
-            let memory = (on_memory && vendor_app_texts(model).is_empty())
+            let on_memory = view.has_two_sources() && source_in_use(model, view.key) != Source::App;
+            let is_release = |shown: &ShownFailure| {
+                let failure = shown.failure;
+                failure.device == view.key && failure.action == FailedAction::ReleaseControl
+            };
+            let has_failed = model.failures.iter().any(is_release);
+            // The banner about the program of its vendor says enough, and one that it did not go
+            // back to its memory says the opposite.
+            let memory = (on_memory && !has_failed && vendor_app_texts(model).is_empty())
                 .then(|| {
                     let mode = shown_lighting(model, view).mode;
                     let one_color = matches!(mode, Lighting::Static(_));
@@ -282,6 +286,14 @@ pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> 
     let selected = selected.filter(|_| !shows_all_devices(model));
     let apps = vendor_app_texts(model).into_iter();
     let apps = apps.map(|(app, text)| {
+        let on_memory = |view: &&DeviceView| {
+            view.has_memory && source_in_use(model, view.key) == Source::Device
+        };
+        if app == VendorApp::LogitechGHub
+            && let Some(view) = selected.filter(on_memory)
+        {
+            return device_tab::control_bar(view.key, strings.g_hub_keeps_mouse, strings);
+        }
         if let Some(text) = text {
             return Banner::warning(text);
         }
@@ -408,12 +420,24 @@ fn notice(
 }
 
 /// Returns the note that the assignments of the buttons of the mouse `view` are in its memory
-/// alone, until the user hides it.
+/// alone, until the user hides it or lets the mouse use that.
 fn buttons_note(model: &Model, view: &DeviceView) -> Option<Banner<Msg>> {
     let strings = model.strings();
     let dismiss = Msg::ButtonsLeftOut(view.key, false);
     let is_shown = model.buttons_left_out.contains(&view.key);
-    is_shown.then(|| Banner::note(strings.buttons_left_out).action(strings.dismiss, dismiss))
+    if !is_shown || source_in_use(model, view.key) != Source::App {
+        return None;
+    }
+    let note = Banner::note(strings.buttons_left_out);
+    if !view.has_memory {
+        return Some(note.action(strings.dismiss, dismiss));
+    }
+    let memory = device_tab::choose_source(view.key, Source::Device);
+    let note = note.action(strings.use_mouse_memory, memory);
+    Some(
+        note.second_action(strings.dismiss, dismiss)
+            .leaves_focus_next(),
+    )
 }
 
 /// Returns the note that MyGearPanel controls the keyboard `view` since it is connected, with both
@@ -441,26 +465,27 @@ fn source_note(model: &Model, view: &DeviceView) -> Option<Banner<Msg>> {
     Some(note.leaves_focus_next())
 }
 
-/// Returns the place of the [`source_note`] of the keyboard `view`: the `note`, or nothing to see,
-/// which tells who controls the keyboard once the user chose. A note that goes with its keyboard
-/// is no choice.
+/// Returns the place of the [`source_note`] of `view`: the `note`, or nothing to see, which tells
+/// where its settings come from right after the user chose.
 fn source_line(
     model: &Model,
     view: &DeviceView,
     note: Option<Banner<Msg>>,
 ) -> Option<Element<Msg>> {
-    view.control?;
+    if !view.has_two_sources() {
+        return None;
+    }
     let strings = model.strings();
     let line = note.map_or_else(
         || {
             let source = match source_in_use(model, view.key) {
                 Source::App => strings.controlled_by_app,
-                Source::Device | Source::Unchosen => strings.keyboard_memory,
+                Source::Device | Source::Unchosen => device_tab::memory_name(view, strings),
             };
-            let is_chosen = model.preferences.control_source(view.key) != Source::Unchosen
-                && model.answered_note != Some(view.key);
-            let told = is_chosen.then(|| format!("{}: {source}", strings.settings_source));
-            Element::column(Vec::new()).announced(Tone::Over, told)
+            // No end (`Tone::Over`), which is heard only after a note.
+            let told = (model.told_source == Some(view.key))
+                .then(|| format!("{}: {source}", strings.settings_source));
+            Element::column(Vec::new()).announced(Tone::Polite, told)
         },
         |note| note.in_panel().into(),
     );
@@ -739,7 +764,9 @@ fn tab_content(
         }
         DeviceTab::Device => {
             let state = DeviceTabState {
-                is_controlled: control.map(|control| control.source == Source::App),
+                is_controlled: view
+                    .has_two_sources()
+                    .then(|| source_in_use(model, view.key) == Source::App),
                 sleep: shown_sleep(model, view),
                 asked_of_headset: asked_of_headset(model, view.key),
                 connection: connection_text(model, view),

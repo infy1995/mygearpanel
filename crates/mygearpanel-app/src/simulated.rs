@@ -288,6 +288,11 @@ impl Device for SimulatedDevice {
         self.sample.keeps_settings
     }
 
+    /// Nothing is sent, so the values stay the same on its memory.
+    fn can_release_control(&self) -> bool {
+        self.sample.has_memory
+    }
+
     fn keyboard_layout(&self) -> Option<&'static KeyboardLayout> {
         self.sample.layout
     }

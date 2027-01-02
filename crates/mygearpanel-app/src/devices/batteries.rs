@@ -279,7 +279,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Returns what drains the battery of the device in slot `index` now, as far as
     /// the app knows it anyway.
-    fn load(&self, index: usize) -> Load {
+    pub(super) fn load(&self, index: usize) -> Load {
         let slot = &self.slots[index];
         let kept = |kind: SettingKind| {
             if slot.keeps(kind) {
@@ -288,7 +288,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 self.saved(slot, kind)
             }
         };
-        let rate = match kept(SettingKind::PollingRate) {
+        let in_memory = |memory: &Vec<Setting>| {
+            let mut settings = memory.iter().copied();
+            settings.find(|setting| setting.kind() == SettingKind::PollingRate)
+        };
+        let rate = match &slot.memory {
+            Some(memory) => in_memory(memory),
+            None => kept(SettingKind::PollingRate),
+        };
+        let rate = match rate {
             Some(Setting::PollingRate(rate)) => Some(rate),
             _ => None,
         };

@@ -323,6 +323,8 @@ pub(crate) const EN: Strings = Strings {
     rates_depend: "The available rates depend on the connection.",
     g_hub_running: "Logitech G HUB is running. MyGearPanel still works, but G HUB may overwrite \
                     these values.",
+    g_hub_keeps_mouse: "Logitech G HUB is running. The mouse will go back to its own memory once \
+                        you close it.",
     steelseries_gg_running: "SteelSeries GG is running. MyGearPanel still works, but \
                              SteelSeries GG may overwrite lighting and the OLED display.",
     turtle_beach_swarm_running: "Turtle Beach Swarm II is running. Only one program can talk to \
@@ -351,6 +353,7 @@ pub(crate) const EN: Strings = Strings {
     failure_restore,
     failure_read,
     failure_take_control: "MyGearPanel cannot control the device.",
+    failure_release_control: "The device did not go back to its own memory.",
     failure_save: "Could not save the settings on the device.",
     failure_change_key: "Could not change what the key does.",
     reason_not_connected: "The device is asleep, off or out of range.",
@@ -524,6 +527,7 @@ pub(crate) const EN: Strings = Strings {
     controlled_by_app: "MyGearPanel",
     settings_source: "Settings source",
     keyboard_memory: "Keyboard memory",
+    mouse_memory: "Mouse memory",
     settings_source_hint: "MyGearPanel: what you set in the app works. Memory: what is stored in \
                            the device works. Switching deletes no profiles.",
     source_keys_hint: "While MyGearPanel controls the keyboard, it is told about every key press. \
@@ -533,6 +537,7 @@ pub(crate) const EN: Strings = Strings {
     memory_lights: "The keyboard uses the lighting in its own memory. These colors cannot be read.",
     memory_one_color: "The whole keyboard has the color chosen here.",
     memory_keys: "The keys do what is stored in the keyboard's memory.",
+    memory_mouse: "The mouse uses the settings in its own memory.",
     control_from_app: "Control from MyGearPanel",
     held_back,
     first_control: "MyGearPanel now controls the lighting and keys. The keyboard's own profiles \
@@ -540,6 +545,7 @@ pub(crate) const EN: Strings = Strings {
     first_control_lights: "MyGearPanel now controls the lighting. The keyboard's own colors are \
                            still in its memory.",
     use_keyboard_memory: "Use the keyboard's memory",
+    use_mouse_memory: "Use the mouse's memory",
     keep_control: "OK",
     profile: "Profile",
     profile_named,

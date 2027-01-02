@@ -33,6 +33,7 @@
 //! light that a keyboard stores.
 //!
 //! A keyboard that MyGearPanel controls while it runs: see the `controlled`
+//! module. A device that the user lets use its own memory gets no settings: see the `memory`
 //! module.
 //!
 //! Between turns the worker sleeps until a device has a report, a command
@@ -111,6 +112,7 @@ mod firmware;
 mod key_colors;
 mod key_macros;
 mod key_pairs;
+mod memory;
 mod restore;
 mod stored_keys;
 mod stored_light;
@@ -491,7 +493,7 @@ pub struct DeviceView {
     /// Whether it stores all its settings itself.
     pub keeps_settings: bool,
     /// Whether its settings can be changed on `last_connection`
-    /// ([`Device::takes_settings`]).
+    /// ([`Device::takes_settings`]), and it does not use those in its own memory.
     pub takes_settings: bool,
     /// Whether it may be away because it answers another computer
     /// ([`Device::answers_one_computer`]).
@@ -508,6 +510,10 @@ pub struct DeviceView {
     pub control: Option<ControlCapabilities>,
     /// Whether MyGearPanel controls it now.
     pub is_controlled: bool,
+    /// Whether it can work with the settings in its own memory instead of ours
+    /// ([`Device::can_release_control`]). A keyboard that MyGearPanel [controls](Self::control)
+    /// goes back to its own by itself.
+    pub has_memory: bool,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -560,6 +566,20 @@ impl DeviceView {
         self.connection.is_some() && self.takes_settings
     }
 
+    /// Tells whether the user chooses where its settings come from: MyGearPanel or its own
+    /// memory.
+    #[must_use]
+    pub const fn has_two_sources(&self) -> bool {
+        self.control.is_some() || self.has_memory
+    }
+
+    /// Tells whether its settings are those [in its own memory](Self::has_memory), which can
+    /// only be seen.
+    #[must_use]
+    pub const fn shows_memory(&self) -> bool {
+        self.has_memory && !self.takes_settings
+    }
+
     /// Returns the layout of a keyboard that MyGearPanel can control.
     #[must_use]
     pub fn controlled_layout(&self) -> Option<&'static KeyboardLayout> {
@@ -579,6 +599,9 @@ pub enum FailedAction {
     /// Making a device that was found or reconnected take its settings from
     /// the computer (Logitech: host mode).
     TakeControl,
+    /// Letting a device use the settings in its own memory again
+    /// ([`Device::release_control`]).
+    ReleaseControl,
     /// Saving pending changes to the device's own memory
     /// ([`Device::save_changes`]).
     Save,
@@ -637,7 +660,8 @@ pub struct DeviceFailure {
     /// What the worker was doing.
     pub action: FailedAction,
     /// The setting, or `None` when the failure concerns no single setting
-    /// ([`FailedAction::TakeControl`], [`FailedAction::ChangeKeyColors`],
+    /// ([`FailedAction::TakeControl`], [`FailedAction::ReleaseControl`], a
+    /// [`FailedAction::Read`] of its memory, [`FailedAction::ChangeKeyColors`],
     /// [`FailedAction::ChangeKeyPair`], [`FailedAction::ChangeStoredKey`]).
     pub setting: Option<SettingKind>,
     /// Why it failed.
@@ -1387,6 +1411,11 @@ struct Slot {
     kept: Vec<Setting>,
     /// Whether its settings can be changed on this connection.
     access: SettingsAccess,
+    /// Whether it can use its own memory ([`Device::can_release_control`]).
+    has_memory: bool,
+    /// What it uses from its own memory, as it was read last, while the user lets it: it gets
+    /// no setting then. `None`: it takes its settings from the computer.
+    memory: Option<Vec<Setting>>,
     /// Whether it answers only one of several computers.
     answers_one_computer: bool,
     /// The next question for a device that must be asked, or for the level that a
@@ -1455,6 +1484,12 @@ fn kept_kinds_of(device: &dyn Device) -> Vec<SettingKind> {
 }
 
 impl Slot {
+    /// Tells whether the device gets no settings now: it does not take them on its connection,
+    /// or it uses its own.
+    fn is_closed(&self) -> bool {
+        self.access == SettingsAccess::Closed || self.memory.is_some()
+    }
+
     /// Tells whether the device keeps the setting `kind` itself.
     fn keeps(&self, kind: SettingKind) -> bool {
         self.keeps_all || self.kept_kinds.contains(&kind)
@@ -1984,7 +2019,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Writes the settings file now if a change waits for [`SAVE_DELAY`] or
     /// was not sent yet, gives the keyboards their control back, clears any
-    /// active OLED displays, and sends the changes that were not sent yet.
+    /// active OLED displays, sends the changes that were not sent yet, and at the very end
+    /// brings a mouse back to its memory if that was chosen just now.
     ///
     /// The app waits only a moment for its threads, so the file comes first:
     /// a change the device does not take in time is sent the next time it
@@ -2037,10 +2073,12 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
         }
         self.save_all_devices();
-        // Last, because the file may be free again by now.
+        // After the changes, because the file may be free again by now.
         if self.save_retry.is_needed {
             self.write_settings();
         }
+        // Last, because one request to a silent mouse takes longer than the app waits.
+        self.follow_last_choices(end);
     }
 
     /// Returns why `change` is not sent at the exit to the device in slot `index`, or
@@ -2082,21 +2120,30 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             let Some(index) = self.slots.iter().position(|slot| slot.key == key) else {
                 continue;
             };
-            if let Change::Setting(setting) = change {
-                if self.check_setting(index, setting).is_err() {
-                    continue;
-                }
-                let slot = &self.slots[index];
-                if !slot.keeps(setting.kind()) {
-                    self.remember(index, setting, slot.connection);
-                    self.schedule_save();
-                }
+            if let Change::Setting(setting) = change
+                && !self.remember_unsent(index, setting)
+            {
+                continue;
             }
-            if self.slots[index].connected {
+            if self.slots[index].connected && !self.is_for_memory(index) {
                 unsent.push((index, change));
             }
         }
         unsent
+    }
+
+    /// Saves `setting`, which was not sent to the device in slot `index`, unless the device
+    /// keeps it itself. Returns whether the device can take it.
+    fn remember_unsent(&mut self, index: usize, setting: Setting) -> bool {
+        if self.check_setting(index, setting).is_err() {
+            return false;
+        }
+        let slot = &self.slots[index];
+        if !slot.keeps(setting.kind()) {
+            self.remember(index, setting, slot.connection);
+            self.schedule_save();
+        }
+        true
     }
 
     /// Tells the UI it searches, checks for G HUB, finds the devices and
@@ -2272,6 +2319,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             || !self.macro_runs.is_empty()
             || self.is_restoring()
             || !self.pending.is_empty()
+            || (0..self.slots.len())
+                .any(|index| self.is_for_memory(index) != self.slots[index].memory.is_some())
     }
 
     /// Moves every waiting command into `pending`. Returns `false` once no
@@ -2376,9 +2425,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
             }
             Command::SetControl(key, config) => {
-                if config.source == Source::Device {
-                    // Nobody waits for it any more.
-                    self.note_success(key, FailedAction::TakeControl, None);
+                // Nobody waits for it any more.
+                let over = match config.source {
+                    Source::Device => FailedAction::TakeControl,
+                    Source::App | Source::Unchosen => FailedAction::ReleaseControl,
+                };
+                self.note_success(key, over, None);
+                if over == FailedAction::ReleaseControl {
+                    // Its memory, the only thing read without a setting, does not count now.
+                    self.note_success(key, FailedAction::Read, None);
                 }
                 self.control_configs.insert(key, config);
                 if let Some(slot) = self.slots.iter_mut().find(|slot| slot.key == key) {
@@ -2448,6 +2503,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// the macros of their keyboard stay.
     fn apply_pending(&mut self, commands: &Receiver<Command>) -> bool {
         while !self.stopped {
+            // First, because it decides what the device takes.
+            self.follow_sources();
             let Some(next) = self.next_pending() else {
                 break;
             };
@@ -2603,7 +2660,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// `kind`, may be changed now.
     fn check_access(&mut self, index: usize, kind: SettingKind) -> mygearpanel_core::Result<()> {
         let slot = &self.slots[index];
-        if slot.connected && slot.access == SettingsAccess::Closed {
+        if slot.connected && slot.is_closed() {
             return Err(Error::UnsupportedSetting(kind));
         }
         self.check_connected(index)
@@ -2766,6 +2823,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                     // It did not tell, so the time until now is not all use.
                     self.settle_use(index, false);
                 }
+                if self.slots[index].memory.is_some() {
+                    // Not later in this turn: that application must keep the mouse.
+                    self.check_vendor_apps(self.now);
+                }
                 if self.take_control(index) {
                     self.sync(index);
                 }
@@ -2806,10 +2867,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Ok(Some(DeviceEvent::PairsSwitched(are_on))) => self.take_pairs_on(index, are_on),
             Ok(Some(DeviceEvent::SettingChanged(setting))) => {
-                if self.slots[index].keeps(setting.kind()) {
-                    self.keep(index, setting);
-                    self.publish();
-                }
+                self.follow_own_change(index, setting);
             }
             Err(error) => {
                 // The handle is dead (cable pulled, receiver gone):
@@ -3139,6 +3197,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             table_misses: BTreeMap::new(),
             firmware: Firmware::of(device.as_ref(), old.map(|old| &old.firmware)),
             access: SettingsAccess::of(device.as_ref()),
+            has_memory: device.can_release_control(),
+            memory: None,
             answers_one_computer: device.answers_one_computer(),
             keeps_all: device.keeps_settings(),
             kept_kinds: kept_kinds_of(device.as_ref()),
@@ -3168,6 +3228,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             device: closed_for.is_none().then_some(device),
         };
         let index = self.place(slot, index);
+        self.slots[index].memory = self.is_for_memory(index).then(Vec::new);
         if self.slots[index].battery.is_some() {
             self.mark_battery_oleds_dirty();
         }
@@ -3231,7 +3292,13 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// Makes a device that was found or reconnected take its settings from the
     /// computer (a mouse may be in onboard mode, also after it woke up), after
     /// [`Self::keep_own_settings`]. Returns whether the saved settings can be sent now.
+    ///
+    /// One that the user lets use its own memory goes back to that instead, and gets none.
     fn take_control(&mut self, index: usize) -> bool {
+        if self.slots[index].memory.is_some() {
+            self.leave_on_memory(index);
+            return false;
+        }
         let kept = self.keep_own_settings(index);
         let Some(device) = self.slots[index].device.as_mut() else {
             return false;
@@ -3243,36 +3310,26 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             result
         });
         let key = self.slots[index].key;
-        let Err(error) = result else {
-            // For a keyboard that MyGearPanel controls it did nothing: there only a
-            // session that works counts.
-            if self.slots[index].controlled.can.is_none() {
-                self.note_success(key, FailedAction::TakeControl, None);
-            }
-            if self.buttons_left_out.remove(&key) {
-                self.report(Msg::ButtonsLeftOut(key, true));
-            }
-            return true;
-        };
-        self.report_failure(DeviceFailure {
-            device: key,
-            action: FailedAction::TakeControl,
-            setting: None,
-            reason: FailureReason::from_error(&error),
-        });
-        if is_link_error(&error) {
-            self.drop_handle(index);
-            return false;
+        if result.is_ok() && self.buttons_left_out.remove(&key) {
+            self.report(Msg::ButtonsLeftOut(key, true));
         }
-        // Not fatal: values without a saved one can still be read. A driver that
-        // needs the control to write says so for each of them.
-        true
+        // For a keyboard that MyGearPanel controls it did nothing: there only a
+        // session that works counts.
+        if result.is_ok() && self.slots[index].controlled.can.is_some() {
+            return true;
+        }
+        // Another error is not fatal: values without a saved one can still be read. A driver
+        // that needs the control to write says so for each of them.
+        self.follow_outcome(index, FailedAction::TakeControl, &result)
     }
 
     /// Sends the saved settings to a device that just connected; a setting
     /// with no saved value is read from the device and saved instead. One that the
     /// device keeps itself is only read.
     fn sync(&mut self, index: usize) {
+        if self.slots[index].memory.is_some() {
+            return;
+        }
         if self.slots[index].keeps_all {
             if let Err(error) = self.read_kept_settings(index) {
                 let name = &self.slots[index].info.name;
@@ -3931,6 +3988,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
 
     /// Returns the values of the device in `slot`, as far as they are known.
     fn settings_of(&self, slot: &Slot) -> Vec<Setting> {
+        if let Some(memory) = &slot.memory {
+            return memory.clone();
+        }
         if slot.keeps_all {
             return slot.kept.clone();
         }
@@ -3962,7 +4022,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 connection: slot.connected.then_some(slot.connection),
                 last_connection: slot.connection,
                 keeps_settings: slot.keeps_all,
-                takes_settings: slot.access == SettingsAccess::Open,
+                takes_settings: !slot.is_closed(),
                 answers_one_computer: slot.answers_one_computer,
                 restarts: !slot.connected
                     && self.restart.is_some_and(|restart| restart.key == slot.key),
@@ -3970,6 +4030,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 parts: slot.parts,
                 control: slot.controlled.can,
                 is_controlled: slot.controlled.is_running(),
+                has_memory: slot.has_memory,
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: self.settings_of(slot),
@@ -4537,6 +4598,7 @@ mod tests {
     mod key_colors;
     mod key_pairs;
     mod key_test;
+    mod memory;
     mod own_settings;
     mod stored_keys;
 
@@ -4552,6 +4614,10 @@ mod tests {
 
     /// What a [`ScriptedDevice`] holds and records, shared with the test.
     #[derive(Default)]
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "independent answers, set by the tests"
+    )]
     struct Script {
         /// The values the mouse has now.
         values: Vec<Setting>,
@@ -4581,6 +4647,14 @@ mod tests {
         take_control_errors: VecDeque<Error>,
         /// Runs during every `take_control`.
         during_take_control: Option<Box<dyn FnMut() + Send>>,
+        /// Whether it can go back to its own memory.
+        has_memory: bool,
+        /// How often `release_control` was called.
+        release_calls: usize,
+        /// Runs during every `release_control`.
+        during_release: Option<Box<dyn FnMut() + Send>>,
+        /// Errors of the next `release_control` calls; success after them.
+        release_errors: VecDeque<Error>,
         /// Results of the next `own_settings` calls; none after them.
         own: VecDeque<mygearpanel_core::Result<OwnSettings>>,
         /// How often `own_settings` was called.
@@ -4824,6 +4898,19 @@ mod tests {
                 during_take_control();
             }
             script.take_control_errors.pop_front().map_or(Ok(()), Err)
+        }
+
+        fn can_release_control(&self) -> bool {
+            self.script.lock().unwrap().has_memory
+        }
+
+        fn release_control(&mut self) -> mygearpanel_core::Result<()> {
+            let mut script = self.script.lock().unwrap();
+            script.release_calls += 1;
+            if let Some(during_release) = script.during_release.as_mut() {
+                during_release();
+            }
+            script.release_errors.pop_front().map_or(Ok(()), Err)
         }
 
         fn is_waiting(&self) -> bool {

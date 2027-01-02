@@ -271,7 +271,9 @@ sensor index [S2][S4]. getSensorCount takes no parameter, and its reply
   then shows an event (function 0, software ID 0) carrying the new values
   `00 03 20 03 20 02` [S11]. Confirmed:
   [capture](captures/logitech-pro-x-superlight-2.md), "Set functions" (1600/1600, 1600/800 and
-  800/800 DPI; the reply echoes the parameters and the event follows).
+  800/800 DPI; the reply echoes the parameters and the event follows). The driver tells this
+  event as a changed DPI. Whether it also comes when a button of the mouse changes the DPI in
+  onboard mode is not verified.
 - **Lift-off distance** values: the request
   `11 01 09 6b 00 0c 80 0c 80 00 ...` (3200 DPI, lift-off **0**) is
   **rejected** by this mouse with `11 01 ff 09 6b 02 ...` (invalid
@@ -345,11 +347,15 @@ index [S2][S4]:
 - **getOnboardMode** (function 2): reply `[0]` = mode, 1 = onboard (the
   mouse uses its stored profiles), 2 = host (the mouse takes settings from
   software) [S2][S3]. Confirmed: [capture](captures/logitech-pro-x-superlight-2.md) (2, with G HUB running).
-- **setOnboardMode** (function 1): request `[0]` = mode. The only write
-  MyGearPanel sends to this feature, always with 2 [S2][S3]. Confirmed:
-  [capture](captures/logitech-pro-x-superlight-2.md), "Set functions": after G HUB was closed the mouse
-  was in onboard mode (1); set 2 was answered with zero parameters and
-  every later read gave 2.
+- **setOnboardMode** (function 1): request `[0]` = mode, 1 or 2 as above [S2][S3]. The only
+  request that changes something which MyGearPanel sends to this feature: a mode, not a write
+  of the memory. Each value is sent only after function 2 told the other one.
+  - 2 (host) is confirmed: [capture](captures/logitech-pro-x-superlight-2.md), "Set functions":
+    after G HUB was closed the mouse was in onboard mode (1); set 2 was answered with zero
+    parameters and every later read gave 2.
+  - 1 (onboard): G HUB sends it when its onboard memory is switched on and when it closes. The
+    mouse answers without an error and function 2 then reads 1 [S9]. Not tried yet with
+    MyGearPanel. Only a model that was tried gets it (`Model::tested`).
 - **Description of the memory** (function 0): reply `[1]` = format of the profiles, `[3]` =
   number of profiles, `[7..9]` = size of a sector in bytes (big endian) [S9]. This mouse
   answers format 7, 5 profiles and 255 bytes.
@@ -643,7 +649,7 @@ known yet).
 | `0x0A` | `0x8090` | Mode status [S12] | | 3 | used (surface mode, LIGHTFORCE) |
 | `0x0B` | `0x80E0` | Bunny hopping [S2] | | 0 | used (set only) |
 | `0x0C` | `0x8061` | Extended adjustable report rate [S2] | | 0 | used |
-| `0x0D` | `0x8100` | Onboard profiles [S12] | | 0 | used (mode; profile read once) |
+| `0x0D` | `0x8100` | Onboard profiles [S12] | | 0 | used (mode; profile only read) |
 | `0x0E` | `0x8110` | Mouse button filter [S12] ("mouse button spy" [S2]) | | 0 | not planned (buttons) |
 | `0x0F` | `0x1500` | Force pairing [S2] | | 0 | internal |
 | `0x10` | `0x1801` | unknown | H I b4 | 0 | internal |
@@ -692,14 +698,19 @@ the Battery tab shows only what it measured itself.
   mouse's flash through the 0x8100 memory functions, in a profile format
   that is not public and that changed with a firmware update (profile type
   6, then 7) [S4]. Switching to host mode (0x8100 function 1, value 2) is a
-  single flag, which is how Solaar handles this mouse [S5]. MyGearPanel only
-  switches to host mode and then uses the 0x2202 and 0x8061 functions; it
-  never writes profile memory. Cost: these values are not stored in the mouse,
+  single flag, which is how Solaar handles this mouse [S5]. MyGearPanel
+  switches to host mode, unless the user chose the memory of the mouse (below), and then uses
+  the 0x2202 and 0x8061 functions; it never writes profile memory. Cost: these values are not stored in the mouse,
   so the app sends them again on every connect (0x8090 is different, see "Mode
   status"). Reading changes nothing: the
   switch comes right before a value is sent, and the app also makes it when it
   finds the mouse or the mouse reconnects. On exit MyGearPanel leaves
   the mouse in host mode (owner's decision).
+- **Back to the memory, by choice.** The user can let the mouse use its own memory instead.
+  Then MyGearPanel reads the mode, sends function 1 with 1 only if the mouse is in host mode,
+  and reads the mode again: a mouse that stays in host mode is a failure. Nothing of the memory
+  is written, and the mouse gets no setting, also none of 0x8090: no change of it in onboard
+  mode was recorded.
 - **First run on a mouse in onboard mode.** When no setting of the mouse is saved,
   MyGearPanel reads what the mouse uses in onboard mode and saves it **before** the first
   switch to host mode, so that the mouse feels the same. It sends functions 2, 0, 4 and 11

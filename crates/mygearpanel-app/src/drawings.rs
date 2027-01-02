@@ -65,7 +65,7 @@ impl Sheet {
         let map = ShapeMap::new(self.units, shapes)
             .beside(self.beside)
             .rows(left, right)
-            .enabled(view.connection.is_some());
+            .enabled(view.can_change());
         let map = notes
             .into_iter()
             .fold(map, |map, PartNote { part, note, .. }| {
