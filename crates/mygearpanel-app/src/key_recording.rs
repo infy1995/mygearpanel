@@ -7,8 +7,9 @@
 //! counts, not its letter. However the recording ends, what was recorded is the draft of its
 //! key ([`crate::macro_drafts`]), and in [`Model::recorded_macro`] with the reason.
 //!
-//! The Windows keys are left out. The window hears of them, but a tap opens Start, and a
-//! macro with one would do that too when it is played.
+//! The Windows keys are left out. The window hears of them and sends a key that no keyboard
+//! has, to keep Start closed meanwhile: not documented by Microsoft, seen in our trial on
+//! Windows 11. A macro with a Windows key would open Start when it is played.
 
 use std::fmt;
 

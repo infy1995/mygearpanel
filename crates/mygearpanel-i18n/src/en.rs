@@ -155,9 +155,9 @@ pub(crate) const EN: Strings = Strings {
     key_test_roller_help: "Pressing the roller is not checked.",
     key_test_play_help: "The play key may start music.",
     key_test_help: "Press calmly, one key at a time. Test a single double press again: fast \
-                    tapping can cause it. Keys of another keyboard count too.\nThe Windows key may \
-                    open Start; while it is locked, the test does not see it. The volume \
-                    changes during the test. Nothing is saved.",
+                    tapping can cause it. Keys of another keyboard count too.\nWhile the Windows key \
+                    is locked, the test does not see it. The volume changes during the test. \
+                    Nothing is saved.",
     key_test_debounce_help: "If a key types twice, a higher debounce level can help.",
     backup: "Backup of the settings",
     backup_help: "MyGearPanel saves the settings of the device before it changes them for the first time, and never overwrites that file. Here you can put them back.",
