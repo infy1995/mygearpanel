@@ -239,6 +239,24 @@ pub trait Device {
         Ok(())
     }
 
+    /// Tells whether the device can [go back](Self::release_control) to the settings in its own
+    /// memory after [`Self::take_control`], so the user can choose between both. A device with
+    /// [`Self::computer_control`] has that choice without it. The default is `false`.
+    fn can_release_control(&self) -> bool {
+        false
+    }
+
+    /// Makes the device take its settings from its own memory again, of which nothing is
+    /// changed. One that does so already is only asked. The default does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if talking to the device fails, or if it still takes its settings from
+    /// the computer.
+    fn release_control(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Takes the diagnostic notes gathered since the last call, oldest
     /// first, for a log: for example the raw bytes of the notifications
     /// the driver uses. They hold no reports of buttons or keys; a DPI

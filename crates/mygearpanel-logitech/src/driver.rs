@@ -22,15 +22,16 @@ use crate::protocol::{
     MODE_STATUS, ModeStatus, Notification, ONBOARD_PROFILES, OnboardMode, PROFILE_FORMAT,
     REPORT_RATE_EXT, ReceiverFirmware, Request, Response, SECTOR_LEN, StoredProfile,
     UNIFIED_BATTERY, WIRELESS_DEVICE_STATUS, decode_active_profile, decode_battery, decode_dpi,
-    decode_dpi_ranges, decode_dpi_slot, decode_firmware, decode_get_feature, decode_lift_off,
-    decode_mode_config, decode_mode_status, decode_name, decode_name_length, decode_notification,
-    decode_onboard_mode, decode_profile, decode_profile_memory, decode_rate, decode_rate_list,
-    decode_receiver_firmware, decode_response, decode_sensor_capabilities, dpi_list_page_data,
-    encode_get_dpi, encode_get_dpi_list, encode_get_feature, encode_get_firmware, encode_get_rate,
-    encode_get_sensor_capabilities, encode_read_sector, encode_receiver_firmware, encode_request,
-    encode_scroll_guard, encode_set_dpi, encode_set_lift_off, encode_set_mode_status,
-    encode_set_onboard_mode, encode_set_rate, firmware_text, is_busy, is_invalid_argument,
-    is_register_reply_to, is_reply_to, is_sector_whole, name_part, raw_lift_off,
+    decode_dpi_event, decode_dpi_ranges, decode_dpi_slot, decode_firmware, decode_get_feature,
+    decode_lift_off, decode_mode_config, decode_mode_status, decode_name, decode_name_length,
+    decode_notification, decode_onboard_mode, decode_profile, decode_profile_memory, decode_rate,
+    decode_rate_list, decode_receiver_firmware, decode_response, decode_sensor_capabilities,
+    dpi_list_page_data, encode_get_dpi, encode_get_dpi_list, encode_get_feature,
+    encode_get_firmware, encode_get_rate, encode_get_sensor_capabilities, encode_read_sector,
+    encode_receiver_firmware, encode_request, encode_scroll_guard, encode_set_dpi,
+    encode_set_lift_off, encode_set_mode_status, encode_set_onboard_mode, encode_set_rate,
+    firmware_text, is_busy, is_invalid_argument, is_register_reply_to, is_reply_to,
+    is_sector_whole, name_part, raw_lift_off,
 };
 
 /// Software IDs of MyGearPanel's requests, used in turn; replies echo them, so
@@ -92,7 +93,7 @@ const NAME_GET_COUNT: u8 = 0;
 const NAME_GET: u8 = 1;
 /// 0x8100 function 0: what the memory for profiles is like.
 const ONBOARD_GET_MEMORY: u8 = 0;
-/// 0x8100 setOnboardMode, the only write MyGearPanel sends to this feature.
+/// 0x8100 setOnboardMode, the only request to this feature that changes something.
 const ONBOARD_SET_MODE: u8 = 1;
 /// 0x8100 getOnboardMode.
 const ONBOARD_GET_MODE: u8 = 2;
@@ -114,6 +115,8 @@ const MODE_SET: u8 = 1;
 const MODE_GET_CONFIG: u8 = 2;
 /// 0x80E0 function 2, which sets the filter; no request reads it.
 const SCROLL_GUARD_SET: u8 = 2;
+/// Event number of the 0x2202 event about a new DPI.
+const DPI_EVENT: u8 = 0;
 /// Event number of the 0x1D4B status event.
 const WIRELESS_STATUS_EVENT: u8 = 0;
 /// The 0x1D4B parameter that is 1 when the device asks to be configured
@@ -132,6 +135,10 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(2);
 /// settings, and skips reports that are not that reply; events seen meanwhile are kept for
 /// [`Device::poll_event`].
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a fact of its own"
+)]
 pub struct LogitechMouse<T: Transport> {
     transport: T,
     device_index: u8,
@@ -145,6 +152,8 @@ pub struct LogitechMouse<T: Transport> {
     info: DeviceInfo,
     short_name: Option<&'static str>,
     parts: DeviceParts,
+    /// Whether the model was tried ([`Model::tested`]).
+    is_tested: bool,
     features: Features,
     capabilities: Capabilities,
     supported: Vec<SettingKind>,
@@ -186,6 +195,7 @@ impl<T: Transport> LogitechMouse<T> {
             has_known_receiver: false,
             short_name: model.short_name,
             parts: model.parts,
+            is_tested: model.tested,
             info: DeviceInfo {
                 vendor_id: VENDOR_ID,
                 product_id: model.product_id(),
@@ -343,10 +353,42 @@ impl<T: Transport> LogitechMouse<T> {
         Ok(())
     }
 
+    /// Switches back to onboard mode if the mouse is in host mode, and checks that it is then.
+    /// The profile memory is not written for that either.
+    fn ensure_onboard_mode(&mut self) -> Result<()> {
+        let Some(onboard) = self.features.onboard else {
+            return Ok(());
+        };
+        if self.onboard_in_use()?.is_some() {
+            return Ok(());
+        }
+        self.request(
+            onboard,
+            ONBOARD_SET_MODE,
+            &encode_set_onboard_mode(OnboardMode::Onboard),
+        )?;
+        match self.onboard_in_use()? {
+            Some(_) => Ok(()),
+            None => Err(Error::Protocol {
+                message: "the mouse stayed in host mode".to_owned(),
+            }),
+        }
+    }
+
     /// Reads what the mouse uses in onboard mode: from its memory, or from the getters if
     /// the profile there cannot be used.
     fn read_own_settings(&mut self) -> Result<OwnSettings> {
-        let Some(onboard) = self.onboard_in_use()? else {
+        let onboard = self.onboard_in_use()?;
+        // What it told of the DPI before is older than what is read now.
+        let dpi = self.features.dpi;
+        self.inbox.notifications.retain(|notification| {
+            !matches!(
+                notification,
+                Notification::Event { feature_index, function: DPI_EVENT, .. }
+                    if *feature_index == dpi
+            )
+        });
+        let Some(onboard) = onboard else {
             return Ok(OwnSettings::default());
         };
         match self.read_stored_profile(onboard) {
@@ -870,6 +912,16 @@ impl<T: Transport> LogitechMouse<T> {
                 let battery = decode_battery(&params).ok()?;
                 Some(battery.map_or(DeviceEvent::BatteryUnknown, DeviceEvent::Battery))
             }
+            Notification::Event {
+                feature_index,
+                function: DPI_EVENT,
+                params,
+            } if self.supported.contains(&SettingKind::DpiXy)
+                && feature_index == self.features.dpi =>
+            {
+                let (x, y) = decode_dpi_event(&params).ok()?;
+                Some(DeviceEvent::SettingChanged(Setting::DpiXy { x, y }))
+            }
             Notification::Event { .. } => None,
         }
     }
@@ -1026,6 +1078,15 @@ impl<T: Transport> Device for LogitechMouse<T> {
 
     fn take_control(&mut self) -> Result<()> {
         self.with_time_to_wake(Self::ensure_host_mode)
+    }
+
+    /// Only for a model that was tried: of the others nobody knows that they go back.
+    fn can_release_control(&self) -> bool {
+        self.is_tested && self.features.onboard.is_some()
+    }
+
+    fn release_control(&mut self) -> Result<()> {
+        self.with_time_to_wake(Self::ensure_onboard_mode)
     }
 
     fn take_notes(&mut self) -> Vec<String> {
