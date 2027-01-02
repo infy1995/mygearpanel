@@ -21,7 +21,7 @@ use crate::app::{
     shown_stored_light, shown_works, source_in_use, vendor_app_texts,
 };
 use crate::battery_page::{self, BatteryState};
-use crate::control::{ControlConfig, Source};
+use crate::control::{ControlChange, ControlConfig, Source};
 use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
 use crate::device_tab::{self, DeviceTabState};
@@ -108,7 +108,13 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             {
                 content.groups = vec![Group::new().child(muted(reason)).into()];
             }
-            content.notice = why.or(content.notice);
+            // Above the tab and by the same name on each: told once, not again on the next one.
+            let note = source_note(model, view).filter(|_| why.is_none());
+            content.notice = match note {
+                Some(_) => None,
+                None => why.or(content.notice),
+            };
+            on_panel.extend(source_line(model, view, note));
             let own = content.drawing.take();
             drawing = own.or_else(|| still_drawing(model, view, profiles.as_ref()));
             // The banners belong to no device.
@@ -372,6 +378,54 @@ fn buttons_note(model: &Model, view: &DeviceView) -> Option<Banner<Msg>> {
     let dismiss = Msg::ButtonsLeftOut(view.key, false);
     let is_shown = model.buttons_left_out.contains(&view.key);
     is_shown.then(|| Banner::note(strings.buttons_left_out).action(strings.dismiss, dismiss))
+}
+
+/// Returns the note that MyGearPanel controls the keyboard `view` since it is connected, with both
+/// answers, until the user chose one of them. It waits while the keyboard is not controlled.
+fn source_note(model: &Model, view: &DeviceView) -> Option<Banner<Msg>> {
+    let can = view.control?;
+    let is_running = view.connection.is_some()
+        && view.is_controlled
+        && source_in_use(model, view.key) == Source::App;
+    let is_open = model.preferences.control_source(view.key) == Source::Unchosen
+        || model.answered_note == Some(view.key);
+    if !is_running || !is_open {
+        return None;
+    }
+    let strings = model.strings();
+    let text = if can.keys {
+        strings.first_control
+    } else {
+        strings.first_control_lights
+    };
+    let choose = |source| Msg::ChangeControl(view.key, ControlChange::Source(source));
+    let note = Banner::note(text)
+        .action(strings.use_keyboard_memory, choose(Source::Device))
+        .second_action(strings.keep_control, choose(Source::App));
+    Some(note.leaves_focus_next())
+}
+
+/// Returns the place of the [`source_note`] of the keyboard `view`: the `note`, or nothing to see,
+/// which tells who controls the keyboard once the note was answered.
+fn source_line(
+    model: &Model,
+    view: &DeviceView,
+    note: Option<Banner<Msg>>,
+) -> Option<Element<Msg>> {
+    view.control?;
+    let strings = model.strings();
+    let line = note.map_or_else(
+        || {
+            let source = match source_in_use(model, view.key) {
+                Source::App => strings.controlled_by_app,
+                Source::Device | Source::Unchosen => strings.keyboard_memory,
+            };
+            let told = format!("{}: {source}", strings.settings_source);
+            Element::column(Vec::new()).announced(Tone::Over, Some(told))
+        },
+        |note| note.in_panel().into(),
+    );
+    Some(line.key((&view.key, "source")))
 }
 
 /// Returns why the keyboard `view`, which is away, is, unless the head says it.

@@ -90,6 +90,22 @@ impl Background {
         }
     }
 
+    /// Saves the preferences and has the worker take `setting`, a light chosen without the control, and `control`, which
+    /// follows it.
+    fn apply_light(
+        &self,
+        model: &mygearpanel_app::app::Model,
+        device: mygearpanel_app::settings_store::DeviceKey,
+        setting: mygearpanel_core::Setting,
+        control: mygearpanel_app::control::ControlConfig,
+    ) {
+        use mygearpanel_app::devices::Command;
+
+        self.save_preferences(model);
+        self.send(Command::SetControl(device, control));
+        self.send(Command::Apply(device, setting));
+    }
+
     /// Lets the threads finish, as they do once their senders are gone, and waits
     /// for them. Does nothing the second time.
     fn stop(&self) {
@@ -177,7 +193,6 @@ fn tell_failure(options: &Options, reason: &str) {
 #[cfg(windows)]
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     use mygearpanel_app::app::{self, APP_NAME};
-    use mygearpanel_app::data_file::FileProblem;
     use mygearpanel_app::preferences::Preferences;
     use mygearpanel_app::wake;
     use mygearpanel_ui::Theme;
@@ -246,10 +261,6 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let background = std::rc::Rc::new(Background::default());
     let (preferences_sender, saver_input) = std::sync::mpsc::channel();
     background.preferences.replace(Some(preferences_sender));
-    if model.file_problem == Some(FileProblem::Damaged) {
-        // Writing the file anew keeps a copy of the damaged one.
-        background.save_preferences(&model);
-    }
     // The worker reports its first list soon; until then the page says
     // it is searching instead of "no devices".
     model.searching = true;
@@ -260,19 +271,18 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     mygearpanel_win::on_session_end(move || at_session_end.stop());
     let while_running = std::rc::Rc::clone(&background);
     let mut told = ToldView::default();
-    let initial_oled = model.preferences.oled_configs().clone();
-    let initial_control = model.preferences.control_configs();
+    let at_start = Saved::load(simulated, &mut model.preferences);
+    let settings_problem = at_start.settings.as_ref().and_then(|it| it.problem);
+    if mygearpanel_app::preferences::is_saved_at_start(model.file_problem, settings_problem) {
+        // Writing the file anew keeps a copy of a damaged one, and tells the next start that
+        // choices were lost.
+        background.save_preferences(&model);
+    }
     let result = mygearpanel_win::run_app(
         &config,
         model,
         |proxy| {
-            let worker = start_worker(
-                proxy,
-                worker_input,
-                simulated,
-                initial_oled,
-                initial_control,
-            );
+            let worker = start_worker(proxy, worker_input, simulated, at_start);
             let saver = preferences_file.and_then(|file| start_saver(proxy, file, saver_input));
             background
                 .threads
@@ -518,6 +528,45 @@ fn preferences_path(simulated: bool) -> Option<std::path::PathBuf> {
     }
 }
 
+/// What the device worker starts with.
+#[cfg(windows)]
+struct Saved {
+    /// The settings of the devices; `None` for the simulated ones, which have a folder of their
+    /// own.
+    settings:
+        Option<mygearpanel_app::data_file::Loaded<mygearpanel_app::settings_store::SettingsStore>>,
+    oled: std::collections::BTreeMap<
+        mygearpanel_app::settings_store::DeviceKey,
+        mygearpanel_app::oled::OledConfig,
+    >,
+    control: std::collections::BTreeMap<
+        mygearpanel_app::settings_store::DeviceKey,
+        mygearpanel_app::control::ControlConfig,
+    >,
+    are_choices_lost: bool,
+}
+
+#[cfg(windows)]
+impl Saved {
+    /// Loads the settings of the devices and takes the rest from `preferences`, after those
+    /// learned which keyboards start with a light of the settings.
+    fn load(simulated: bool, preferences: &mut mygearpanel_app::preferences::Preferences) -> Self {
+        use mygearpanel_app::settings_store::SettingsStore;
+
+        let path = SettingsStore::default_path().filter(|_| !simulated);
+        let settings = path.map(|path| SettingsStore::load(&path));
+        if let Some(settings) = &settings {
+            preferences.start_sources(settings);
+        }
+        Self {
+            settings,
+            oled: preferences.oled_configs().clone(),
+            control: preferences.control_configs(),
+            are_choices_lost: preferences.are_choices_lost(),
+        }
+    }
+}
+
 /// Starts the device worker, over the connected or simulated devices.
 /// A failure is reported on stderr and to the page.
 #[cfg(windows)]
@@ -525,21 +574,20 @@ fn start_worker(
     proxy: &mygearpanel_ui::Proxy<mygearpanel_app::app::Msg>,
     input: std::io::Result<CommandInbox>,
     simulated: bool,
-    initial_oled: std::collections::BTreeMap<
-        mygearpanel_app::settings_store::DeviceKey,
-        mygearpanel_app::oled::OledConfig,
-    >,
-    initial_control: std::collections::BTreeMap<
-        mygearpanel_app::settings_store::DeviceKey,
-        mygearpanel_app::control::ControlConfig,
-    >,
+    saved: Saved,
 ) -> Option<std::thread::JoinHandle<()>> {
     input
         .and_then(|inbox| {
             if simulated {
                 spawn_simulated(proxy.clone(), inbox)
             } else {
-                mygearpanel_app::devices::spawn(proxy.clone(), inbox, initial_oled, initial_control)
+                mygearpanel_app::devices::spawn(
+                    proxy.clone(),
+                    inbox,
+                    saved.settings,
+                    saved.oled,
+                    (saved.control, saved.are_choices_lost),
+                )
             }
         })
         .inspect_err(|err| {
@@ -600,6 +648,9 @@ fn handle_effect(
         Effect::InstallUpdate => mygearpanel_app::start_update_install(proxy),
         Effect::ApplySetting(device, setting) => {
             background.send(Command::Apply(device, setting));
+        }
+        Effect::ApplyLight(device, setting, control) => {
+            background.apply_light(model, device, setting, control);
         }
         Effect::SaveAndApply(device, setting) => {
             background.save_preferences(model);

@@ -211,6 +211,8 @@ pub enum SampleState {
     KeyboardNowPlaying,
     /// A keyboard whose lights alone MyGearPanel controls, with a small screen.
     KeyboardLights,
+    /// The same keyboard before the user chose who controls it: with the note about that.
+    KeyboardLightsFirst,
     /// A wireless keyboard on its receiver with 36 % and still light in one color.
     KeyboardWireless,
     /// The same keyboard on its cable with 64 %, charging.
@@ -304,7 +306,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 125] = [
+    pub const ALL: [Self; 126] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -348,6 +350,7 @@ impl SampleState {
         Self::KeyboardOneColor,
         Self::KeyboardNowPlaying,
         Self::KeyboardLights,
+        Self::KeyboardLightsFirst,
         Self::KeyboardWireless,
         Self::KeyboardWirelessCharging,
         Self::KeyboardAsleep,
@@ -479,6 +482,7 @@ impl SampleState {
             Self::KeyboardOneColor => "keyboard-one-color",
             Self::KeyboardNowPlaying => "keyboard-now-playing",
             Self::KeyboardLights => "keyboard-lights",
+            Self::KeyboardLightsFirst => "keyboard-lights-first",
             Self::KeyboardWireless => "keyboard-wireless",
             Self::KeyboardWirelessCharging => "keyboard-wireless-charging",
             Self::KeyboardAsleep => "keyboard-asleep",
@@ -574,6 +578,7 @@ pub fn sample_mouse() -> DeviceView {
             dpi_button: false,
         },
         control: None,
+        is_controlled: false,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -700,7 +705,9 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardOneColor | SampleState::KeyboardNowPlaying => {
             return vec![keyboard_of_one_color()];
         }
-        SampleState::KeyboardLights => return vec![keyboard_with_lights()],
+        SampleState::KeyboardLights | SampleState::KeyboardLightsFirst => {
+            return vec![keyboard_with_lights()];
+        }
         SampleState::KeyboardWireless => return vec![wireless_keyboard()],
         SampleState::KeyboardWirelessCharging => return vec![charging_keyboard()],
         SampleState::KeyboardAsleep | SampleState::KeyboardSnapTapNotRead => {
@@ -765,6 +772,7 @@ const fn light_in(state: SampleState) -> &'static str {
 fn asleep(device: DeviceView) -> DeviceView {
     DeviceView {
         connection: None,
+        is_controlled: false,
         ..device
     }
 }
@@ -823,6 +831,7 @@ fn keyboard_with_own_shortcut() -> DeviceView {
 fn keyboard_with_lights() -> DeviceView {
     let mut keyboard = keyboard_of_one_color();
     keyboard.control = Some(ControlCapabilities::default());
+    keyboard.is_controlled = true;
     keyboard
 }
 
@@ -849,7 +858,7 @@ fn lights_only_steps() -> Vec<Msg> {
 /// Returns steps for sample states that do not use the controlled keyboard.
 fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
     Some(match state {
-        SampleState::KeyboardOneColor => oled_steps(),
+        SampleState::KeyboardOneColor | SampleState::KeyboardLightsFirst => oled_steps(),
         SampleState::KeyboardNowPlaying => now_playing_steps(),
         SampleState::KeyboardLights => lights_only_steps(),
         SampleState::StartBlocked => blocked_start_steps(),
@@ -1423,6 +1432,7 @@ fn keyboard_with_settings() -> DeviceView {
         fixed_keys: true,
         shortcut_lock: true,
     });
+    view.is_controlled = true;
     view.capabilities.polling_rates = PollingRate::ALL.to_vec();
     view.capabilities.lighting = Some(LightingCapabilities {
         static_color: false,
@@ -1794,6 +1804,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         layout: None,
         parts: DeviceParts::default(),
         control: None,
+        is_controlled: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
@@ -1901,6 +1912,7 @@ fn other_device(
         layout: None,
         parts: DeviceParts::default(),
         control: None,
+        is_controlled: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

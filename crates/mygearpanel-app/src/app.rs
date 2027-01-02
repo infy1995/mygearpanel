@@ -231,6 +231,9 @@ pub struct Model {
     /// The mice whose buttons had assignments in their memory that were not taken over, until
     /// the user hides the note about it.
     pub buttons_left_out: BTreeSet<DeviceKey>,
+    /// The keyboard whose note that it is controlled now was answered by a change of its
+    /// settings. The note stays until the tab or the page changes, so nothing moves meanwhile.
+    pub answered_note: Option<DeviceKey>,
     /// A saved file that was damaged or unreadable at start, until the user
     /// hides the message.
     pub file_problem: Option<FileProblem>,
@@ -687,6 +690,10 @@ pub enum Effect {
     /// Save preferences and send [`Command::Apply`](crate::devices::Command::Apply)
     /// to the device worker: its color is new among the colors used last.
     SaveAndApply(DeviceKey, Setting),
+    /// Do what [`UpdateControl`](Self::UpdateControl) does, then send
+    /// [`Command::Apply`](crate::devices::Command::Apply): the light was chosen without the
+    /// control and counts for it too.
+    ApplyLight(DeviceKey, Setting, ControlConfig),
     /// Send
     /// [`Command::ChangeKeyColors`](crate::devices::Command::ChangeKeyColors) to the
     /// device worker.
@@ -1284,6 +1291,7 @@ fn close_what_is_open(model: &mut Model) {
     model.asks_remove_macros = false;
     model.both_arrive = None;
     model.setting_undo = None;
+    model.answered_note = None;
 }
 
 /// Forgets where the user was on the picker for a color, for another device or profile.
@@ -1340,9 +1348,11 @@ fn select_tab(model: &mut Model, index: usize) -> Effect {
     }
     let is_left = model.selected_tab != index;
     let undo = model.setting_undo.filter(|_| !is_left);
+    let answered = model.answered_note.filter(|_| !is_left);
     model.selected_tab = index;
     close_what_is_open(model);
     model.setting_undo = undo;
+    model.answered_note = answered;
     model.key_editor.choose(false);
     if is_left {
         model.pair_pick.give_up();
@@ -2089,6 +2099,15 @@ fn apply_setting(model: &mut Model, device: DeviceKey, setting: Setting) -> Effe
             if let Lighting::Static(color) = lighting {
                 remember_static_color(model, device, color);
             }
+            let before = model.preferences.control_config(device);
+            let mut views = model.device_views.iter();
+            if views.any(|view| view.key == device && view.control.is_some()) {
+                model.preferences.follow_light(device, lighting);
+            }
+            let config = model.preferences.control_config(device);
+            if config != before {
+                return Effect::ApplyLight(device, setting, config);
+            }
         }
         Setting::Brightness(brightness) => {
             model.pending_brightness.retain(|&(key, _)| key != device);
@@ -2780,13 +2799,18 @@ pub(crate) fn change_control_by(
         // The next click on the drawing must not change the key again.
         model.key_editor.choose(false);
     }
-    if matches!(change, ControlChange::Source(_)) {
+    let is_choice = matches!(change, ControlChange::Source(_));
+    if is_choice {
         model.profile_menu = None;
+        model.answered_note.take_if(|note| *note == device);
     }
     let before = model.preferences.control_config(device);
-    let config = before.clone().with(change.clone());
+    let mut config = before.clone().with(change.clone());
     if config == before {
         return Effect::None;
+    }
+    if !is_choice {
+        answer_note(model, device, &mut config.source);
     }
     if config.effect.kind != before.effect.kind {
         close_help_of_lights(model);
@@ -2798,8 +2822,30 @@ pub(crate) fn change_control_by(
     }
     let blend = UsedBlend::of(model, device);
     model.selection.remember(&before, change, steps, blend);
+    let source = source_in_use(model, device);
     model.preferences.set_control_config(device, config.clone());
+    if source_in_use(model, device) != source {
+        forget_undo(model, device);
+    }
     Effect::UpdateControl(device, config)
+}
+
+/// Takes a change of the settings of `device` for the choice of MyGearPanel if its `source`
+/// was never chosen: who works with the control wants it.
+fn answer_note(model: &mut Model, device: DeviceKey, source: &mut Source) {
+    if *source == Source::Unchosen {
+        *source = Source::App;
+        model.answered_note = Some(device);
+    }
+}
+
+/// Forgets how to take back the last changes of `device`, whose settings come from elsewhere
+/// now.
+fn forget_undo(model: &mut Model, device: DeviceKey) {
+    model.setting_undo.take_if(|undo| undo.device() == device);
+    if is_selected(model, device) {
+        model.selection.forget_undo();
+    }
 }
 
 /// Returns whether the profiles of `device` can be used: it is there, and MyGearPanel can
@@ -2874,12 +2920,16 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
         forget_color(model);
         close_help_of_lights(model);
     }
-    let undo = model.setting_undo.filter(|undo| undo.device() != device);
-    model.setting_undo = undo;
+    model.setting_undo.take_if(|undo| undo.device() == device);
     if model.recording.is_some_and(|(key, _)| key == device) {
         model.dropped_recording = model.recording;
     }
-    let config = profiles.current();
+    let mut config = profiles.current();
+    // The key for the next profile is no answer: the note may not have been seen.
+    if msg != ProfileMsg::Next {
+        answer_note(model, device, &mut config.source);
+        profiles.set_current(config.clone());
+    }
     model.preferences.set_control_profiles(device, profiles);
     Effect::SwitchProfile(device, config)
 }
@@ -3350,7 +3400,9 @@ fn selected_device_tab_count(model: &Model) -> usize {
 
 /// Returns who controls the keyboard `device` now.
 pub(crate) fn source_in_use(model: &Model, device: DeviceKey) -> Source {
-    model.preferences.control_source(device).in_use()
+    let source = model.preferences.control_source(device);
+    let mut apps = model.running_vendor_apps.iter();
+    source.in_use(apps.any(|app| app.vendor_id() == device.vendor_id()))
 }
 
 /// Returns the choices in force for the keyboard `device`, with who controls it now as their
@@ -4365,6 +4417,7 @@ mod tests {
             layout: None,
             parts: DeviceParts::default(),
             control: None,
+            is_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -4501,6 +4554,7 @@ mod tests {
             layout: None,
             parts: DeviceParts::default(),
             control: None,
+            is_controlled: false,
             capabilities: Capabilities {
                 dpi: Some(
                     DpiRange::new(vec![DpiSegment {
@@ -4636,6 +4690,7 @@ mod tests {
             layout: None,
             parts: DeviceParts::default(),
             control: None,
+            is_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -4737,6 +4792,7 @@ mod tests {
             layout: None,
             parts: DeviceParts::default(),
             control: None,
+            is_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -7083,6 +7139,7 @@ mod tests {
             layout: None,
             parts: DeviceParts::default(),
             control: None,
+            is_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -7153,6 +7210,7 @@ mod tests {
             layout: None,
             parts: DeviceParts::default(),
             control: None,
+            is_controlled: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),

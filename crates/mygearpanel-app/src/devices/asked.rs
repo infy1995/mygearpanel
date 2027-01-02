@@ -713,7 +713,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
     }
 
-    fn is_vendor_app_running(&self, index: usize) -> bool {
+    pub(super) fn is_vendor_app_running(&self, index: usize) -> bool {
         let vendor_id = self.slots[index].info.vendor_id;
         self.vendor_app_watches
             .iter()

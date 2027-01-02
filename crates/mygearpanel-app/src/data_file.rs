@@ -4,7 +4,8 @@
 //! Loading changes nothing on disk. A file that is damaged or cannot be read
 //! never stops the app from starting: what can be read is used. Before such a
 //! file is written over, it is copied to `<name>.bad` (or the next free
-//! `<name>.bad.1`, ...); without the copy it is not written over.
+//! `<name>.bad.1`, ...); without the copy it is not written over. Nor is one
+//! that another program holds at that moment.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -194,15 +195,24 @@ impl DataFile {
         match fs::copy(&self.path, &bad) {
             Ok(_) => Ok(Some(Kept::Copied(bad))),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(_) => {
-                // A full disk can leave a part of the copy.
+            Err(err) => {
+                // A full disk or a lock can leave a part of the copy.
                 let _ = fs::remove_file(&bad);
+                if is_held(&err) {
+                    return Err(err);
+                }
                 // What cannot be copied can often still be moved.
                 fs::rename(&self.path, &bad)?;
                 Ok(Some(Kept::Moved(bad)))
             }
         }
     }
+}
+
+/// Returns whether another program holds the file (`ERROR_SHARING_VIOLATION`,
+/// `ERROR_LOCK_VIOLATION`). It may be whole, and is free again soon.
+fn is_held(err: &io::Error) -> bool {
+    cfg!(windows) && matches!(err.raw_os_error(), Some(32 | 33))
 }
 
 /// How the old content was kept, and where.
@@ -319,5 +329,80 @@ pub(crate) fn sweep_temp_files(path: &Path) {
         if digits(pid) && digits(number) && pid != own_pid {
             let _ = fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+#[cfg(windows)]
+mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use super::*;
+
+    /// Lets others rename or delete the file, but not read it (`FILE_SHARE_DELETE`).
+    const SHARE_DELETE: u32 = 4;
+
+    /// A folder that is removed with the test, also when that fails.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("mygearpanel-data-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn file(&self) -> PathBuf {
+            self.0.join("app.ini")
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// It may be whole: who holds it lets go of it soon.
+    #[test]
+    fn file_that_another_program_holds_is_not_replaced() {
+        let dir = TempDir::new("held");
+        let path = dir.file();
+        fs::write(&path, "old").unwrap();
+        let mut options = File::options();
+        let held = options.read(true).share_mode(SHARE_DELETE).open(&path);
+        let held = held.unwrap();
+        let mut loaded = DataFile::read(&path);
+        assert_eq!(loaded.problem, Some(FileProblem::Unreadable));
+
+        assert!(loaded.file.write("new").is_err());
+
+        drop(held);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        loaded.file.write("new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        let bad = with_suffix(&path, ".bad");
+        assert_eq!(fs::read_to_string(bad).unwrap(), "old");
+    }
+
+    /// A lock lets others open the file, so the copy is begun.
+    #[test]
+    fn copy_of_a_locked_file_leaves_nothing_behind() {
+        let dir = TempDir::new("locked");
+        let path = dir.file();
+        fs::write(&path, "old").unwrap();
+        let locked = File::options().read(true).write(true).open(&path).unwrap();
+        locked.lock().unwrap();
+        let mut loaded = DataFile::read(&path);
+        assert_eq!(loaded.problem, Some(FileProblem::Unreadable));
+
+        let error = loaded.file.write("new").unwrap_err();
+
+        assert_eq!(error.raw_os_error(), Some(33));
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+        drop(locked);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
     }
 }

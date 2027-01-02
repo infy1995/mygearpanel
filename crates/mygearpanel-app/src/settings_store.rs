@@ -64,8 +64,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use mygearpanel_core::{
-    Brightness, Connection, DebounceLevel, DeviceKind, Dpi, Equalizer, PollingRate, Setting,
-    SettingKind, SleepTime,
+    Brightness, Connection, DebounceLevel, DeviceKind, Dpi, Equalizer, Lighting, PollingRate,
+    Setting, SettingKind, SleepTime,
 };
 
 use crate::data_file::{DataFile, FileProblem, Loaded, app_data_file, sweep_temp_files};
@@ -124,6 +124,12 @@ impl DeviceKey {
     #[must_use]
     pub fn as_u32(self) -> u32 {
         (u32::from(self.vendor_id) << 16) | u32::from(self.product_id)
+    }
+
+    /// Returns the USB vendor id.
+    #[must_use]
+    pub const fn vendor_id(self) -> u16 {
+        self.vendor_id
     }
 
     /// Returns the name of a file about this device, which is of `kind`, without its
@@ -252,6 +258,17 @@ impl SettingsStore {
         self.entries
             .get(&entry_key(device, kind, connection))
             .copied()
+    }
+
+    /// Returns the light saved for each keyboard that has one.
+    pub fn saved_lights(&self) -> impl Iterator<Item = (DeviceKey, Lighting)> {
+        self.entries.iter().filter_map(|(key, setting)| {
+            let Setting::Lighting(light) = setting else {
+                return None;
+            };
+            let (device, _) = key.split_once('.')?;
+            Some((device.parse().ok()?, *light))
+        })
     }
 
     /// Tells whether a setting of `device` is saved, also one whose value this version does

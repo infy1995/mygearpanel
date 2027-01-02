@@ -526,6 +526,14 @@ pub(crate) const EN: Strings = Strings {
     controlled_by: "Controlled by",
     controlled_by_keyboard: "The keyboard",
     controlled_by_app: "MyGearPanel",
+    settings_source: "Settings source",
+    keyboard_memory: "Keyboard memory",
+    first_control: "MyGearPanel now controls the lighting and keys. The keyboard's own profiles \
+                    and macros are still in its memory.",
+    first_control_lights: "MyGearPanel now controls the lighting. The keyboard's own colors are \
+                           still in its memory.",
+    use_keyboard_memory: "Use the keyboard's memory",
+    keep_control: "OK",
     controlled_by_hint: "Colors, the G keys and the wheel work only while MyGearPanel controls the \
                          keyboard. The profiles and macros stored in the keyboard stop until you \
                          switch back. MyGearPanel then receives every key press; it does not send \

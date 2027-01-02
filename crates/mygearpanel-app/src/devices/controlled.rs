@@ -569,6 +569,11 @@ impl Controlled {
         self.is_locked
     }
 
+    /// Tells whether the keyboard is controlled now.
+    pub(super) const fn is_running(&self) -> bool {
+        self.session.is_some()
+    }
+
     /// Tells whether a macro is being recorded.
     const fn is_recording(&self) -> bool {
         matches!(
@@ -640,6 +645,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// and does what is due.
     pub(super) fn run_controls(&mut self) {
         self.hear_sound();
+        let mut has_changed = false;
         for index in 0..self.slots.len() {
             if self.slots[index].controlled.can.is_none() {
                 continue;
@@ -659,6 +665,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
                 (true, true) => self.serve_control(index),
             }
+            has_changed |= self.slots[index].controlled.session.is_some() != has_session;
+        }
+        if has_changed {
+            self.publish();
         }
         self.follow_listening();
         // What changed meanwhile, and whether the next change is waited for.
@@ -720,12 +730,33 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             && slot.controlled.can.is_some()
             && slot.connected
             && slot.device.is_some()
-            && self.source_of(slot.key) == Source::App
+            && self
+                .chosen_source(slot.key)
+                .in_use(self.is_vendor_app_running(index))
+                == Source::App
     }
 
-    /// Returns who controls the keyboard `key` now.
-    fn source_of(&self, key: DeviceKey) -> Source {
-        choices_of(&self.control_configs, key).source.in_use()
+    /// Returns who controls the keyboard `key`, as the user chose it.
+    fn chosen_source(&self, key: DeviceKey) -> Source {
+        let source = choices_of(&self.control_configs, key).source;
+        source.or_memory_if(self.are_choices_lost)
+    }
+
+    /// Tells whether the light saved for the keyboard in slot `index` is not for it now: the
+    /// control draws its own, and one for which the user never chose belongs to the application
+    /// of its vendor while that runs.
+    pub(super) fn is_saved_light_idle(&self, index: usize) -> bool {
+        let slot = &self.slots[index];
+        slot.controlled.can.is_some() && self.chosen_source(slot.key) != Source::Device
+    }
+
+    /// Tells whether a connected keyboard could be controlled for which the user never chose.
+    pub(super) fn has_never_chosen(&self) -> bool {
+        self.slots.iter().any(|slot| {
+            slot.connected
+                && slot.controlled.can.is_some()
+                && self.chosen_source(slot.key) == Source::Unchosen
+        })
     }
 
     /// Reapplies a saved static lighting color after the user switches a
@@ -745,7 +776,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return;
         }
         let key = slot.key;
-        if self.source_of(key) == Source::App {
+        // Without that choice the application of its vendor has it now.
+        if self.chosen_source(key) != Source::Device {
             return;
         }
         let Some(setting @ Setting::Lighting(Lighting::Static(_))) =
