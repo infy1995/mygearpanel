@@ -234,11 +234,10 @@ impl KeyEditor {
             self.is_choosing = self.has_missed;
             return chosen;
         }
-        if self.part != Some(picked) {
-            self.choose(false);
-            self.is_pressing = false;
-        }
-        self.part = Some(picked);
+        self.choose(false);
+        self.is_pressing = false;
+        // A second click drops the key.
+        self.part = (self.part != Some(picked)).then_some(picked);
         None
     }
 }
@@ -284,9 +283,6 @@ mod tests {
 
         editor.open(ActionKind::Keyboard);
         assert_eq!(editor.opened(), Some(ActionKind::Keyboard));
-        editor.pick(&LAYOUT, &click(137), code_of);
-        assert!(editor.is_pressing(), "the same key again changes nothing");
-        assert_eq!(editor.opened(), Some(ActionKind::Keyboard));
         editor.pick(&LAYOUT, &click(6), code_of);
 
         assert_eq!(editor.opened(), None);
@@ -308,13 +304,45 @@ mod tests {
             let mut editor = KeyEditor::default();
             editor.pick(&LAYOUT, &click(131), code_of);
             editor.pick_press(Some(2));
-            editor.pick(&LAYOUT, &click(131), code_of);
-            assert_eq!(editor.press(), Some(2), "it is the same key");
+            assert_eq!(editor.press(), Some(2));
 
             go(&mut editor);
 
             assert_eq!(editor.press(), None);
         }
+    }
+
+    #[test]
+    fn key_editor_drops_the_picked_key_with_a_second_click() {
+        let MapPick::Part(index) = click(137) else {
+            unreachable!();
+        };
+        let slipped = MapPick::Frame {
+            start: Some(index),
+            parts: vec![index, 0],
+        };
+        for second in [click(137), slipped] {
+            let mut editor = KeyEditor::default();
+            editor.pick(&LAYOUT, &click(137), code_of);
+            editor.show_pressing(true);
+            editor.open(ActionKind::Macro);
+            editor.pick_press(Some(2));
+
+            assert_eq!(editor.pick(&LAYOUT, &second, code_of), None);
+
+            let dropped = KeyEditor {
+                cursor: Some(index),
+                ..KeyEditor::default()
+            };
+            assert_eq!(editor, dropped);
+        }
+        // While a key to press is chosen it is one like any other.
+        let mut editor = KeyEditor::default();
+        editor.pick(&LAYOUT, &click(6), code_of);
+        editor.choose(true);
+        let chosen = editor.pick(&LAYOUT, &click(6), code_of);
+        assert_eq!(chosen, Some((PartId(6), 0x43)));
+        assert_eq!(editor.part(), Some(PartId(6)));
     }
 
     #[test]

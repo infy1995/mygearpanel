@@ -172,6 +172,26 @@ fn another_layer_begins_at_the_top_and_keeps_the_focus_on_its_choice() {
 }
 
 #[test]
+fn second_click_on_the_picked_key_drops_it_and_writes_nothing() {
+    for keyboard in keyboards() {
+        let mut app = app_on_keys(&keyboard, Language::English, LARGE_WINDOW);
+        let before = app.texts();
+        let preferences = app.model().preferences.clone();
+        app.effects();
+
+        pick(&mut app, PartId(4));
+        assert_ne!(app.texts(), before);
+        pick(&mut app, PartId(4));
+
+        assert_eq!(app.texts(), before);
+        let editor = &app.model().key_editor;
+        assert!(editor.part().is_none() && editor.cursor().is_some());
+        assert_eq!(app.effects(), []);
+        assert_eq!(app.model().preferences, preferences);
+    }
+}
+
+#[test]
 fn choices_for_the_same_key_keep_the_offset() {
     let (mut app, _) = app_with_macro();
     app.program.resize(WINDOW_MIN_SIZE, &mut app.canvas);
