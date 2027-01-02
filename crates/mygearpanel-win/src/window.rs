@@ -803,7 +803,7 @@ struct WindowState<Model, Msg> {
     /// Tells whether a key with a virtual-key code is down: [`is_key_down`], but in a test.
     is_key_down: fn(u16) -> bool,
     /// Sends keys to Windows: [`send_input`], but in a test.
-    send_input: fn(&[UserInput]) -> Result<(), Error>,
+    send_input: fn(&[UserInput]) -> usize,
     /// While the page takes every key ([`Element::on_raw_key`]): the clock for them.
     raw_keys: Option<MessageClock>,
     /// Since another program asked what the window shows.
@@ -1002,7 +1002,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                     let tap =
                         [UserInput::KeyDown, UserInput::KeyUp].map(|half| half(CODE_OF_NO_KEY));
                     // Without it Start may open, which harms nothing.
-                    let _ = (self.send_input)(&tap);
+                    (self.send_input)(&tap);
                 }
                 let was_taken = self.keys.is_taken(stroke.key());
                 if takes && !was_taken && is_alt_f4(msg, wparam) {
@@ -2296,7 +2296,7 @@ mod tests {
         state.is_key_down = |code| DOWN.with_borrow(|down| down.contains(&code));
         state.send_input = |inputs| {
             SENT.with_borrow_mut(|sent| sent.extend(inputs));
-            Ok(())
+            inputs.len()
         };
         (state, told)
     }
@@ -3983,11 +3983,11 @@ mod tests {
             let mut state = state.borrow_mut();
             let state = &mut *state;
             let (_, told) = take_keys(hwnd, state);
-            let fails: fn(&[UserInput]) -> Result<(), Error> = |inputs| {
+            let fails: fn(&[UserInput]) -> usize = |inputs| {
                 SENT.with_borrow_mut(|sent| sent.extend(inputs));
-                Err(windows::core::Error::empty().into())
+                0
             };
-            // An error changes nothing for the page.
+            // A refusal changes nothing for the page.
             for send_input in [state.send_input, fails] {
                 state.send_input = send_input;
                 for (code, scan, place) in [(VK_LWIN, 0x15B, 0x5B), (VK_RWIN, 0x15C, 0x5C)] {

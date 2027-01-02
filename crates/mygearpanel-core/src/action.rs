@@ -109,6 +109,23 @@ impl MediaKey {
     ];
 }
 
+/// A button of a mouse, which stays down until it is let go.
+///
+/// Left is the one on the left, also where the user swapped the two in Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointerButton {
+    /// The left button.
+    Left,
+    /// The right button.
+    Right,
+    /// The middle button.
+    Middle,
+    /// The button that goes back.
+    Back,
+    /// The button that goes forward.
+    Forward,
+}
+
 /// What a key does as if it were a mouse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MouseAction {
