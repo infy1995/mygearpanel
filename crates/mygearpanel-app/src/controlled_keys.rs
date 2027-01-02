@@ -116,14 +116,19 @@ impl ControlledKeys<'_> {
     /// Returns what is told of the picked `part`.
     fn picked(&self, part: &KeyboardPart) -> PickedKey {
         let names = vec![full_name(self.layout, part, self.strings)];
-        // Fn can be picked to read why it cannot be changed.
-        if part.kind == PartKind::Fixed {
+        // Fn and the roller can be picked to read why they cannot be changed.
+        let why = match part.kind {
+            PartKind::Fixed => Some(self.strings.key_is_fixed),
+            PartKind::Roller => Some(self.strings.roller_is_fixed),
+            PartKind::Key | PartKind::Light | PartKind::Edge => None,
+        };
+        if let Some(why) = why {
             return PickedKey {
                 names,
                 work: String::new(),
                 sign: None,
                 is_pressing: None,
-                rows: vec![KeyRow::Note(self.strings.key_is_fixed)],
+                rows: vec![KeyRow::Note(why)],
             };
         }
         let is_wheel = self.is_wheel(part.id);
@@ -504,6 +509,15 @@ mod tests {
         let picked = picked_of(&ControlConfig::default(), FN, None);
 
         let note = Language::English.strings().key_is_fixed;
+        assert_eq!(picked.rows, [KeyRow::Note(note)]);
+    }
+
+    #[test]
+    fn view_of_the_volume_roller_only_says_that_it_cannot_be_changed() {
+        let picked = picked_of(&ControlConfig::default(), PartId(103), None);
+
+        let note = Language::English.strings().roller_is_fixed;
+        assert_eq!(picked.names, ["Volume roller"]);
         assert_eq!(picked.rows, [KeyRow::Note(note)]);
     }
 

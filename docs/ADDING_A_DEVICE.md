@@ -242,9 +242,11 @@ A keyboard gets the drawing on its page from a `KeyboardLayout` in `layout.rs`,
 returned by `Device::keyboard_layout`:
 
 - Take the common keys from `FullSizeKeys` in `mygearpanel-core` and add what is
-  different: the row of the space bar, extra keys and lights. A roller or another
-  part without a light goes into `scenery`, a small screen into `screen`. A label too
-  long for a key of its width gets shorter forms (`KeyboardPart::shorter`); a test in
+  different: the row of the space bar, extra keys and lights. A roller (`PartKind::Roller`, that for
+  the volume) or a key without a light goes into `unlit` with `KeyboardPart::unlit`,
+  under a number that no other part or light has: it is a part of the tab "Keys" and
+  of its test, and the drawings of lights show its outline only. A small screen goes into
+  `screen`. A label too long for a key of its width gets shorter forms (`KeyboardPart::shorter`); a test in
   `crates/mygearpanel-win/src/text.rs` says what each key shows at which width.
 - Take the places as plain facts from photos or the manual of the maker, never
   from the table of another project. Write their sources and what was not

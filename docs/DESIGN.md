@@ -139,7 +139,8 @@ the mouse.
   the devices, popups and the badge on the taskbar. `radii.drawing`: the body of a
   drawing. `radii.small`: values inside a trough, keys and other small parts. A tab
   is round with `radii.large` at the top and straight down to the panel.
-  `radii.full`: round ends (progress bars, switches, tracks).
+  `radii.full`: round ends (progress bars, switches, tracks, the volume roller of a
+  drawing).
 - Buttons, choices, fields and swatches are `control_height` high, with
   `control_padding` left and right of their text. Tabs are `tab_height`
   high with `tab_padding`, `tab_gap` apart. So the text of the first tab stands over the
@@ -437,6 +438,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   letter key is 100) beyond the keys, on a keyboard with lights on its edge 20
   beyond those. Units, not DIPs, so a drawing has one proportion at every width.
   The focus ring of a light on the edge is drawn closer to it, to stay on the body.
+- **The volume roller** of a keyboard has round ends and is else like a key: face,
+  outlines and dot; it is picked by that shape, and the drawings of lights show it
+  as a quiet outline of the same shape. Its sign (the speaker) is left out where it
+  does not fit whole; it is never shrunk or cut (`MapPart::round_ends`).
 - **Labels** on the keys of a drawing are at least `label_min_size`. A word of more
   than three letters that has a shorter word stands only with 3 free at each side of
   its key; the short forms and every other label need 1. Where the

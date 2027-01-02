@@ -459,6 +459,13 @@ mod tests {
     }
 
     #[test]
+    fn selection_of_any_group_holds_no_volume_roller() {
+        let mut groups = PartGroup::ALL.iter();
+
+        assert!(groups.all(|group| !group.parts(&LAYOUT).contains(&PartId(103))));
+    }
+
+    #[test]
     fn selection_click_picks_and_drops_a_part() {
         let mut selection = Selection::default();
         let a = MapPick::Part(index_of(4));

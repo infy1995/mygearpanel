@@ -313,8 +313,6 @@ pub struct Strings {
     pub wheel_jumps_back: &'static str,
     /// What the test says about the wheel, and what not.
     pub key_test_wheel_help: &'static str,
-    /// The roller for the volume is no part of the test.
-    pub key_test_no_roller: &'static str,
     /// How to test, and what counts.
     pub key_test_help: &'static str,
     /// The same for a keyboard with a filter for double presses: what may help.
@@ -1173,6 +1171,8 @@ pub struct Strings {
     pub key_cannot_be_chosen: &'static str,
     /// Why Fn has no other work.
     pub key_is_fixed: &'static str,
+    /// The same for the roller of the volume.
+    pub roller_is_fixed: &'static str,
     /// What a key does that was not changed: "as usual".
     pub key_as_usual: &'static str,
     /// Choice that gives a key its usual work back: "Default".
@@ -1814,6 +1814,8 @@ pub struct Strings {
     pub part_play: &'static str,
     /// The button for the next track on the drawing: "Next".
     pub part_next: &'static str,
+    /// The roller for the volume: "Volume roller".
+    pub part_volume_roller: &'static str,
     /// Hint of the button that says how many keys are selected ("Selected: 4 ✕") and drops
     /// them: "Deselect".
     pub deselect: &'static str,

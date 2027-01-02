@@ -212,6 +212,14 @@ impl MapPart {
         self
     }
 
+    /// Returns the part with round ends, e.g. a roller seen from above. Its icon is left out
+    /// where it does not fit whole.
+    #[must_use]
+    pub const fn round_ends(mut self) -> Self {
+        self.shape = Shape::RoundEnds;
+        self
+    }
+
     /// Returns the part showing `icon` in place of its label. It replaces a
     /// sign set before ([`MapPart::sign`]); `None` brings the label back.
     #[must_use]
@@ -294,14 +302,14 @@ impl MapPart {
     const fn radius(&self, theme: &Theme) -> f32 {
         match self.shape {
             Shape::Key | Shape::Strip => theme.radii.small,
-            Shape::Round | Shape::Ring(_) => theme.radii.full,
+            Shape::Round | Shape::RoundEnds | Shape::Ring(_) => theme.radii.full,
         }
     }
 
     const fn spot(&self) -> Spot {
         Spot {
             rect: self.rect,
-            is_round: matches!(self.shape, Shape::Round),
+            shape: self.shape,
         }
     }
 
@@ -320,6 +328,8 @@ enum Shape {
     /// Only a light.
     Strip,
     Round,
+    /// See [`MapPart::round_ends`].
+    RoundEnds,
     /// A light round a hole, this thick.
     Ring(f32),
 }
@@ -328,14 +338,23 @@ enum Shape {
 #[derive(Debug, Clone, Copy)]
 struct Spot {
     rect: Rect,
-    is_round: bool,
+    shape: Shape,
 }
 
 impl Spot {
     fn contains(&self, point: Point) -> bool {
         let center = self.rect.center();
-        let distance = (point.x - center.x).hypot(point.y - center.y);
-        self.rect.contains(point) && (!self.is_round || distance <= self.rect.width / 2.0)
+        // A circle, or a line from one round end to the other, with what is near it.
+        let (radius, reach) = match self.shape {
+            Shape::Round => (self.rect.width / 2.0, 0.0),
+            Shape::RoundEnds => {
+                let radius = self.rect.height / 2.0;
+                (radius, self.rect.width / 2.0 - radius)
+            }
+            Shape::Key | Shape::Strip | Shape::Ring(_) => return self.rect.contains(point),
+        };
+        let across = ((point.x - center.x).abs() - reach).max(0.0);
+        self.rect.contains(point) && across.hypot(point.y - center.y) <= radius
     }
 }
 
@@ -439,7 +458,7 @@ pub struct PartMap {
     /// How far the body reaches beyond the parts on every side; 0 without a body.
     margin: f32,
     parts: Vec<MapPart>,
-    scenery: Vec<Rect>,
+    scenery: Vec<MapPart>,
     screen: Option<MapPart>,
     /// See [`PartMap::glyph`].
     glyph: Option<Glyph>,
@@ -565,7 +584,9 @@ impl PartMap {
         self.parts
             .iter_mut()
             .for_each(|part| inside(&mut part.rect));
-        self.scenery.iter_mut().for_each(inside);
+        self.scenery
+            .iter_mut()
+            .for_each(|shape| inside(&mut shape.rect));
         if let Some(screen) = &mut self.screen {
             inside(&mut screen.rect);
         }
@@ -619,13 +640,13 @@ impl PartMap {
         self
     }
 
-    /// Returns the map with quiet shapes at `scenery`, in the unit of the map:
-    /// they help to find the parts and cannot be picked.
+    /// Returns the map with quiet outlines of `scenery`, in the unit of the map: they help
+    /// to find the parts and cannot be picked. Only their places and shapes count.
     #[must_use]
-    pub fn scenery(mut self, mut scenery: Vec<Rect>) -> Self {
+    pub fn scenery(mut self, mut scenery: Vec<MapPart>) -> Self {
         for shape in &mut scenery {
-            shape.x += self.margin;
-            shape.y += self.margin;
+            shape.rect.x += self.margin;
+            shape.rect.y += self.margin;
         }
         self.scenery = scenery;
         self
@@ -970,6 +991,9 @@ impl PartMap {
         if part.marked {
             let (right, top) = if part.shape == Shape::Round {
                 (rect.center().x + DOT / 2.0, rect.y + 2.0 * GAP)
+            } else if part.shape == Shape::RoundEnds {
+                // Where the round end begins, or the dot would lie beside the part.
+                (rect.right() - rect.height / 2.0, rect.y + 2.0 * GAP)
             } else {
                 (rect.right() - 2.0 * GAP, rect.y + 2.0 * GAP)
             };
@@ -989,7 +1013,8 @@ impl PartMap {
     ) {
         for shape in &self.scenery {
             let stroke = Stroke::solid(theme.colors.line, theme.metrics.border_width);
-            canvas.stroke_rect(place(*shape).inset(GAP, GAP), theme.radii.small, stroke);
+            let face = place(shape.rect).inset(GAP, GAP);
+            canvas.stroke_rect(face, shape.radius(theme), stroke);
         }
         if let Some(screen) = &self.screen {
             let (face, radius) = (place(screen.rect).inset(GAP, GAP), theme.radii.small);
@@ -1140,7 +1165,11 @@ impl MapPart {
             self.stand_in
         };
         if let Some(icon) = icon {
-            let size = (theme.metrics.icon_size * scale.sign).min(rect.height * ICON_PART);
+            let usual = theme.metrics.icon_size * scale.sign;
+            if self.shape == Shape::RoundEnds && usual > rect.height {
+                return;
+            }
+            let size = usual.min(rect.height * ICON_PART);
             canvas.icon(icon, rect, size, color);
         }
     }
@@ -1362,7 +1391,7 @@ impl Draw for PartMap {
             let face = face(cell(index)).inset(-LIFT, -LIFT);
             let edge = face.inset(-LIFT_EDGE, -LIFT_EDGE);
             let radius = match part.shape {
-                Shape::Round => theme.radii.full,
+                Shape::Round | Shape::RoundEnds => theme.radii.full,
                 _ => theme.radii.medium,
             };
             canvas.fill_rect(edge, radius, Fill::Solid(theme.colors.drawing_ground));
@@ -1611,7 +1640,7 @@ mod tests {
     #[test]
     fn part_map_draws_scenery_that_cannot_be_picked() {
         let shape = Rect::new(2.0, 1.0, 2.0, 1.0);
-        let map = map().scenery(vec![shape]).on_pick(Some);
+        let map = map().scenery(vec![MapPart::new(shape, "")]).on_pick(Some);
         let id = map.clickable_ids()[0];
         let place = (3.0, 1.5);
 
@@ -1621,6 +1650,52 @@ mod tests {
         assert!(calls.any(|call| matches!(
             call,
             DrawCall::StrokeRect { rect, .. } if rect.x > 200.0 && rect.y > 100.0
+        )));
+    }
+
+    /// A part with round ends and an icon, twice as wide as high.
+    fn roller() -> MapPart {
+        MapPart::new(Rect::new(0.0, 0.0, 2.0, 1.0), "Roller")
+            .icon(Some(Glyph::VOLUME))
+            .round_ends()
+    }
+
+    #[test]
+    fn picked_by_click_on_a_part_with_round_ends_follows_its_shape() {
+        let spots = [roller().spot()];
+        let click = |x, y| picked_by(area((x, y), (x, y)), SIZE, &spots);
+
+        assert_eq!(click(1.0, 0.05), Some(MapPick::Part(0)));
+        assert_eq!(click(0.05, 0.5), Some(MapPick::Part(0)));
+        assert_eq!(click(0.05, 0.05), None);
+        assert_eq!(click(1.95, 0.95), None);
+    }
+
+    #[test]
+    fn part_map_leaves_out_the_icon_of_a_round_ended_part_that_does_not_fit_whole() {
+        let icons = |width: f32| {
+            let map = PartMap::new(SIZE, vec![roller()]);
+            let (_, canvas) = render::<()>(map, Size::new(width, width / 2.0), None);
+            let calls = canvas.calls().iter();
+            calls
+                .filter(|call| matches!(call, DrawCall::Icon { .. }))
+                .count()
+        };
+
+        // The part is a quarter of the width high, and the icon 16.
+        assert_eq!((icons(60.0), icons(80.0)), (0, 1));
+    }
+
+    #[test]
+    fn part_map_draws_scenery_with_the_shape_of_each() {
+        let map = map().scenery(vec![roller()]);
+        let (_, canvas) = render::<()>(map, Size::new(400.0, 200.0), None);
+        let full = Theme::dark().radii.full;
+        let mut calls = canvas.calls().iter();
+
+        assert!(calls.any(|call| matches!(
+            call,
+            DrawCall::StrokeRect { radius, .. } if (radius - full).abs() < 0.01
         )));
     }
 

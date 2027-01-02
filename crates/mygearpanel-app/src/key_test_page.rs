@@ -150,8 +150,6 @@ fn help(model: &Model, view: &DeviceView, layout: &'static KeyboardLayout) -> St
         (!names.is_empty()).then(|| text(&listed(names, MOST_NAMES_IN_HELP, strings.more_keys)))
     };
     let has_wheel = layout.has_wheel && sources.values().any(|&source| source == Source::Driver);
-    // Only the volume roller and the keys beside it are drawn without being keys.
-    let has_roller = !layout.scenery.is_empty();
     let has_debounce = view.capabilities.debounce_levels.is_some();
     let lines = [
         with(None, strings.keys_cannot_be_tested),
@@ -159,7 +157,6 @@ fn help(model: &Model, view: &DeviceView, layout: &'static KeyboardLayout) -> St
         with(Some(Source::Uncontrolled), strings.keys_need_control),
         with(Some(Source::Driver), strings.keys_by_signal),
         has_wheel.then(|| strings.key_test_wheel_help.to_owned()),
-        has_roller.then(|| strings.key_test_no_roller.to_owned()),
         Some(strings.key_test_help.to_owned()),
         has_debounce.then(|| strings.key_test_debounce_help.to_owned()),
     ];

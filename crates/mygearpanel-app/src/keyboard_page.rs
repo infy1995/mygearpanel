@@ -403,8 +403,14 @@ pub(crate) fn lights_map(
             .light(frame.map(|frame| ui_color(frame.color(part.id))))
             .selected(picked.contains(&part.id))
     });
-    let map = keyboard_map(layout, parts.collect());
+    let map = keyboard_map(layout, parts.collect()).scenery(unlit_outlines(layout, strings));
     map.told_colors(move |color| color_name(RgbColor::new(color.r, color.g, color.b), strings))
+}
+
+/// Returns the outlines of the parts without a light, for a drawing of the lights.
+pub(crate) fn unlit_outlines(layout: &KeyboardLayout, strings: &Strings) -> Vec<MapPart> {
+    let parts = layout.unlit.iter();
+    parts.map(|part| face_of(part, strings)).collect()
 }
 
 pub(crate) const fn ui_color(color: RgbColor) -> Color {
@@ -419,8 +425,7 @@ pub(crate) fn keyboard_map(layout: &KeyboardLayout, parts: Vec<MapPart>) -> Part
         KEYS_BODY_MARGIN
     };
     let (width, height) = layout.size;
-    let map = PartMap::new(Size::new(f32::from(width), f32::from(height)), parts)
-        .scenery(layout.scenery.iter().copied().map(map_rect).collect());
+    let map = PartMap::new(Size::new(f32::from(width), f32::from(height)), parts);
     match layout.screen {
         Some(screen) => map.screen(map_rect(screen), SCREEN),
         None => map,
@@ -505,10 +510,10 @@ fn face_of(part: &KeyboardPart, strings: &Strings) -> MapPart {
         return MapPart::ring(rect, rect.width * RING_PART);
     }
     let shown = MapPart::new(rect, part_label(part.label, strings)).icon(part_glyph(name));
-    if name == PartName::Wheel {
-        shown.round()
-    } else {
-        shown
+    match name {
+        PartName::Wheel => shown.round(),
+        PartName::VolumeRoller => shown.round_ends(),
+        _ => shown,
     }
 }
 
@@ -526,6 +531,7 @@ const fn part_glyph(name: PartName) -> Option<Glyph> {
         PartName::Previous => Some(Glyph::PREVIOUS),
         PartName::Play => Some(Glyph::PLAY),
         PartName::Next => Some(Glyph::NEXT),
+        PartName::VolumeRoller => Some(Glyph::VOLUME),
         PartName::WheelRing | PartName::Logo => None,
     }
 }
@@ -548,6 +554,7 @@ pub(crate) const fn part_label(label: PartLabel, strings: &Strings) -> &'static 
             PartName::Previous => strings.part_previous,
             PartName::Play => strings.part_play,
             PartName::Next => strings.part_next,
+            PartName::VolumeRoller => strings.part_volume_roller,
         },
     }
 }
@@ -1419,10 +1426,19 @@ fn metric_label(metric: OledMetric, strings: &Strings) -> &'static str {
 mod tests {
     use mygearpanel_devices::{ALU104_LAYOUT, APEX_PRO_LAYOUT, K100_LAYOUT};
     use mygearpanel_i18n::Language;
+    use mygearpanel_ui::canvas::DrawCall;
     use mygearpanel_ui::element::Interaction;
     use mygearpanel_ui::{RecordingCanvas, Rect, Theme};
 
     use super::*;
+
+    fn margin_of(layout: &KeyboardLayout) -> f32 {
+        if has_edge_lights(layout) {
+            EDGE_LIGHTS_BODY_MARGIN
+        } else {
+            KEYS_BODY_MARGIN
+        }
+    }
 
     #[test]
     fn seen_brightness_is_more_than_the_power_but_at_the_ends() {
@@ -1441,6 +1457,42 @@ mod tests {
         ] {
             assert_eq!(part_glyph(name), Some(glyph));
             assert_eq!(part_label(PartLabel::Named(name), strings), label);
+        }
+    }
+
+    #[test]
+    fn lights_drawing_outlines_the_parts_without_a_light_and_has_none_of_them() {
+        let strings = Language::English.strings();
+        let theme = Theme::dark();
+        for layout in [&K100_LAYOUT, &APEX_PRO_LAYOUT] {
+            let map = lights_map(layout, None, &BTreeSet::new(), strings);
+            let mut canvas = RecordingCanvas::new();
+            assert_eq!(
+                map.labels(1000.0, &mut canvas, &theme).len(),
+                layout.parts().count()
+            );
+            let unit = 1000.0 / (f32::from(layout.size.0) + 2.0 * margin_of(layout));
+            let mut element = Element::<()>::from(map);
+            element.layout(Rect::new(0.0, 0.0, 1000.0, 400.0), &mut canvas, &theme);
+
+            element.paint(&mut canvas, &theme, &Interaction::default());
+
+            for part in layout.unlit {
+                let left = (f32::from(part.place.x) + margin_of(layout)) * unit;
+                let radius_of_part = if part.kind == PartKind::Roller {
+                    theme.radii.full
+                } else {
+                    theme.radii.small
+                };
+                let is_outline = |call: &DrawCall| {
+                    matches!(
+                        call,
+                        DrawCall::StrokeRect { rect, radius, .. }
+                            if (rect.x - left - 1.0).abs() < 0.01 && (radius - radius_of_part).abs() < 0.01
+                    )
+                };
+                assert!(canvas.calls().iter().any(is_outline), "{:?}", part.id);
+            }
         }
     }
 

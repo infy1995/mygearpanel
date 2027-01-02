@@ -145,7 +145,6 @@ pub(crate) const EN: Strings = Strings {
     wheel_jumps,
     wheel_jumps_back: "jumps back",
     key_test_wheel_help: "“Wheel jumps back”: you turn one way, but it signals both.",
-    key_test_no_roller: "The volume roller is not tested.",
     key_test_help: "Press calmly, one key at a time. Test a single double press again: fast \
                     tapping can cause it. Keys of another keyboard count too.\nThe Windows key may \
                     open Start; while it is locked, the test does not see it. Volume keys still \
@@ -553,6 +552,7 @@ pub(crate) const EN: Strings = Strings {
     choose_key_hint: "Now click the key that should be pressed.",
     key_cannot_be_chosen: "This key cannot be chosen. Click another one.",
     key_is_fixed: "Fn works inside the keyboard and cannot be changed.",
+    roller_is_fixed: "The volume roller always changes the volume.",
     key_as_usual: "as usual",
     key_default: "Default",
     key_or_shortcut: "Key",
@@ -876,6 +876,7 @@ pub(crate) const EN: Strings = Strings {
     part_previous: "Prev",
     part_play: "Play",
     part_next: "Next",
+    part_volume_roller: "Volume roller",
     deselect: "Deselect",
     deselect_count,
     undo: "Undo",

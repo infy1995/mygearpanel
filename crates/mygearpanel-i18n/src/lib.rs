@@ -433,7 +433,6 @@ mod tests {
                 strings.wheel_how,
                 strings.wheel_jumps_back,
                 strings.key_test_wheel_help,
-                strings.key_test_no_roller,
                 strings.key_test_help,
                 strings.key_test_debounce_help,
             ]

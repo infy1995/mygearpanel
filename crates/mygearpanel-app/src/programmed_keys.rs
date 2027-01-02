@@ -228,6 +228,9 @@ impl ProgrammedKeys<'_> {
         if part.kind == PartKind::Fixed {
             return picked(String::new(), vec![KeyRow::Note(strings.key_is_fixed)]);
         }
+        if part.kind == PartKind::Roller {
+            return picked(String::new(), vec![KeyRow::Note(strings.roller_is_fixed)]);
+        }
         if self.spec.fixed.contains(&(layer, part.id)) {
             return picked(String::new(), vec![KeyRow::Note(strings.cannot_be_changed)]);
         }

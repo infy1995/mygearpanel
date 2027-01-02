@@ -174,7 +174,8 @@ mod tests {
             for language in Language::ALL {
                 let strings = language.strings();
                 // A light on the edge has no name.
-                for part in layout.parts().filter(|part| part.kind != PartKind::Edge) {
+                let parts = layout.parts().chain(layout.unlit);
+                for part in parts.filter(|part| part.kind != PartKind::Edge) {
                     let name = full_name(layout, part, strings);
                     // A character that a key types, such as "[", is its name.
                     let is_sign = name.chars().any(|c| !c.is_ascii() && !c.is_alphabetic());

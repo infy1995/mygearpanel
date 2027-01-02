@@ -148,7 +148,6 @@ pub(crate) const PL: Strings = Strings {
     wheel_jumps,
     wheel_jumps_back: "cofa się",
     key_test_wheel_help: "„Pokrętło cofa się”: kręcisz w jedną stronę, a sygnał idzie w obie.",
-    key_test_no_roller: "Rolki głośności test nie obejmuje.",
     key_test_help: "Naciskaj spokojnie, po jednym klawiszu. Jedno podwójne naciśnięcie sprawdź \
                     jeszcze raz: mogło wyjść z szybkiego stukania. Klawisze innej klawiatury też \
                     się liczą.\nKlawisz Windows może otworzyć Start; zablokowanego test nie widzi. \
@@ -562,6 +561,7 @@ pub(crate) const PL: Strings = Strings {
     choose_key_hint: "Teraz kliknij na rysunku klawisz, który ma być wciskany.",
     key_cannot_be_chosen: "Tego klawisza nie można wybrać. Kliknij inny.",
     key_is_fixed: "Klawisz Fn działa wewnątrz klawiatury i nie można go zmienić.",
+    roller_is_fixed: "Rolka zawsze zmienia głośność.",
     key_as_usual: "działa jak zwykle",
     key_default: "Domyślnie",
     key_or_shortcut: "Klawisz",
@@ -887,6 +887,7 @@ pub(crate) const PL: Strings = Strings {
     part_previous: "Wstecz",
     part_play: "Graj",
     part_next: "Dalej",
+    part_volume_roller: "Rolka głośności",
     deselect: "Odznacz",
     deselect_count,
     undo: "Cofnij",

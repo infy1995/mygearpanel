@@ -26,7 +26,7 @@ use mygearpanel_ui::{
 
 use crate::app::{Msg, page};
 use crate::color_picker;
-use crate::keyboard_page::{keyboard_map, map_part};
+use crate::keyboard_page::{keyboard_map, map_part, unlit_outlines};
 use crate::mouse_page;
 use crate::sample::sample_dpi;
 use crate::setting_rows::{named_row, warning};
@@ -492,7 +492,7 @@ fn rainbow_keyboard(strings: &Strings) -> PartMap {
         let light = Hsv::new(u16::try_from(hue).unwrap_or(0), 85, 95).color();
         map_part(layout, part, strings).light(Some(light))
     });
-    keyboard_map(layout, keys.collect())
+    keyboard_map(layout, keys.collect()).scenery(unlit_outlines(layout, strings))
 }
 
 /// Returns several devices at once: a keyboard, and beside it two other devices of which
@@ -1104,7 +1104,7 @@ fn part_maps() -> Element<Msg> {
         ]
     };
     let size = Size::new(1000.0, 120.0);
-    let scenery = || vec![Rect::new(800.0, 90.0, 180.0, 30.0)];
+    let scenery = || vec![MapPart::new(Rect::new(800.0, 90.0, 180.0, 30.0), "")];
     equal_row(vec![
         PartMap::new(size, parts())
             .scenery(scenery())

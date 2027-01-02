@@ -473,8 +473,16 @@ fn g_keys_are_dimmed_only_while_the_keyboard_controls_itself() {
 
         app.click(strings.end_key_test);
         assert_eq!(app.shows(reason), !is_controlled);
+        // The roller alone: the test does not put its two keys together yet.
         let texts = app.texts();
-        assert!(!texts.iter().any(|text| text.contains("Cannot be tested")));
+        let mut untested = texts
+            .iter()
+            .filter(|text| text.contains("Cannot be tested"));
+        assert_eq!(
+            untested.next().map(String::as_str),
+            Some("Cannot be tested: Volume roller.")
+        );
+        assert_eq!(untested.next(), None);
     }
 }
 
