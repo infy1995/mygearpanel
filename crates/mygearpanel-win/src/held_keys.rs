@@ -98,6 +98,11 @@ impl KeyStroke {
         self.key
     }
 
+    /// Tells whether it is a press of a Windows key, also one repeated while it is held.
+    pub fn is_windows_press(self) -> bool {
+        self.is_down && matches!(self.key, LEFT_WINDOWS | RIGHT_WINDOWS)
+    }
+
     /// Tells whether it is a press on the number pad that does what the key does without Num
     /// Lock although that is on: Shift is held with it.
     fn is_pad_with_hidden_shift(self) -> bool {

@@ -75,7 +75,7 @@ use crate::taskbar::{
 use crate::taskbar_watch::{Settling, TaskbarWatch, WM_APP_TASKBAR_CHANGED};
 use crate::told::{self, Changes, Told, WM_APP_ACT, WM_APP_TELL, WM_APP_TOLD};
 use crate::tray::{Tray, TrayAction, WM_APP_TRAY};
-use crate::user_input::is_num_lock_on;
+use crate::user_input::{UserInput, is_num_lock_on, send_input};
 
 /// Class name of the app's window; a second instance finds the first one's
 /// window by it.
@@ -132,6 +132,13 @@ const PICTURE_TIMER: usize = 10;
 const HINT_TIMER: usize = 12;
 /// The timer that paints the window again after a paint that failed.
 const REPAINT_TIMER: usize = 13;
+
+/// The virtual-key code of a key that no keyboard has. Start opens as a Windows key comes up with
+/// no other key pressed meanwhile, so this one keeps it closed.
+// Source: Microsoft, "Virtual-Key Codes": unassigned. That it keeps Start closed is not documented
+// by Microsoft, but seen in our trial on Windows 11 (2027-01-02).
+const CODE_OF_NO_KEY: u16 = 0xE8;
+
 /// The timer that ends that a page takes every key. It runs only meanwhile and fires once.
 const RAW_KEYS_TIMER: usize = 14;
 /// Remembers a [`WM_APP_TOLD`] that came while the window was busy.
@@ -795,6 +802,8 @@ struct WindowState<Model, Msg> {
     keys: KeyReader,
     /// Tells whether a key with a virtual-key code is down: [`is_key_down`], but in a test.
     is_key_down: fn(u16) -> bool,
+    /// Sends keys to Windows: [`send_input`], but in a test.
+    send_input: fn(&[UserInput]) -> Result<(), Error>,
     /// While the page takes every key ([`Element::on_raw_key`]): the clock for them.
     raw_keys: Option<MessageClock>,
     /// Since another program asked what the window shows.
@@ -833,6 +842,7 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
             hint: None,
             keys: KeyReader::default(),
             is_key_down,
+            send_input,
             raw_keys: None,
             told: None,
         })
@@ -988,6 +998,12 @@ impl<Model, Msg: Clone> WindowState<Model, Msg> {
                 else {
                     return takes;
                 };
+                if takes && stroke.is_windows_press() {
+                    let tap =
+                        [UserInput::KeyDown, UserInput::KeyUp].map(|half| half(CODE_OF_NO_KEY));
+                    // Without it Start may open, which harms nothing.
+                    let _ = (self.send_input)(&tap);
+                }
                 let was_taken = self.keys.is_taken(stroke.key());
                 if takes && !was_taken && is_alt_f4(msg, wparam) {
                     return false;
@@ -2138,8 +2154,8 @@ mod tests {
         UIA_SelectionPatternId, UIA_WindowControlTypeId, UiaRect,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_F4, VK_F10, VK_HOME, VK_LSHIFT, VK_MENU,
-        VK_NUMLOCK, VK_RSHIFT, VK_SHIFT,
+        SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_F4, VK_F10, VK_HOME, VK_LSHIFT, VK_LWIN,
+        VK_MENU, VK_NUMLOCK, VK_RSHIFT, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowRect, PM_REMOVE, PeekMessageW, SHOW_WINDOW_CMD, SW_SHOWMINNOACTIVE,
@@ -2230,6 +2246,8 @@ mod tests {
     thread_local! {
         /// The virtual-key codes of the keys that are down for a test, see [`set_down`].
         static DOWN: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+        /// What a test would have sent to Windows.
+        static SENT: RefCell<Vec<UserInput>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Returns the state of a window that knows it has the keyboard focus, and
@@ -2276,6 +2294,10 @@ mod tests {
         let mut state = WindowState::new(program, receiver, hooks, shell_host, &config).unwrap();
         state.focused = true;
         state.is_key_down = |code| DOWN.with_borrow(|down| down.contains(&code));
+        state.send_input = |inputs| {
+            SENT.with_borrow_mut(|sent| sent.extend(inputs));
+            Ok(())
+        };
         (state, told)
     }
 
@@ -3947,6 +3969,99 @@ mod tests {
                 }
             }
             assert!(state.keys.is_empty());
+        });
+    }
+
+    const KEPT_CLOSED: [UserInput; 2] = [
+        UserInput::KeyDown(CODE_OF_NO_KEY),
+        UserInput::KeyUp(CODE_OF_NO_KEY),
+    ];
+
+    #[test]
+    fn windows_key_on_a_page_that_takes_every_key_keeps_start_closed() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let (_, told) = take_keys(hwnd, state);
+            let fails: fn(&[UserInput]) -> Result<(), Error> = |inputs| {
+                SENT.with_borrow_mut(|sent| sent.extend(inputs));
+                Err(windows::core::Error::empty().into())
+            };
+            // An error changes nothing for the page.
+            for send_input in [state.send_input, fails] {
+                state.send_input = send_input;
+                for (code, scan, place) in [(VK_LWIN, 0x15B, 0x5B), (VK_RWIN, 0x15C, 0x5C)] {
+                    set_down(&[code]);
+                    for is_repeat in [false, true] {
+                        assert!(!send_code(hwnd, state, (WM_KEYDOWN, code, scan), is_repeat));
+                        assert_eq!(SENT.take(), KEPT_CLOSED);
+                    }
+                    set_down(&[]);
+                    assert!(!send_code(hwnd, state, (WM_KEYUP, code, scan), true));
+                    assert_eq!(SENT.take(), []);
+
+                    let key = ScanCode::extended(place);
+                    let expected = [(key, RawKeyChange::Down), (key, RawKeyChange::Up)];
+                    assert_eq!(told_keys(&told), expected);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn nothing_is_sent_for_another_key_or_while_no_page_takes_every_key() {
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let (takes, _) = take_keys(hwnd, state);
+            let windows = (WM_KEYDOWN, VK_LWIN, 0x15B);
+            for (msg, code, scan) in [
+                (WM_KEYDOWN, VK_CONTROL, 0x1D),
+                (WM_SYSKEYDOWN, VK_MENU, 0x38),
+                (WM_SYSKEYDOWN, VK_F10, 0x44),
+                (WM_KEYDOWN, VIRTUAL_KEY(0x41), 0x1E),
+            ] {
+                send_code(hwnd, state, (msg, code, scan), false);
+            }
+            state.focused = false;
+            send_code(hwnd, state, windows, false);
+            state.focused = true;
+            state.session.locked = true;
+            send_code(hwnd, state, windows, false);
+            state.session.locked = false;
+            takes.set(false);
+            state.dispatch(11);
+            assert!(state.raw_keys.is_none());
+            send_code(hwnd, state, windows, false);
+
+            assert_eq!(SENT.take(), []);
+        });
+    }
+
+    #[test]
+    fn key_that_keeps_start_closed_tells_the_page_nothing() {
+        assert_eq!(
+            crate::user_input::scan_code(CODE_OF_NO_KEY),
+            0,
+            "no keyboard has it"
+        );
+        with_shown_window(|hwnd, state, _| {
+            let mut state = state.borrow_mut();
+            let state = &mut *state;
+            let (takes, told) = take_keys(hwnd, state);
+            for does_take in [true, false] {
+                takes.set(does_take);
+                state.dispatch(11);
+                assert_eq!(state.raw_keys.is_some(), does_take);
+                told.take();
+                for msg in [WM_KEYDOWN, WM_KEYUP] {
+                    let key = (msg, VIRTUAL_KEY(CODE_OF_NO_KEY), 0);
+                    assert_eq!(send_code(hwnd, state, key, false), !does_take);
+                }
+                assert_eq!(told.take(), []);
+                assert!(state.keys.is_empty());
+            }
+            assert_eq!(SENT.take(), []);
         });
     }
 

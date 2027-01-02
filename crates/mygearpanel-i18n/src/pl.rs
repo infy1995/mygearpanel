@@ -159,8 +159,8 @@ pub(crate) const PL: Strings = Strings {
     key_test_play_help: "Klawisz odtwarzania może włączyć muzykę.",
     key_test_help: "Naciskaj spokojnie, po jednym klawiszu. Jedno podwójne naciśnięcie sprawdź \
                     jeszcze raz: mogło wyjść z szybkiego stukania. Klawisze innej klawiatury też \
-                    się liczą.\nKlawisz Windows może otworzyć Start; zablokowanego test nie widzi. \
-                    Głośność zmienia się w czasie testu. Nic nie jest zapisywane.",
+                    się liczą.\nZablokowanego klawisza Windows test nie widzi. Głośność zmienia się w \
+                    czasie testu. Nic nie jest zapisywane.",
     key_test_debounce_help: "Na podwójne naciśnięcia pomaga wyższy filtr drgań.",
     backup: "Kopia ustawień",
     backup_help: "MyGearPanel zapisuje ustawienia urządzenia, zanim zmieni je pierwszy raz, i nigdy nie nadpisuje tego pliku. Tutaj można je przywrócić.",
