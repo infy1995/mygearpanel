@@ -288,8 +288,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   "Keys", whose title says that it is for the whole keyboard, and is not there on the layer
   with Fn. Right above it is the test of the keys, on every keyboard with a known layout,
   and it too is not there on the layer with Fn.
-  "Device" comes last and is the same for every kind of device (`device_tab.rs`): who
-  controls it, then what belongs to no part of it, such as the polling rate and the
+  "Device" comes last and is the same for every kind of device (`device_tab.rs`): where its
+  settings come from, if it has both ways ("Settings source", MyGearPanel first), then what belongs to no part of it, such as the polling rate and the
   sleep time, then the backup. Every device has it, because its last group is always there:
   "Firmware and connection", with a row for the connection, one for where the settings are
   kept ("Settings", only for a device that stores them itself, and not while MyGearPanel
@@ -373,7 +373,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
 - **A notice about the device** is for what is rare and needs the user: the cable or the
   receiver is missing, or the settings cannot be changed on Bluetooth. It takes one line in the
   smallest window, so the first control stays in view: what is wrong and what helps. One that the
-  user can dismiss may take two.
+  user can dismiss or answer, and one with a button that changes where the settings come from,
+  may take two. There is never more than one of these notices.
 - **Wide windows**: the content stops growing and stands in the middle of the room beside the
   bar; what is beside it stays empty. A device stops by the rules of its workbench.
 - **Settings**: groups (`Group` in `Groups`) on `background`, without a panel, in a column
@@ -470,7 +471,7 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   | Keys | what the keys do; with Fn that layer | picks it |
   | Keys, while its keys are tested | which keys were pressed | nothing |
   | Snap Tap | a dot on the keys in a pair, the pair in view filled | picks it only while a new pair is chosen |
-  | every other tab, and Keys while the keyboard is in its own control | the lights, standing still | nothing |
+  | every other tab, and Keys while the keyboard works from its own memory | the lights, standing still | nothing |
 
   A tab that is not about the drawing hands over none, and `device_page.rs` puts the still
   lights there. They are the same at any time, and none follows what the user types; a light

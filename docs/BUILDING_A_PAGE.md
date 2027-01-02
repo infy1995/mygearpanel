@@ -289,6 +289,7 @@ can happen again, `Banner::announced_times` tells it again.
 | one measured value as a tile or a ring | `StatTile`, `RingGauge`; no page uses them now | `gallery.rs` |
 | a battery | the Battery tab: nothing to build once the driver declares `Capabilities::battery` | `battery_page.rs` |
 | a polling rate, a sleep time, another setting of no part of the device | the tab "Device", for all kinds. The first two need no group of their own: offer the setting; a polling rate also needs `Capabilities::polling_rates` | `device_tab.rs` |
+| where the settings of a keyboard come from | nothing to build: implement `Device::computer_control`, and the tab "Device" offers MyGearPanel or the keyboard's memory | `device_tab.rs`, `crates/mygearpanel-app/src/devices/controlled.rs` |
 | a debounce level | the last group on the tab "Keys", nothing to build: offer the setting and set `Capabilities::debounce_levels`. A keyboard with nothing else about its keys gets the tab for it | `keys_page.rs`, `device_page.rs` |
 | a test of the keys | the group above the debounce level on the tab "Keys", nothing to build: every keyboard with a layout has it, and gets the tab for it. Which of its keys Windows tells is in `scan_codes.rs`; the others come from the driver (ADDING_A_DEVICE.md). After the end every drawing of the tab keeps its looks until a key is picked (`TabState::tested`) | `key_test.rs`, `key_test_page.rs` |
 | DPI, or one of a few values of a mouse | `dpi_group`; a group with `setting_choices`, on the tab "Sensor" for how it tracks, "Buttons" for its buttons and wheel | `mouse_page.rs` |
@@ -319,6 +320,9 @@ A page shows every state that its device can be in. None of them hides the page.
 | restarting | as not connected, but only the head and the bar say it | `connection_text` in `mouse_page.rs` | `keyboard-restarting` |
 | the buttons of a mouse have assignments in its memory that are not taken over | a note with "Dismiss" on every tab, until it is hidden or the app ends | `buttons_note` in `device_page.rs` | `mouse-buttons-left-out` |
 | no settings on this connection | values stay, controls disabled, a note says why | `DeviceView::can_change`, `notice` | `keyboard-light-bluetooth` |
+| a keyboard that MyGearPanel controls although the user never chose | a note with both answers above every tab, once the control started | `source_note` in `device_page.rs` | `keyboard-lights-first` |
+| a keyboard works from its own memory | a note with "Control from MyGearPanel" on "Lighting" and "Keys"; one that says the keyboard is away, or the banner about the program of its vendor, takes its place | `memory_bar` in `device_tab.rs` | `keyboard-memory` |
+| it waits because its vendor program runs and the user never chose | the same button in a note on every tab, in place of the banner about the program; the page with all devices says it without the button | `held_back_by` in `device_page.rs` | `keyboard-held-back` |
 | the program of its vendor runs | a banner, on the page with all devices only if it may overwrite what is changed there; "In use" for a device that stores its settings itself and is away | `vendor_app_texts`, `is_in_use` in `app.rs` | `keyboard-in-use` |
 | a change failed | a banner with "Dismiss" on its page, "Error" in the bar | `device_page::banners` | `failure` |
 | a file is damaged or was not saved | a banner with "Dismiss" | `device_page::banners` | `keyboard-messages` (with a failure) |
