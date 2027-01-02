@@ -2,8 +2,9 @@
 //! ([`Device::computer_control`](mygearpanel_core::Device::computer_control)): when the worker takes and gives back the
 //! control, and what follows from the G keys and the wheel.
 //!
-//! It takes the control only when the user switched it on. It gives it back
-//! when that is switched off, when the computer goes to sleep, and at the exit.
+//! It takes the control unless the user chose the keyboard's own memory, or nothing was
+//! chosen and its vendor application runs ([`Source::in_use`](crate::control::Source::in_use)).
+//! It gives it back when that changes, when the computer goes to sleep, and at the exit.
 //! While the vendor application runs the keyboard is closed. A keyboard that
 //! needs a sign of life and is forgotten in the control of the computer takes it back
 //! itself, because nobody tells it any more that the computer is there.

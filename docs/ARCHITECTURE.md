@@ -582,15 +582,29 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   (`devices/controlled.rs`) unless the user chose its own memory. `Source::in_use`
   alone decides that, for the worker and the pages: one for which the user never
   chose (no line `enabled` in `app.ini`) is left alone while its vendor app runs, and
-  nobody but the user stores a choice. It is also left alone until the next start if `app.ini`
-  or `settings.ini` is there but could not be read (`Preferences::are_choices_unread`):
-  the choice may be in it. Such an `app.ini` is not written before it can be read again, and its
-  choices go into the new one (`Preferences::save`). A light picked without the control counts
+  nobody but the user stores a choice. When `app.ini`
+  or `settings.ini` is damaged or cannot be read, a choice may be lost with it, and so it is when its
+  line (`enabled`) is not understood:
+  `app.ini` then gets the line `choices_lost = true` (`Preferences::are_choices_lost`), and from
+  then on, in later starts too, a keyboard never chosen counts as one on its memory
+  (`Source::or_memory_if`). The file that could not be read is kept as `.bad`, unless another program
+  holds it at that moment: then it is not replaced (`DataFile::write`). A light picked without the control counts
   for it too (`Preferences::follow_light`, also at the start). Not every keyboard shows that a vendor app
   started. So while one is connected for which the user never chose, the worker looks
   for them once more, a minute after its start (`LATE_VENDOR_CHECK`): they may start at the same
   sign-in. One that starts later than that is found only by the checks above, and until
-  then both programs light such a keyboard. In control, the worker shows a
+  then both programs light such a keyboard. Nothing is painted over a vendor app: a saved
+  light of one color is sent on a connect, and after the control was given back, only if the
+  user chose the memory (`Source::Device`). The pages offer the two sources on the tab
+  "Device" ("Settings source"). On its memory a keyboard has a bar above "Lighting" and
+  "Keys" with a button back (`memory_bar`); while its vendor app keeps one waiting, that
+  message stands on every tab instead, and in place of the one that says MyGearPanel still
+  works. Until the user chose, a note says that MyGearPanel controls it (`source_note`),
+  with both answers. A change of what only the control does counts as choosing MyGearPanel
+  (`answer_note` in `app.rs`): colors, effects, keys, macros, the wheel, the shortcut lock, and in the menu
+  another, a new or a deleted profile. Brightness, polling rate, the profile button and a light picked
+  while the keyboard waits for its vendor app do not.
+  In control, the worker shows a
   `LightFrame` when that changes, turns the G keys, the keys the user changed
   (`key_actions.rs`; the keyboard stops typing these itself) and the wheel into input for Windows
   (`mygearpanel_win::send_input`). An action names a key by its USB usage; that
@@ -675,8 +689,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   fails is tried twice more, then the user is told; the failures are forgotten after a
   sign of life, ten seconds of answered pictures or a new choice of the user. A key-up
   that Windows does not take, as on a locked desktop, is sent again after the unlock and
-  before the next output. The worker gives the control back when the user switches it
-  off, on sleep and at the exit; after a crash the keyboard takes it back itself. On a
+  before the next output. The worker gives the control back when the user chooses the
+  keyboard's memory, when the vendor app of one never chosen starts, on sleep and at the exit; after a crash the keyboard takes it back itself. On a
   locked desktop (`SessionState::Locked`) it keeps the control and the lights, but gives
   all keys back to the keyboard, so that a password can be typed: Windows takes no
   output of a program there. The driver then reports no typed keys, no light follows
@@ -708,8 +722,9 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   back, but the page moves only in the window with the keyboard focus, like every
   drawing. The Corsair keyboard is closed while iCUE runs
   (`VendorApp::needs_device_alone`): every open handle would get the replies to
-  iCUE, up to 25 a second. If iCUE runs as administrator or for another user,
-  nothing tells when it exits; it is then looked for when the window is shown. The
+  iCUE, up to 25 a second. If iCUE or SteelSeries GG runs as administrator or for another user,
+  it counts as running (`VendorApp::counts_unwatched`), but nothing tells when it exits; only the
+  next check finds that, such as when the window is shown. Of the other vendors such a program counts as not running. The
   headset may take another value than the one sent (it rounds the gains of its
   equalizers), so the page shows the asked value only until `Msg::SettingTaken`, and
   then what the device has. One that never reports on its own (`Device::must_be_asked`,

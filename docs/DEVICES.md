@@ -96,14 +96,16 @@ and system load, the display can show the active track ("Show currently playing 
 from Windows media controls — title, artist and a play/pause sign while media is playing
 or paused (a long title or artist scrolls through once when the track starts and then
 rests), falling back to the other selected values when nothing is active; track names
-stay in memory and are never logged. While the keyboard controls itself,
-you can keep its onboard lighting (whose colors the keyboard does not report, so the
-drawing is not lit) or pick one static color for the whole keyboard. Choosing "Let
-MyGearPanel control it" unlocks per-key colors, up to five profiles kept by MyGearPanel,
+stay in memory and are never logged. MyGearPanel controls the lights of the keyboard from
+the start: per-key colors, up to five profiles kept by MyGearPanel,
 and twelve lighting effects (including "Music", which follows the computer's audio output
 with no microphone); the four effects that react to key presses are omitted because this
-HID interface does not report typed keys. Switching back brings back the lighting you chose
-for the keyboard. When the computer sleeps or MyGearPanel closes, the keyboard's onboard
+HID interface does not report typed keys. On the tab "Device", "Settings source" lets you
+choose "Keyboard memory" instead: then you keep its onboard lighting ("From memory"; the
+keyboard does not report these colors, so the drawing is not lit) or pick one static color
+for the whole keyboard. Switching deletes no profiles. While SteelSeries GG runs and you
+never chose, MyGearPanel waits until you close it. A color that you saved before the control
+was on by default becomes the color of the first profile. When the computer sleeps or MyGearPanel closes, the keyboard's onboard
 lighting returns.
 
 ### Turtle Beach
@@ -167,8 +169,14 @@ macro, the sound, the music, the calculator), each picked on a drawing of the US
 function of the wheel, the G keys (as the keys F13 to F18 until you change them)
 and the lock of Windows shortcuts work while MyGearPanel controls the keyboard. On
 an ISO keyboard the two extra keys cannot be picked, and Fn cannot be changed.
-That is off until you choose it on the page of the keyboard ("Let MyGearPanel control
-it"). MyGearPanel then receives every key press from the keyboard; it does not store,
+MyGearPanel controls the keyboard from the first start, unless you switched that off in an
+earlier version. So its lights change then: they show the colors of MyGearPanel, no longer those
+of the profile stored in the keyboard, which stays there. To go back, choose "Keyboard memory" under "Settings source" on the tab
+"Device": the keyboard then uses its own lights, profiles and macros on the G keys, and
+MyGearPanel remembers the choice. Brightness and polling rate work either way. A lock of
+shortcuts that you turned on at the keyboard turns off when MyGearPanel takes the control
+or gives it back. While it controls the keyboard,
+MyGearPanel receives every key press from it; it does not store,
 log or send them. The exception is a macro that you record: its keys are saved as text
 in `%APPDATA%\MyGearPanel\app.ini`, so do not record passwords. A macro
 plays once, 2 to 255 times, over and over while its key is held or until it is pressed

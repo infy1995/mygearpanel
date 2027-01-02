@@ -50,7 +50,7 @@ conflict, lightness wins or the owner decides.
     Lighting has it in view in the active window;
   - the preview of an effect on its small tile there while the user points at it
     (the mouse, or the ring of the focus; at most 20 pictures a second);
-  - the sign of life for a keyboard that the user gave to MyGearPanel, if it needs
+  - the sign of life for a keyboard that MyGearPanel controls, if it needs
     one (without it the keyboard takes the control back);
   - a clicked or shortly pressed key of a drawing until it comes back, and the ball
     beside a pair of keys until it lies still (at most 150 ms each).

@@ -319,7 +319,9 @@ returned by `Device::keyboard_layout`:
   otherwise the page says that they cannot be tested.
 - Effects that MyGearPanel computes, other work for keys and profiles show only
   with a `Device::computer_control`; so do colors for single keys, unless the keyboard stores
-  them itself (`StoredEffects::key_colors`). `ComputerControl::control_capabilities` says
+  them itself (`StoredEffects::key_colors`). Such a keyboard is controlled from the start, so
+  check on the device that taking and giving back the control writes nothing that it stores;
+  the pages give it "Settings source", the note and the bar of its memory by themselves. `ComputerControl::control_capabilities` says
   what the keyboard has besides lights, and the pages follow: the effects that follow
   the keys and the indicator of Caps Lock (`typing`), the tab "Keys" with the macros
   (`keys`), the shortcut lock (`shortcut_lock`). A keyboard with lights alone
@@ -342,7 +344,8 @@ A second vendor needs more than its rows:
   rescans, on connects and when the window is shown, and holds each found
   process open until it exits. A matching process that cannot be opened with
   `SYNCHRONIZE` (another user, a higher integrity level) counts as not
-  running;
+  running, unless a keyboard we control must not share it
+  (`VendorApp::counts_unwatched`);
 - its vendor ID, added to `SUPPORTED_VENDOR_IDS` in `mygearpanel-devices`
   (`SystemEnvironment` passes the slice to `mygearpanel_win::DeviceArrivals::start`,
   which watches arrivals across all listed vendors). Without it a device
