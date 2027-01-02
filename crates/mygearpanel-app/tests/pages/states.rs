@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use mygearpanel_app::app::{self, HelpTopic, LevelChange, Model, Msg, Page, UpdateState};
 use mygearpanel_app::battery_chart::BatteryRange;
 use mygearpanel_app::battery_view::Look;
-use mygearpanel_app::control::ControlChange;
+use mygearpanel_app::control::{ControlChange, Source};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
@@ -344,9 +344,8 @@ fn moved_battery(mut model: Model) -> Model {
 /// Returns the states of a test of the keys, by name.
 fn key_test_states(language: Language) -> Vec<(&'static str, Model)> {
     let sample = |view: DeviceView, msgs: Vec<Msg>| {
-        let first = Msg::DevicesChanged(vec![view]);
         let steps = steps_in(SampleState::KeyboardKeyTest);
-        let msgs = std::iter::once(first).chain(steps).chain(msgs);
+        let msgs = on_its_memory(view).into_iter().chain(steps).chain(msgs);
         model(Page::Main, language, msgs)
     };
     let onionite = || devices_in(SampleState::KeyboardKeyTest).remove(0);
@@ -459,7 +458,7 @@ fn first_days(language: Language) -> Model {
 /// Returns the states of the keyboard page, by name.
 fn keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
-        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        let msgs = on_its_memory(view).into_iter().chain(msgs);
         model(Page::Main, language, msgs)
     };
     let gg = Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]);
@@ -957,6 +956,10 @@ fn sleep_states(language: Language) -> Vec<(&'static str, Model)> {
 
 /// Returns the states of a keyboard with one color and a small screen, by name.
 fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
+    let controlled = || {
+        let change = ControlChange::Source(Source::App);
+        Msg::ChangeControl(apex_pro_controlled().key, change)
+    };
     vec![
         (
             "keyboard-one-color",
@@ -1021,20 +1024,14 @@ fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
         ),
         (
             "apex-pro-colors",
-            lights_only_keyboard(
-                language,
-                vec![Msg::ChangeControl(
-                    apex_pro_controlled().key,
-                    ControlChange::Enabled(true),
-                )],
-            ),
+            lights_only_keyboard(language, vec![controlled()]),
         ),
         (
             "apex-pro-effect",
             lights_only_keyboard(
                 language,
                 vec![
-                    Msg::ChangeControl(apex_pro_controlled().key, ControlChange::Enabled(true)),
+                    controlled(),
                     Msg::ShowLights(LightsView::Effect),
                     Msg::ToggleHelp(HelpTopic::Effects),
                 ],
@@ -1045,7 +1042,7 @@ fn one_color_states(language: Language) -> Vec<(&'static str, Model)> {
             lights_only_keyboard(
                 language,
                 vec![
-                    Msg::ChangeControl(apex_pro_controlled().key, ControlChange::Enabled(true)),
+                    controlled(),
                     Msg::SelectTab(3),
                     Msg::ToggleHelp(HelpTopic::Control),
                 ],
@@ -1150,7 +1147,7 @@ fn profile_states(language: Language) -> Vec<(&'static str, Model)> {
 /// Returns the states of a keyboard that MyGearPanel can control, by name.
 fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> {
     let keyboard = |view: DeviceView, msgs: Vec<Msg>| {
-        let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
+        let msgs = on_its_memory(view).into_iter().chain(msgs);
         model(Page::Main, language, msgs)
     };
     let controlled = |msgs| controlled_keyboard(language, msgs);
@@ -1161,7 +1158,7 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
                 corsair_keyboard(),
                 vec![Msg::ChangeControl(
                     corsair_keyboard().key,
-                    ControlChange::Enabled(true),
+                    ControlChange::Source(Source::App),
                 )],
             ),
         ),
@@ -1232,7 +1229,7 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
 fn controlled_keyboard(language: Language, msgs: Vec<Msg>) -> Model {
     let start = [
         Msg::DevicesChanged(vec![corsair_keyboard()]),
-        Msg::ChangeControl(corsair_keyboard().key, ControlChange::Enabled(true)),
+        Msg::ChangeControl(corsair_keyboard().key, ControlChange::Source(Source::App)),
     ];
     model(Page::Main, language, start.into_iter().chain(msgs))
 }
@@ -1251,7 +1248,7 @@ fn key_states(language: Language) -> Vec<(&'static str, Model)> {
                 corsair_keyboard(),
                 vec![
                     Msg::SelectTab(1),
-                    Msg::ChangeControl(corsair_keyboard().key, ControlChange::Enabled(true)),
+                    Msg::ChangeControl(corsair_keyboard().key, ControlChange::Source(Source::App)),
                 ],
             ),
         ),
@@ -1512,7 +1509,7 @@ pub fn pick_key(id: u8) -> Msg {
 /// Returns the steps to a keyboard whose lights show `effect`.
 fn effect_steps(effect: &str) -> Vec<Msg> {
     let effect = ControlChange::Effect(effect.parse().unwrap());
-    [ControlChange::Enabled(true), effect]
+    [ControlChange::Source(Source::App), effect]
         .map(|change| Msg::ChangeControl(corsair_keyboard().key, change))
         .into()
 }
@@ -1523,7 +1520,7 @@ fn profile_steps(msgs: Vec<ProfileMsg>) -> Vec<Msg> {
     let key = corsair_keyboard().key;
     let add = std::iter::repeat_n(ProfileMsg::Add, MAX_PROFILES - 1);
     let msgs = add.chain(msgs).map(|msg| Msg::Profile(key, msg));
-    std::iter::once(Msg::ChangeControl(key, ControlChange::Enabled(true)))
+    std::iter::once(Msg::ChangeControl(key, ControlChange::Source(Source::App)))
         .chain(msgs)
         .collect()
 }
@@ -1533,7 +1530,7 @@ fn few_profiles(count: usize, msg: ProfileMsg) -> Vec<Msg> {
     let key = corsair_keyboard().key;
     let add = std::iter::repeat_n(ProfileMsg::Add, count - 1);
     let msgs = add.chain([msg]).map(|msg| Msg::Profile(key, msg));
-    std::iter::once(Msg::ChangeControl(key, ControlChange::Enabled(true)))
+    std::iter::once(Msg::ChangeControl(key, ControlChange::Source(Source::App)))
         .chain(msgs)
         .collect()
 }
@@ -1546,7 +1543,7 @@ fn macro_steps(steps: Vec<Msg>) -> Vec<Msg> {
     let key = corsair_keyboard().key;
     let plays = ControlChange::Key(G1, Some(KeyAction::Macro(())));
     let mut all = vec![
-        Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::ChangeControl(key, ControlChange::Source(Source::App)),
         Msg::SelectTab(1),
         pick_key(G1.0),
         Msg::ChangeControl(key, plays),
@@ -1680,11 +1677,19 @@ fn one_color_keyboard(language: Language, msgs: Vec<Msg>) -> Model {
     model(Page::Main, language, all)
 }
 
+/// Returns the steps to a keyboard that works from its own memory.
+fn on_its_memory(view: DeviceView) -> Vec<Msg> {
+    let memory = Msg::ChangeControl(view.key, ControlChange::Source(Source::Device));
+    let memory = view.control.is_some().then_some(memory);
+    let first = Msg::DevicesChanged(vec![view]);
+    std::iter::once(first).chain(memory).collect()
+}
+
 /// Returns the page of [`apex_pro_controlled`] after `msgs`.
 fn lights_only_keyboard(language: Language, msgs: Vec<Msg>) -> Model {
-    let first = Msg::DevicesChanged(vec![apex_pro_controlled()]);
+    let first = on_its_memory(apex_pro_controlled());
     let steps = steps_in(SampleState::KeyboardOneColor);
-    let all = std::iter::once(first).chain(steps).chain(msgs);
+    let all = first.into_iter().chain(steps).chain(msgs);
     model(Page::Main, language, all)
 }
 
@@ -1779,7 +1784,7 @@ fn last_color_states(language: Language) -> [(&'static str, Model); 3] {
         model.preferences.last_colors = colors.collect();
         model
     };
-    let on = Msg::ChangeControl(corsair_keyboard().key, ControlChange::Enabled(true));
+    let on = Msg::ChangeControl(corsair_keyboard().key, ControlChange::Source(Source::App));
     let stored = devices_in(SampleState::KeyboardLightColor).remove(0);
     [
         ("keyboard-last-colors", filled(corsair_keyboard(), vec![on])),

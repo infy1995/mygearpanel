@@ -234,7 +234,7 @@ impl Selection {
             ControlChange::Color(_) => BTreeSet::new(),
             ControlChange::Paint(parts, _) => parts.clone(),
             ControlChange::PaintEach(colors) => colors.keys().copied().collect(),
-            ControlChange::Enabled(_)
+            ControlChange::Source(_)
             | ControlChange::Effect(_)
             | ControlChange::Edge(_)
             | ControlChange::Wheel(_)
@@ -444,6 +444,7 @@ mod tests {
 
     use super::*;
     use crate::app::Model;
+    use crate::control::Source;
     use crate::settings_store::DeviceKey;
 
     fn blend() -> UsedBlend {
@@ -679,7 +680,7 @@ mod tests {
         let red = RgbColor::new(255, 0, 0);
         let first = ControlConfig::default();
         let second = ControlConfig {
-            enabled: true,
+            source: Source::App,
             color: red,
             ..first.clone()
         };
@@ -688,7 +689,7 @@ mod tests {
         let (back, _) = selection.undo(&second).unwrap();
 
         assert_eq!(back.color, first.color);
-        assert!(back.enabled, "only the colors go back");
+        assert_eq!(back.source, Source::App, "only the colors go back");
         assert!(!selection.can_undo());
         assert_eq!(selection.undo(&back), None);
     }

@@ -10,6 +10,7 @@ use mygearpanel_ui::widget::{MapPick, Picking};
 
 use crate::app::{self, DeviceTab, Effect, Model, Page};
 use crate::color_picker::{ColorPlace, ColorTarget, Picked};
+use crate::control::Source;
 use crate::keyboard_page::LightsView;
 use crate::selection::DrawingMsg;
 use crate::stored_light_page::{has_colors_in_view, key_colors_layout};
@@ -76,9 +77,9 @@ fn target_in_view(model: &Model) -> Option<ColorTarget> {
         return None;
     }
     if view.controlled_layout().is_some() {
-        let control = model.preferences.control_config(view.key);
+        let control = app::control_in_use(model, view.key);
         let lights = app::controlled_lights(model, &control);
-        let is_seen = control.enabled && lights.view() == LightsView::Colors;
+        let is_seen = control.source == Source::App && lights.view() == LightsView::Colors;
         return is_seen.then(|| lights.parts_target(view.key));
     }
     key_colors_layout(view)?;

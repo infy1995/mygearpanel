@@ -697,7 +697,7 @@ fn explanation_of_the_test_fits_the_smallest_window() {
             if !is_controlled {
                 app.worker(Msg::ChangeControl(
                     device.key,
-                    ControlChange::Enabled(false),
+                    ControlChange::Source(Source::Device),
                 ));
             }
             app.worker(Msg::SelectTab(KEYS_TAB));
@@ -751,7 +751,10 @@ fn profile_chosen_during_the_test_changes_who_tells_of_a_key() {
     assert_eq!(test_of(&app).tested().len(), 2, "G1 stays tested");
 
     // Nobody tells of G1 any more, but it was tested.
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     assert!(!is_dim(&app, "G1") && is_dim(&app, "G2"));
     send(&mut app, KeyTestMsg::Stop);
     let reason = "Only while MyGearPanel controls the keyboard: \
@@ -930,7 +933,10 @@ fn keyboard_without_a_drawing_keeps_that_of_the_test_with_its_result() {
     app.click(strings.end_key_test);
     assert!(tells(&app, &unseen));
 
-    app.worker(Msg::ChangeControl(device, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(
+        device,
+        ControlChange::Source(Source::App),
+    ));
     assert!(tells(&app, &unseen), "on the one where keys are picked too");
     let g = key_parts(&mygearpanel_devices::K100_LAYOUT).position(|key| key.id == PartId(4));
     app.worker(Msg::Keys(KeysMsg::Pick(MapPick::Part(g.unwrap()))));

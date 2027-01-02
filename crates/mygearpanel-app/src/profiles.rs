@@ -1,7 +1,7 @@
 //! The profiles of a keyboard that MyGearPanel controls: several sets of the
 //! user's choices, of which one is in force.
 
-use crate::control::ControlConfig;
+use crate::control::{ControlConfig, Source};
 
 /// Most profiles of one keyboard.
 pub const MAX_PROFILES: usize = 5;
@@ -40,12 +40,12 @@ pub enum ProfileMsg {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlProfiles {
-    /// Whether MyGearPanel controls the keyboard, whatever the profile.
-    enabled: bool,
+    /// Who controls the keyboard, whatever the profile.
+    source: Source,
     /// Index of the profile in force.
     active: usize,
-    /// At least one and at most [`MAX_PROFILES`]. Their own `enabled` is not
-    /// used and stays off.
+    /// At least one and at most [`MAX_PROFILES`]. Their own `source` is not
+    /// used and stays unchosen.
     profiles: Vec<ControlConfig>,
 }
 
@@ -54,25 +54,32 @@ impl ControlProfiles {
     /// last one if there are not so many. Without any there is one with the
     /// defaults, and those past [`MAX_PROFILES`] are left out.
     #[must_use]
-    pub fn new(enabled: bool, active: usize, mut profiles: Vec<ControlConfig>) -> Self {
+    pub fn new(source: Source, active: usize, mut profiles: Vec<ControlConfig>) -> Self {
         profiles.truncate(MAX_PROFILES);
         if profiles.is_empty() {
             profiles.push(ControlConfig::default());
         }
         for profile in &mut profiles {
-            profile.enabled = false;
+            profile.source = Source::Unchosen;
         }
         Self {
-            enabled,
+            source,
             active: active.min(profiles.len() - 1),
             profiles,
         }
     }
 
-    /// Returns whether MyGearPanel controls the keyboard.
+    /// Returns who controls the keyboard.
     #[must_use]
-    pub const fn is_enabled(&self) -> bool {
-        self.enabled
+    pub const fn source(&self) -> Source {
+        self.source
+    }
+
+    /// Returns the profiles of a keyboard that `source` controls.
+    #[must_use]
+    pub const fn with_source(mut self, source: Source) -> Self {
+        self.source = source;
+        self
     }
 
     /// Returns the index of the profile in force.
@@ -81,8 +88,8 @@ impl ControlProfiles {
         self.active
     }
 
-    /// Returns every profile. Whether MyGearPanel controls the keyboard is not
-    /// theirs to say: [`is_enabled`](Self::is_enabled).
+    /// Returns every profile. Who controls the keyboard is not
+    /// theirs to say: [`source`](Self::source).
     #[must_use]
     pub fn all(&self) -> &[ControlConfig] {
         &self.profiles
@@ -92,16 +99,16 @@ impl ControlProfiles {
     #[must_use]
     pub fn current(&self) -> ControlConfig {
         ControlConfig {
-            enabled: self.enabled,
+            source: self.source,
             ..self.profiles[self.active].clone()
         }
     }
 
     /// Changes the choices in force to `config`.
     pub fn set_current(&mut self, config: ControlConfig) {
-        self.enabled = config.enabled;
+        self.source = config.source;
         self.profiles[self.active] = ControlConfig {
-            enabled: false,
+            source: Source::Unchosen,
             ..config
         };
     }
@@ -160,7 +167,7 @@ impl ControlProfiles {
 
 impl Default for ControlProfiles {
     fn default() -> Self {
-        Self::new(false, 0, Vec::new())
+        Self::new(Source::default(), 0, Vec::new())
     }
 }
 
@@ -181,7 +188,7 @@ mod tests {
             color: RgbColor::new(r, 0, 0),
             ..ControlConfig::default()
         });
-        ControlProfiles::new(true, active, profiles.collect())
+        ControlProfiles::new(Source::App, active, profiles.collect())
     }
 
     #[test]
@@ -225,14 +232,14 @@ mod tests {
 
         assert!(!profiles.can_delete());
         assert!(!profiles.delete());
-        assert!(profiles.is_enabled());
+        assert_eq!(profiles.source(), Source::App);
     }
 
     #[test]
-    fn profiles_share_the_switch_and_nothing_else() {
+    fn profiles_share_the_source_and_nothing_else() {
         let mut profiles = numbered(2, 0);
         let config = ControlConfig {
-            enabled: false,
+            source: Source::Device,
             color: RgbColor::new(9, 0, 0),
             ..ControlConfig::default()
         };
@@ -241,7 +248,7 @@ mod tests {
         assert_eq!(profiles.current(), config);
         assert!(profiles.choose(1));
 
-        assert!(!profiles.current().enabled);
+        assert_eq!(profiles.current().source, Source::Device);
         assert_eq!(reds(&profiles), [9, 1]);
         assert!(!profiles.choose(1), "it is in force already");
         assert!(!profiles.choose(2), "there is none");

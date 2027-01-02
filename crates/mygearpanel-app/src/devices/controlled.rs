@@ -52,6 +52,8 @@
 //! the driver hears of, and they do nothing else. Nothing is asked of the keyboard for that, and
 //! the page is never told of a key that types.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 use std::time::{Duration, Instant};
@@ -66,7 +68,7 @@ use super::{
     Command, DeviceFailure, Environment, FailedAction, FailureReason, LATE_EVENTS, Msg, Shown,
     Slot, Worker, is_link_error, outcome,
 };
-use crate::control::{ControlConfig, Output, WheelAction, WheelFilter, typing_keys};
+use crate::control::{ControlConfig, Output, Source, WheelAction, WheelFilter, typing_keys};
 use crate::effects::{Bars, EffectKind, Elapsed, LightEffect, LightsPicture, Picture, Press};
 use crate::indicators::{Indicator, IndicatorStates};
 use crate::key_actions::{
@@ -599,6 +601,16 @@ impl Controlled {
     }
 }
 
+/// Returns what the user chose for the keyboard `key`, of which `configs` has nothing until the
+/// first choice.
+fn choices_of(
+    configs: &BTreeMap<DeviceKey, ControlConfig>,
+    key: DeviceKey,
+) -> Cow<'_, ControlConfig> {
+    let stored = configs.get(&key).map(Cow::Borrowed);
+    stored.unwrap_or_default()
+}
+
 /// Runs `action` on the control of an open device.
 fn with_control<R>(
     slot: &mut Slot,
@@ -659,9 +671,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// an unlock.
     pub(super) fn follow_listening(&mut self) {
         let is_wanted = self.slots.iter().any(|slot| {
-            let config = self.control_configs.get(&slot.key);
-            slot.controlled.session.is_some()
-                && config.is_some_and(|config| config.effect.kind.follows_sound())
+            let config = choices_of(&self.control_configs, slot.key);
+            slot.controlled.session.is_some() && config.effect.kind.follows_sound()
         });
         if !is_wanted {
             if mem::take(&mut self.is_listening) {
@@ -706,12 +717,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub(super) fn wants_control(&self, index: usize) -> bool {
         let slot = &self.slots[index];
         self.session_state != SessionState::Asleep
+            && slot.controlled.can.is_some()
             && slot.connected
             && slot.device.is_some()
-            && self
-                .control_configs
-                .get(&slot.key)
-                .is_some_and(|config| config.enabled)
+            && self.source_of(slot.key) == Source::App
+    }
+
+    /// Returns who controls the keyboard `key` now.
+    fn source_of(&self, key: DeviceKey) -> Source {
+        choices_of(&self.control_configs, key).source.in_use()
     }
 
     /// Reapplies a saved static lighting color after the user switches a
@@ -731,11 +745,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             return;
         }
         let key = slot.key;
-        if self
-            .control_configs
-            .get(&key)
-            .is_some_and(|config| config.enabled)
-        {
+        if self.source_of(key) == Source::App {
             return;
         }
         let Some(setting @ Setting::Lighting(Lighting::Static(_))) =
@@ -841,11 +851,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         // With the user's own colors nothing more is asked of the keyboard.
         // A moving effect must first go well for a while: otherwise one whose
         // pictures fail would be tried again without end.
-        let is_still = slot.layout.is_none_or(|layout| {
-            self.control_configs
-                .get(&slot.key)
-                .is_none_or(|config| config.is_still(layout))
-        });
+        let is_still = slot
+            .layout
+            .is_none_or(|layout| choices_of(&self.control_configs, slot.key).is_still(layout));
         let has_proved = |session: &Session| is_still || session.effect.has_proved();
         if slot.controlled.session.as_ref().is_some_and(has_proved) {
             slot.controlled.forgive();
@@ -859,10 +867,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             .as_mut()
             .and_then(|session| session.wheel.take(now));
         if let Some(steps) = turned {
-            let action = self
-                .control_configs
-                .get(&slot.key)
-                .map_or_else(WheelAction::default, |config| config.wheel);
+            let action = choices_of(&self.control_configs, slot.key).wheel;
             self.turn_wheel(index, action, steps);
         }
         self.repeat_held(index);
@@ -874,17 +879,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn show_effect(&mut self, index: usize) -> Result<()> {
         let now = self.now;
         let slot = &mut self.slots[index];
-        let (Some(layout), Some(session), Some(config)) = (
-            slot.layout,
-            slot.controlled.session.as_mut(),
-            self.control_configs.get(&slot.key),
-        ) else {
+        let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_mut()) else {
             return Ok(());
         };
+        let config = choices_of(&self.control_configs, slot.key);
         if session.effect.next_at.is_none_or(|at| now < at) {
             return Ok(());
         }
-        let frame = session.next_picture(layout, config, now);
+        let frame = session.next_picture(layout, &config, now);
         if session.shown.as_ref() == Some(&frame) {
             return Ok(());
         }
@@ -920,17 +922,14 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// chose, where that changed.
     fn follow_choices(&mut self, index: usize) -> Result<()> {
         let slot = &self.slots[index];
-        let (Some(layout), Some(session), Some(config)) = (
-            slot.layout,
-            slot.controlled.session.as_ref(),
-            self.control_configs.get(&slot.key),
-        ) else {
+        let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_ref()) else {
             return Ok(());
         };
+        let config = choices_of(&self.control_configs, slot.key);
         if session.is_current {
             return Ok(());
         }
-        let config = config.clone();
+        let config = config.into_owned();
         let has_keys = self.follow_keys_of(index, layout, &config)?;
         if let Some(session) = self.slots[index].controlled.session.as_mut() {
             let ups = session.stop_changed_macros(layout, &config);
@@ -965,13 +964,10 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn follow_caps_lock(&mut self, index: usize) -> Result<()> {
         let slot = &mut self.slots[index];
         let can = slot.controlled.abilities();
-        let (Some(layout), Some(session), Some(config)) = (
-            slot.layout,
-            slot.controlled.session.as_mut(),
-            self.control_configs.get(&slot.key),
-        ) else {
+        let (Some(layout), Some(session)) = (slot.layout, slot.controlled.session.as_mut()) else {
             return Ok(());
         };
+        let config = choices_of(&self.control_configs, slot.key);
         let is_shown = can.typing
             && self.session_state.is_active()
             && config.indicators.has(Indicator::CapsLock);
@@ -1243,8 +1239,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             Some(PlayMode::Once | PlayMode::WhileHeld) => {}
             None => {
-                let config = self.control_configs.get(&slot.key);
-                let recorded = config.and_then(|config| config.macros.get(&part));
+                let config = choices_of(&self.control_configs, slot.key);
+                let recorded = config.macros.get(&part);
                 if let Some(recorded) = recorded.filter(|recorded| !recorded.is_empty()) {
                     let player = Player::new(recorded.clone(), self.now);
                     session.players.push((part, player));
@@ -1594,10 +1590,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         match input {
             InputEvent::Down(part) => {
-                let action = self
-                    .control_configs
-                    .get(&slot.key)
-                    .and_then(|config| config.action_of(layout, part));
+                let action = choices_of(&self.control_configs, slot.key).action_of(layout, part);
                 let Some(action) = action.filter(|action| is_active || !needs_windows(*action))
                 else {
                     return;
@@ -1646,10 +1639,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
             }
             InputEvent::Wheel(steps) => {
-                let action = self
-                    .control_configs
-                    .get(&slot.key)
-                    .map_or_else(WheelAction::default, |config| config.wheel);
+                let action = choices_of(&self.control_configs, slot.key).wheel;
                 if is_active || action == WheelAction::KeyBrightness {
                     session.wheel.add(steps, self.now, action.gather());
                 }
@@ -1701,11 +1691,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             KeyboardFunction::Dimmer => self.turn_wheel(index, WheelAction::KeyBrightness, -steps),
             KeyboardFunction::ShortcutLock => {
                 let slot = &mut self.slots[index];
-                let config = self.control_configs.get(&slot.key);
+                let config = choices_of(&self.control_configs, slot.key);
                 let controlled = &mut slot.controlled;
-                if !controlled.abilities().shortcut_lock
-                    || config.is_none_or(|config| config.shortcuts.is_empty())
-                {
+                if !controlled.abilities().shortcut_lock || config.shortcuts.is_empty() {
                     return;
                 }
                 controlled.is_locked = !controlled.is_locked;

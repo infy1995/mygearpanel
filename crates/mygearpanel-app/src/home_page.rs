@@ -15,6 +15,7 @@ use crate::app::{
     Model, Msg, asked_of_headset, bar_line, full_name, shown_dpi_levels, shown_light,
     shown_lighting, shown_on_page, told_state_lines,
 };
+use crate::control::Source;
 use crate::device_page::{banners, profiles_of, still_map, undo_button, undo_text};
 use crate::devices::DeviceView;
 use crate::drawings::{self, Sheet, headset, mouse};
@@ -185,7 +186,7 @@ fn brightness(model: &Model, view: &DeviceView) -> Option<Element<Msg>> {
     }
     let shown = shown_lighting(model, view);
     let is_controlled = view.layout.is_some()
-        && profiles_of(model, view).is_some_and(|profiles| profiles.current().enabled);
+        && profiles_of(model, view).is_some_and(|profiles| profiles.source() == Source::App);
     let has_one = if is_controlled {
         keyboard_page::has_brightness(view)
     } else if view.supported.contains(&SettingKind::Lighting) {

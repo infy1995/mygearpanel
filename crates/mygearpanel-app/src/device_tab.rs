@@ -12,7 +12,7 @@ use mygearpanel_ui::Element;
 use mygearpanel_ui::widget::{Choices, Group, Switch};
 
 use crate::app::{HelpTopic, Msg};
-use crate::control::ControlChange;
+use crate::control::{ControlChange, Source};
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::headset_page;
@@ -81,13 +81,13 @@ fn control_group(
     strings: &Strings,
 ) -> Element<Msg> {
     let options = [
-        (strings.controlled_by_keyboard, false),
-        (strings.controlled_by_app, true),
+        (strings.controlled_by_keyboard, Source::Device),
+        (strings.controlled_by_app, Source::App),
     ]
-    .map(|(name, enabled)| {
+    .map(|(name, source)| {
         (
             name.to_owned(),
-            Msg::ChangeControl(view.key, ControlChange::Enabled(enabled)),
+            Msg::ChangeControl(view.key, ControlChange::Source(source)),
         )
     });
     let choices =

@@ -12,7 +12,7 @@ use mygearpanel_app::app::{
 use mygearpanel_app::battery_chart::BatteryRange;
 use mygearpanel_app::charged::ChargeNotice;
 use mygearpanel_app::color_picker::{ColorPlace, Picked};
-use mygearpanel_app::control::{ControlChange, WheelAction};
+use mygearpanel_app::control::{ControlChange, Source, WheelAction};
 use mygearpanel_app::data_file::FileProblem;
 use mygearpanel_app::devices::{
     DeviceFailure, DeviceView, FailedAction, FailureReason, SaveFailure, VendorApp,
@@ -1754,10 +1754,14 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     let config = |app: &TestApp| app.model().preferences.control_config(key);
 
     // The keyboard is in control: there is only the way to change that.
-    assert!(!config(&app).enabled);
+    assert_eq!(app.model().preferences.control_source(key), Source::Device);
     app.click(strings.keys);
     assert!(app.shows(strings.keyboard_in_control));
     // The drawing is only looked at.
@@ -1765,9 +1769,9 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     assert_eq!(app.clickables("Esc"), []);
     app.effects();
 
-    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.focus(|msg| *msg == Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.key(Key::Activate);
-    assert!(config(&app).enabled);
+    assert_eq!(config(&app).source, Source::App);
     assert_eq!(app.effects(), [Effect::UpdateControl(key, config(&app))]);
 
     assert!(!app.shows(strings.wheel_volume), "the wheel is not picked");
@@ -1829,7 +1833,7 @@ fn keyboard_effect_and_its_options_are_chosen_and_nothing_above_them_moves() {
     };
     let glow = Msg::ChangeControl(key, ControlChange::Effect(glow));
     assert!(!app.can_send(&glow), "the keyboard is in control");
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.effects();
     assert!(!app.can_send(&glow), "the colors are shown first");
     app.click(strings.effect);
@@ -1920,7 +1924,7 @@ fn keyboard_drawing_plays_what_moves_only_where_it_is_shown() {
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.click(strings.effect);
     app.worker(effects_box::show_all(true));
     scroll_to_effects(&mut app);
@@ -1974,7 +1978,7 @@ fn app_with_effect(kind: EffectKind) -> (TestApp, DeviceKey) {
     let mut app = TestApp::new(vec![keyboard]);
     app.worker(Msg::WindowVisible(true));
     app.worker(Msg::WindowFocused(true));
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.worker(choose_effect(key, kind));
     (app, key)
 }
@@ -2318,7 +2322,7 @@ fn keyboard_drawing_takes_no_lights_that_come_too_late() {
             Msg::SelectTab(1),
             Msg::ShowPage(Page::Settings),
             Msg::ShowLights(LightsView::Colors),
-            Msg::ChangeControl(key, ControlChange::Enabled(false)),
+            Msg::ChangeControl(key, ControlChange::Source(Source::Device)),
             choose_effect(key, EffectKind::KeyGlow),
         ]
     };
@@ -2360,8 +2364,8 @@ fn worker_hears_of_the_effect_only_in_the_window_with_the_keyboard_focus() {
             Msg::ShowLights(LightsView::Indicators),
         ),
         (
-            Msg::ChangeControl(key, ControlChange::Enabled(false)),
-            Msg::ChangeControl(key, ControlChange::Enabled(true)),
+            Msg::ChangeControl(key, ControlChange::Source(Source::Device)),
+            Msg::ChangeControl(key, ControlChange::Source(Source::App)),
         ),
     ] {
         assert_eq!(in_view_after(leave.clone()), None, "{leave:?}");
@@ -2384,8 +2388,12 @@ fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     let (a, s, d, w) = (4, 22, 7, 26);
 
     // The keyboard is in control: its keys cannot be picked.
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     assert_eq!(app.clickables("W"), []);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.effects();
 
     // One click, and a frame from A to D.
@@ -2434,10 +2442,13 @@ fn keyboard_keys_get_colors_by_mouse_and_keyboard() {
     // The keyboard takes over while a frame is drawn.
     let (from, to) = (app.clickables("A")[0].1, app.clickables("D")[0].1);
     app.event(InputEvent::PointerPressed(from));
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     app.event(InputEvent::PointerReleased(to));
     assert_eq!(picked(&app), [0; 0]);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.effects();
 
     // The same with the keyboard: right of W is E.
@@ -2464,7 +2475,7 @@ fn keyboard_key_gets_a_shortcut_by_mouse_and_keyboard() {
             .get(&PartId(part))
             .map(|&action| action_text(action))
     };
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.effects();
     app.click(strings.keys);
     // No key is picked: there is nothing to choose for.
@@ -2565,7 +2576,7 @@ fn app_with_macro() -> (TestApp, DeviceKey) {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.click(app.strings().keys);
     app.click("Caps");
     app.click(app.strings().key_macro);
@@ -2683,7 +2694,7 @@ fn keyboard_lock_gets_its_shortcuts() {
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.click(strings.keys);
     assert!(!app.shows("Alt + Tab"), "the lock is not picked");
     let lock = app.icon(Glyph::LOCK);
@@ -2718,7 +2729,7 @@ fn keyboard_wheel_is_turned_and_pressed() {
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
     let config = |app: &TestApp| app.model().preferences.control_config(key);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.click(strings.keys);
 
     let wheel = app.icon(Glyph::TURN);
@@ -2756,7 +2767,7 @@ fn keyboard_macro_keeps_its_height_whatever_is_done_with_it() {
             let mut app = TestApp::new(vec![keyboard.clone()]);
             app.program.resize(size, &mut app.canvas);
             app.worker(Msg::SetLanguage(language));
-            app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+            app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
             app.worker(Msg::SelectTab(1));
             app.click("Caps");
             app.worker(Msg::ChangeControl(
@@ -2790,7 +2801,7 @@ fn keyboard_pick_under_the_effect_goes_to_the_colors() {
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.worker(Msg::ChangeControl(
         key,
         ControlChange::Color(RgbColor::new(255, 0, 0)),
@@ -2831,7 +2842,7 @@ fn keyboard_groups_pick_the_f_keys_or_the_digits_and_nothing_else() {
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.effects();
 
     for (name, ids) in [
@@ -2890,7 +2901,7 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
     let strings = app.strings();
     let whole = strings.whole_keyboard;
     let mixed = strings.several_colors;
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     assert!(app.shows(whole));
 
     app.click("W");
@@ -2909,7 +2920,10 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
     // In its own control the keyboard shows neither colors nor a selection.
     app.click("W");
     let lit = text_color(&app, "W");
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     assert_ne!(text_color(&app, "W"), lit);
     assert_eq!(text_color(&app, "W"), text_color(&app, "Q"));
     assert_eq!(app.clickables("W"), []);
@@ -2929,7 +2943,7 @@ fn keyboard_drawing_of_a_lost_keyboard_shows_the_selection_and_takes_no_picks() 
         let sends = |id| matches!(root.message(id), Some(Msg::Drawing(_)));
         ids.filter(|&id| sends(id) || root.is_pickable(id)).count()
     };
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.click("W");
     app.click("A");
     let paint = ControlChange::Paint(
@@ -3597,7 +3611,7 @@ fn keyboard_indicators_are_switched_by_mouse_and_keyboard() {
     let switched = |app: &TestApp| Indicator::ALL.map(|one| config(app).indicators.has(one));
     let change =
         |indicator, is_on| Msg::ChangeControl(key, ControlChange::Indicator(indicator, is_on));
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.effects();
     let drawing = app.clickables("W")[0].1;
 
@@ -3710,8 +3724,14 @@ fn keyboard_of_one_color_has_no_indicators() {
 fn app_in(size: Size, device: &DeviceView, controlled: bool) -> TestApp {
     let mut app = TestApp::new(vec![device.clone()]);
     app.program.resize(size, &mut app.canvas);
-    if controlled {
-        app.worker(Msg::ChangeControl(device.key, ControlChange::Enabled(true)));
+    if device.control.is_some() {
+        let source = if controlled {
+            Source::App
+        } else {
+            Source::Device
+        };
+        let change = ControlChange::Source(source);
+        app.worker(Msg::ChangeControl(device.key, change));
     }
     app
 }
@@ -3820,7 +3840,7 @@ fn app_with_control(can: ControlCapabilities, layout: &'static KeyboardLayout) -
     keyboard.layout = Some(layout);
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app
 }
 
@@ -4664,8 +4684,13 @@ fn stored_light_moves_on_the_drawing_only_where_something_moves() {
 fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     let mut keyboard = apex_pro_controlled();
     keyboard.settings.clear();
+    let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
     let strings = app.strings();
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
 
     // Uncontrolled: take-over group plus onboard/static lighting below it.
     assert!(app.shows(strings.keyboard_in_control));

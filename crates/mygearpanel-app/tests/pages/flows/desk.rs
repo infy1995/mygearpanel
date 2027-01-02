@@ -662,7 +662,7 @@ fn undo_on_the_desk_outlives_the_profile_of_another_device() {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let (key, mouse) = (keyboard.key, several().remove(0));
     let mut app = app_on_desk(vec![keyboard, mouse]);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.worker(Msg::Profile(key, ProfileMsg::Add));
     click_below(&mut app, 1, "400");
     assert!(app.shows_undo());

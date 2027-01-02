@@ -15,7 +15,8 @@
 //! The first profile of a keyboard that MyGearPanel controls has the lines
 //! `control.<vid:pid>.<field>`, the others `control.<vid:pid>.p2.<field>`;
 //! `control.<vid:pid>.profile = 2` says which one is in force, if not the
-//! first.
+//! first. `control.<vid:pid>.enabled` says whether MyGearPanel controls it, and is missing as long as
+//! the user did not choose.
 //!
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
 //! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
@@ -40,7 +41,7 @@ use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
 use crate::charged::ChargeNotice;
 use crate::color_picker::is_ready_color;
-use crate::control::ControlConfig;
+use crate::control::{ControlConfig, Source};
 use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};
 use crate::gradient::Gradient;
@@ -97,7 +98,7 @@ pub struct Preferences {
     charge_notices: BTreeMap<DeviceKey, ChargeNotice>,
     /// Per-device OLED live display settings.
     oled: BTreeMap<DeviceKey, OledConfig>,
-    /// Whether and how MyGearPanel controls the keyboards.
+    /// Who controls the keyboards, and how MyGearPanel does it.
     control: BTreeMap<DeviceKey, ControlProfiles>,
     /// The colors used last, newest first ([`remember_color`]); one list for
     /// all devices.
@@ -398,7 +399,11 @@ impl Preferences {
         }
         for (device, profiles) in &self.control {
             let start = profile_start(*device, 1);
-            let _ = writeln!(text, "{start}.enabled = {}", profiles.is_enabled());
+            // Without the line nobody chose, also for a version that did not know that.
+            if profiles.source() != Source::Unchosen {
+                let is_app = profiles.source() == Source::App;
+                let _ = writeln!(text, "{start}.enabled = {is_app}");
+            }
             if profiles.active() > 0 {
                 let _ = writeln!(text, "{start}.profile = {}", profiles.active() + 1);
             }
@@ -440,7 +445,7 @@ impl Preferences {
         &self.oled
     }
 
-    /// Returns whether and how MyGearPanel controls `device` (default: not),
+    /// Returns who controls `device` (default: never chosen) and how MyGearPanel does it,
     /// from the profile in force.
     #[must_use]
     pub fn control_config(&self, device: DeviceKey) -> ControlConfig {
@@ -449,7 +454,15 @@ impl Preferences {
             .map_or_else(ControlConfig::default, ControlProfiles::current)
     }
 
-    /// Saves whether and how MyGearPanel controls `device`, in the profile in
+    /// Returns who controls `device`, as the user chose it.
+    #[must_use]
+    pub fn control_source(&self, device: DeviceKey) -> Source {
+        self.control
+            .get(&device)
+            .map_or_default(ControlProfiles::source)
+    }
+
+    /// Saves who controls `device` and how MyGearPanel does it, in the profile in
     /// force.
     pub fn set_control_config(&mut self, device: DeviceKey, config: ControlConfig) {
         self.control.entry(device).or_default().set_current(config);
@@ -585,7 +598,7 @@ fn parse_last_colors(text: &str) -> Vec<RgbColor> {
 /// What the lines read so far say of one keyboard.
 #[derive(Debug, Clone, Default)]
 struct ReadProfiles {
-    enabled: bool,
+    source: Source,
     /// The number of the profile in force.
     chosen: Option<usize>,
     /// The profiles by their number, from 1.
@@ -600,7 +613,7 @@ impl ReadProfiles {
         let chosen = self.chosen.unwrap_or(1);
         let active = self.profiles.keys().position(|&number| number == chosen);
         ControlProfiles::new(
-            self.enabled,
+            self.source,
             active.unwrap_or(usize::MAX),
             self.profiles.into_values().collect(),
         )
@@ -684,7 +697,8 @@ fn apply_control(
     // An entry that is not understood must not leave a profile behind.
     let mut read = control.get(&device).cloned().unwrap_or_default();
     match field {
-        "enabled" => read.enabled = parse_bool(value)?,
+        "enabled" if parse_bool(value)? => read.source = Source::App,
+        "enabled" => read.source = Source::Device,
         "profile" => read.chosen = Some(value.parse().ok()?),
         _ => {
             let (number, field) = field
@@ -1026,7 +1040,7 @@ mod tests {
     fn control_preferences_round_trip() {
         let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
         let config = ControlConfig {
-            enabled: true,
+            source: Source::App,
             color: RgbColor::new(0x01, 0xAB, 0xFF),
             colors: [(PartId(4), RgbColor::new(255, 0, 0))].into(),
             effect: "wave two #ff0000 #0000ff up 3".parse().unwrap(),
@@ -1095,11 +1109,63 @@ mod tests {
 
         assert_eq!(preferences.to_text(), text);
         assert_eq!(colors_of(&preferences), (vec!["#01abff".to_owned()], 0));
-        assert!(
-            preferences
-                .control_config(DeviceKey::new(0x1B1C, 0x1B7D))
-                .enabled
+        assert_eq!(
+            preferences.control_source(DeviceKey::new(0x1B1C, 0x1B7D)),
+            Source::App
         );
+    }
+
+    /// Returns the source in `lines` of a keyboard, and what is written of it.
+    fn source_in(lines: &[&str]) -> (Source, String) {
+        let preferences = read_control(lines);
+        let source = preferences.control_source(DeviceKey::new(0x1B1C, 0x1B7D));
+        (source, preferences.to_text())
+    }
+
+    #[test]
+    fn never_chosen_has_no_line() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let mut preferences = Preferences::default();
+        let red = ControlChange::Color(RgbColor::new(255, 0, 0));
+        preferences.set_control_config(keyboard, ControlConfig::default().with(red));
+
+        let text = preferences.to_text();
+
+        assert!(text.contains("control.1b1c:1b7d.color = #ff0000\n"));
+        assert!(!text.contains("enabled"), "{text}");
+    }
+
+    #[test]
+    fn old_no_stays_no() {
+        let (source, text) = source_in(&["enabled = false", "color = #ff0000"]);
+
+        assert_eq!(source, Source::Device);
+        assert!(text.contains("control.1b1c:1b7d.enabled = false\n"));
+    }
+
+    #[test]
+    fn old_yes_stays_yes() {
+        let (source, text) = source_in(&["enabled = true", "color = #ff0000"]);
+
+        assert_eq!(source, Source::App);
+        assert!(text.contains("control.1b1c:1b7d.enabled = true\n"));
+    }
+
+    #[test]
+    fn unreadable_source_is_never_chosen() {
+        let (source, text) = source_in(&["enabled = maybe", "color = #ff0000"]);
+
+        assert_eq!(source, Source::Unchosen);
+        assert!(text.contains("control.1b1c:1b7d.enabled = maybe\n"));
+    }
+
+    #[test]
+    fn file_without_the_line_round_trips() {
+        let (source, text) = source_in(&["color = #ff0000", "wheel = zoom", "shortcuts = win"]);
+
+        assert_eq!(source, Source::Unchosen);
+        assert_eq!(Preferences::parse(&text).to_text(), text);
+        assert!(!text.contains("enabled"), "{text}");
     }
 
     #[test]
@@ -1108,7 +1174,7 @@ mod tests {
         let mut profiles = ControlProfiles::default();
         for red in 1..=3 {
             profiles.set_current(ControlConfig {
-                enabled: true,
+                source: Source::App,
                 color: RgbColor::new(red, 0, 0),
                 macros: [(PartId(131), "once quick 43+0 43-0".parse().unwrap())].into(),
                 ..ControlConfig::default()

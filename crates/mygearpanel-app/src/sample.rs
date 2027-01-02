@@ -30,7 +30,7 @@ use crate::app::{HelpTopic, Msg, Page};
 use crate::battery_history::{Load, PowerState, Reading};
 use crate::blend_picker::{BlendChange, FillMsg};
 use crate::color_picker::{ColorPlace, ColorTarget, Picked};
-use crate::control::ControlChange;
+use crate::control::{ControlChange, Source};
 use crate::data_file::FileProblem;
 use crate::devices::{
     BatteryPast, DeviceFailure, DeviceView, FailedAction, FailureReason, MacrosState, MacrosView,
@@ -835,7 +835,7 @@ fn lights_only_steps() -> Vec<Msg> {
         .collect();
     let mut steps = oled_steps();
     steps.extend([
-        Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::ChangeControl(key, ControlChange::Source(Source::App)),
         Msg::ChangeControl(key, ControlChange::Color(RgbColor::new(0x00, 0xCC, 0xFF))),
         Msg::Drawing(DrawingMsg::PickGroup(PartGroup::Wasd)),
         Msg::ChangeControl(
@@ -858,7 +858,7 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
         SampleState::KeyboardKeyTest | SampleState::KeyboardKeyTestOver => key_test_steps(state),
         SampleState::KeyboardKeyTestControlled => controlled_key_test_steps(),
         SampleState::KeyboardInUse => vec![
-            Msg::ChangeControl(keyboard().key, ControlChange::Enabled(true)),
+            Msg::ChangeControl(keyboard().key, ControlChange::Source(Source::App)),
             Msg::VendorAppsRunning(vec![VendorApp::CorsairIcue]),
         ],
         SampleState::KeyboardMessages => vec![
@@ -884,7 +884,7 @@ pub fn steps_in(state: SampleState) -> Vec<Msg> {
         return steps;
     }
     let key = keyboard_with_settings().key;
-    let mut steps = vec![Msg::ChangeControl(key, ControlChange::Enabled(true))];
+    let mut steps = vec![Msg::ChangeControl(key, ControlChange::Source(Source::App))];
     match state {
         SampleState::KeyboardControlled => steps.extend(colors_and_shortcut(key)),
         SampleState::KeyboardUsual
@@ -1252,7 +1252,7 @@ fn controlled_key_test_steps() -> Vec<Msg> {
     };
     let heard = |input| Msg::KeyTest(KeyTestMsg::Heard(key, input, Some(*AT)));
     let mut steps = vec![
-        Msg::ChangeControl(key, ControlChange::Enabled(true)),
+        Msg::ChangeControl(key, ControlChange::Source(Source::App)),
         Msg::ChangeControl(key, ControlChange::Key(KEY_CAPS, Some(copy))),
     ];
     steps.extend(key_test_steps(SampleState::KeyboardKeyTest));

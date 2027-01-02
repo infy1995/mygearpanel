@@ -79,7 +79,7 @@ fn drawing_beside_other_settings_takes_no_picks_and_is_no_stop() {
             app.worker(Msg::SelectTab(tab));
             if state == SampleState::KeyboardControlled {
                 let key = app.model().device_views[0].key;
-                app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+                app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
             }
             assert_eq!(app.model().selected_tab, tab, "{state:?}");
             let drawing = drawing(app.program.root());

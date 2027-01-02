@@ -151,11 +151,35 @@ impl FromStr for WheelAction {
     }
 }
 
+/// Who controls a keyboard, as the user chose it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Source {
+    /// The user never chose. It is not written to `app.ini`, so it is no choice of theirs there.
+    #[default]
+    Unchosen,
+    /// MyGearPanel, while it runs.
+    App,
+    /// The keyboard itself, from its own memory.
+    Device,
+}
+
+impl Source {
+    /// Returns who controls it now: [`App`](Self::App) or [`Device`](Self::Device). Nothing
+    /// else decides what a keyboard gets for which the user never chose.
+    #[must_use]
+    pub const fn in_use(self) -> Self {
+        match self {
+            Self::App => Self::App,
+            Self::Device | Self::Unchosen => Self::Device,
+        }
+    }
+}
+
 /// The user's choices for one keyboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlConfig {
-    /// Whether MyGearPanel controls the keyboard while it runs.
-    pub enabled: bool,
+    /// Who controls the keyboard.
+    pub source: Source,
     /// Color of the lights without one of their own.
     pub color: RgbColor,
     /// Parts of the keyboard with a color of their own.
@@ -180,7 +204,7 @@ pub struct ControlConfig {
 impl Default for ControlConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            source: Source::Unchosen,
             color: DEFAULT_COLOR,
             colors: BTreeMap::new(),
             effect: LightEffect::default(),
@@ -197,8 +221,8 @@ impl Default for ControlConfig {
 /// One choice of the user in a [`ControlConfig`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlChange {
-    /// Whether MyGearPanel controls the keyboard.
-    Enabled(bool),
+    /// Who controls the keyboard.
+    Source(Source),
     /// One color for the whole keyboard.
     Color(RgbColor),
     /// A color for these parts only.
@@ -244,7 +268,7 @@ impl ControlConfig {
     #[must_use]
     pub fn with(mut self, change: ControlChange) -> Self {
         match change {
-            ControlChange::Enabled(enabled) => self.enabled = enabled,
+            ControlChange::Source(source) => self.source = source,
             ControlChange::Color(color) => {
                 self.color = color;
                 self.colors.clear();

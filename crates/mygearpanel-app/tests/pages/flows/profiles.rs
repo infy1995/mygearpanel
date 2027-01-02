@@ -12,7 +12,7 @@ fn app_with_profiles(count: usize) -> (TestApp, DeviceKey) {
     let keyboard = devices_in(SampleState::Keyboard).remove(0);
     let key = keyboard.key;
     let mut app = TestApp::new(vec![keyboard]);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     for number in 1..count {
         app.worker(Msg::Profile(key, ProfileMsg::Add));
         let color = RgbColor::new(u8::try_from(number).unwrap(), 0, 0);
@@ -126,8 +126,12 @@ fn keyboard_profiles_are_added_chosen_and_deleted() {
     let strings = app.strings();
     let choose = |index| Msg::Profile(key, ProfileMsg::Choose(index));
     // The keyboard is in control: there is nothing to choose.
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     assert!(!app.shows(strings.profile) && !app.can_send(&opener(key)));
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     app.effects();
     // The only one stays.
     open(&mut app, key);
@@ -181,7 +185,10 @@ fn keyboard_profiles_are_added_chosen_and_deleted() {
     assert_eq!(profiles_of(&app, key), (vec![0, 0, 0, 0], 1));
     assert_eq!(app.effects(), [switched(&app, key)]);
 
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     assert!(!app.can_send(&opener(key)));
 }
 
@@ -381,8 +388,8 @@ fn keyboard_profile_menu_and_question_go_with_what_they_were_about() {
         vec![Msg::Profile(key, ProfileMsg::Open(false))],
         vec![Msg::ToggleHelp(HelpTopic::Control)],
         vec![
-            Msg::ChangeControl(key, ControlChange::Enabled(false)),
-            Msg::ChangeControl(key, ControlChange::Enabled(true)),
+            Msg::ChangeControl(key, ControlChange::Source(Source::Device)),
+            Msg::ChangeControl(key, ControlChange::Source(Source::App)),
         ],
         vec![
             Msg::DevicesChanged(unplugged),
@@ -527,7 +534,7 @@ fn keyboard_profile_menu_and_question_are_of_one_keyboard() {
     views.push(second);
     let mut app = TestApp::new(views);
     for key in [first, other] {
-        app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+        app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
         app.worker(Msg::Profile(key, ProfileMsg::Add));
     }
     app.worker(Msg::SelectDevice(0));
@@ -669,7 +676,10 @@ fn keyboard_profile_key_goes_round_and_drops_what_was_picked() {
     assert_eq!(app.effects(), []);
     assert!(!app.model().selection.parts().is_empty());
     let (mut app, _) = app_with_profiles(2);
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(false)));
+    app.worker(Msg::ChangeControl(
+        key,
+        ControlChange::Source(Source::Device),
+    ));
     app.effects();
     app.worker(next());
     assert_eq!((app.effects(), profiles_of(&app, key).1), (vec![], 0));
