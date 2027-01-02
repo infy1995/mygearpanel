@@ -28,15 +28,16 @@ pub enum BannerTone {
 
 /// A full-width message with an icon in the color of its [`BannerTone`] (only a failure
 /// colors all of it), and an optional action at its end: a link (e.g. "Dismiss"), or a button for the one thing
-/// to do about it (e.g. "Turn on").
+/// to do about it (e.g. "Turn on"). A question has a link for each of its two answers.
 #[derive(Debug, Clone)]
 pub struct Banner<Msg> {
     tone: BannerTone,
     text: String,
-    action: Option<Button<Msg>>,
+    /// At most two, each with what a screen reader is told for it, if that is more than its name.
+    actions: Vec<(Button<Msg>, Option<String>)>,
     is_in_panel: bool,
-    /// What a screen reader is told for the link.
-    told_action: Option<String>,
+    /// See [`Self::leaves_focus_next`].
+    leaves_focus_next: bool,
     /// See [`Self::announced_times`].
     times: u32,
 }
@@ -69,10 +70,19 @@ impl<Msg> Banner<Msg> {
     /// told the link with the first line of the text, which says what it is about.
     #[must_use]
     pub fn action(mut self, label: impl Into<String>, msg: Msg) -> Self {
+        self.actions.clear();
+        self.second_action(label, msg)
+    }
+
+    /// Returns the banner with one more link `label` after its [action](Self::action), for the
+    /// other answer. Both stand in one row.
+    #[must_use]
+    pub fn second_action(mut self, label: impl Into<String>, msg: Msg) -> Self {
         let label = label.into();
         let first = self.text.lines().next().unwrap_or_default();
-        self.told_action = Some(format!("{label}: {first}"));
-        self.action = Some(Button::link(label).on_click(msg));
+        let told = format!("{label}: {first}");
+        let link = Button::link(label).on_click(msg);
+        self.actions.push((link, Some(told)));
         self
     }
 
@@ -80,8 +90,15 @@ impl<Msg> Banner<Msg> {
     /// for what the user most likely wants to do about it.
     #[must_use]
     pub fn button(mut self, label: impl Into<String>, msg: Msg) -> Self {
-        self.told_action = None;
-        self.action = Some(Button::primary(label).on_click(msg));
+        self.actions = vec![(Button::primary(label).on_click(msg), None)];
+        self
+    }
+
+    /// Returns the banner whose actions leave the keyboard focus to the control after them when
+    /// it goes with the click ([`Element::leaves_focus_next`]).
+    #[must_use]
+    pub const fn leaves_focus_next(mut self) -> Self {
+        self.leaves_focus_next = true;
         self
     }
 
@@ -100,9 +117,9 @@ impl<Msg> Banner<Msg> {
         Self {
             tone,
             text,
-            action: None,
+            actions: Vec::new(),
             is_in_panel: false,
-            told_action: None,
+            leaves_focus_next: false,
             times: 0,
         }
     }
@@ -121,10 +138,23 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
         };
         let sign: Self = Icon::new(glyph).tone(icon_tone).on_first_line().into();
         let words = Self::from(Label::new(banner.text)).width(Length::Fill);
-        let action = banner.action.map(Self::from);
-        let action = match banner.told_action {
-            Some(name) => action.map(|action| action.told(name)),
-            None => action,
+        let actions = banner.actions.into_iter().map(|(action, told)| {
+            let action = Self::from(action);
+            let action = match told {
+                Some(name) => action.told(name),
+                None => action,
+            };
+            if banner.leaves_focus_next {
+                action.leaves_focus_next()
+            } else {
+                action
+            }
+        });
+        let mut actions: Vec<Self> = actions.collect();
+        let action = if actions.len() > 1 {
+            Some(Self::row(actions).spacing(Space::M).align(Align::Center))
+        } else {
+            actions.pop()
         };
         if banner.is_in_panel {
             let mut children = vec![sign, words];
@@ -158,7 +188,8 @@ impl<Msg: 'static> From<Banner<Msg>> for Element<Msg> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::DrawCall;
+    use crate::Program;
+    use crate::canvas::{DrawCall, RecordingCanvas};
     use crate::geometry::{Point, Rect, Size};
     use crate::theme::Theme;
     use crate::widget::test_support::{message_at, render};
@@ -331,6 +362,69 @@ mod tests {
                 (sign.center().y - words.y - 8.75).abs() < 0.01,
                 "{sign:?} {words:?}"
             );
+        }
+    }
+
+    /// Returns a question in the panel with its two links in one row, as laid out in `width`.
+    fn question(width: f32) -> Element<u8> {
+        let banner = Banner::note("MyGearPanel now controls the lighting of the keyboard")
+            .action("Use the memory", 7)
+            .second_action("OK", 8)
+            .in_panel();
+        render(banner, Size::new(width, 400.0), None).0
+    }
+
+    #[test]
+    fn banner_with_two_actions_sends_each_message() {
+        let banner = Banner::note("Who?").action("You", 7).second_action("Me", 8);
+        let (outside, _) = render(banner, Size::new(400.0, 40.0), None);
+        let in_panel = question(700.0);
+
+        for (element, links) in [
+            (&outside, &outside.children()[1]),
+            (&in_panel, &in_panel.children()[0].children()[2]),
+        ] {
+            let sent = links.children().iter().map(|link| {
+                let middle = link.rect().center();
+                message_at(element, middle)
+            });
+            assert_eq!(sent.collect::<Vec<_>>(), [Some(7), Some(8)]);
+        }
+    }
+
+    #[test]
+    fn banner_in_panel_puts_both_actions_below_a_narrow_text() {
+        for (width, is_below) in [(700.0, false), (300.0, true)] {
+            let element = question(width);
+
+            let strip = &element.children()[0];
+            let [text, links] = [1, 2].map(|at| strip.children()[at].rect());
+            let links_of = strip.children()[2].children();
+            let [first, second] = [0, 1].map(|at| links_of[at].rect());
+            assert_eq!(links.y >= text.bottom(), is_below, "{width}");
+            assert_eq!(links.x <= text.x, is_below, "{width}");
+            assert_eq!(first.y, second.y);
+            assert_eq!(second.x, first.right() + 12.0);
+            assert!(second.right() <= width - 12.0 && links.bottom() <= strip.rect().bottom());
+        }
+    }
+
+    #[test]
+    fn both_actions_are_told_with_the_text() {
+        let mut program = Program::new(
+            0,
+            |model, msg| *model = msg,
+            |_| question(700.0),
+            Theme::dark(),
+        );
+        program.resize(Size::new(700.0, 400.0), &mut RecordingCanvas::new());
+
+        let page = program.describe();
+
+        for link in ["Use the memory", "OK"] {
+            let told = format!("{link}: MyGearPanel now controls the lighting of the keyboard");
+            let mut nodes = page.nodes.iter();
+            assert!(nodes.any(|node| node.telling.name == told), "{page:?}");
         }
     }
 }
