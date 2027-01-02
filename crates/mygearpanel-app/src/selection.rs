@@ -8,6 +8,7 @@ use mygearpanel_ui::widget::MapPick;
 
 use crate::blend_picker::UsedBlend;
 use crate::control::{ControlChange, ControlConfig};
+use crate::picking::{HowMany, Picked};
 use crate::stored_keys::{KeyChange, ShownKeys, is_answered};
 
 /// How many color changes can be taken back.
@@ -153,8 +154,7 @@ struct Undoing {
 /// What the user picked on the drawing of the selected keyboard.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
-    parts: BTreeSet<PartId>,
-    cursor: Option<usize>,
+    picked: Picked,
     undo: Vec<Undo>,
     /// The changes of stored colors that are being taken back, the oldest wish first.
     undoing: Vec<Undoing>,
@@ -170,13 +170,13 @@ impl Selection {
     /// Returns the parts picked; none means the whole keyboard.
     #[must_use]
     pub const fn parts(&self) -> &BTreeSet<PartId> {
-        &self.parts
+        self.picked.parts()
     }
 
     /// Returns where the arrow keys are on the drawing.
     #[must_use]
     pub const fn cursor(&self) -> Option<usize> {
-        self.cursor
+        self.picked.cursor()
     }
 
     /// Forgets the changes that can be taken back.
@@ -194,36 +194,13 @@ impl Selection {
 
     /// Follows the user on the drawing of `layout`.
     pub fn pick(&mut self, layout: &KeyboardLayout, pick: &MapPick) {
-        let id = |index: usize| layout.parts().nth(index).map(|part| part.id);
-        match pick {
-            MapPick::Part(index) => {
-                self.cursor = Some(*index);
-                if let Some(part) = id(*index)
-                    && !self.parts.remove(&part)
-                {
-                    self.parts.insert(part);
-                }
-            }
-            MapPick::Frame { start, parts } => {
-                // A frame that starts on a picked part drops what it touches.
-                let start = start.and_then(id);
-                let drops = start.is_some_and(|part| self.parts.contains(&part));
-                for part in parts.iter().copied().filter_map(id) {
-                    if drops {
-                        self.parts.remove(&part);
-                    } else {
-                        self.parts.insert(part);
-                    }
-                }
-            }
-            MapPick::Cursor(index) => self.cursor = Some(*index),
-            MapPick::Clear => self.parts.clear(),
-        }
+        let part_of = |index| layout.parts().nth(index).map(|part| part.id);
+        self.picked.follow(pick, HowMany::Many, part_of);
     }
 
     /// Picks `group` and nothing else.
     pub fn pick_group(&mut self, layout: &KeyboardLayout, group: PartGroup) {
-        self.parts = group.parts(layout);
+        self.picked.pick_only(group.parts(layout));
     }
 
     /// Remembers the colors of `config` and the `blend` before `change`.

@@ -661,7 +661,7 @@ fn snap_tap_state(model: &Model, view: &DeviceView) -> SnapTapState {
     let both_arrive = both_arrive.is_some_and(|(device, pair)| shows(device, pair));
     SnapTapState {
         pairs,
-        pick: model.pair_pick,
+        pick: model.pair_pick.clone(),
         works: [KeyLayer::Plain, KeyLayer::WithFn].map(|layer| shown_works(model, view, layer)),
         example: example.map(|example| example.number),
         both_arrive: both_arrive && view.pairs_on != Some(false),
