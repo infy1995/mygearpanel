@@ -245,7 +245,9 @@ returned by `Device::keyboard_layout`:
   different: the row of the space bar, extra keys and lights. A roller (`PartKind::Roller`, that for
   the volume) or a key without a light goes into `unlit` with `KeyboardPart::unlit`,
   under a number that no other part or light has: it is a part of the tab "Keys" and
-  of its test, and the drawings of lights show its outline only. A small screen goes into
+  of its test, and the drawings of lights show its outline only. Set `is_unlit_tried` only once
+  somebody saw on a real keyboard what these parts send (`true` without such parts); until then
+  the explanation of the test says that nobody did. A small screen goes into
   `screen`. A label too long for a key of its width gets shorter forms (`KeyboardPart::shorter`); a test in
   `crates/mygearpanel-win/src/text.rs` says what each key shows at which width.
 - Take the places as plain facts from photos or the manual of the maker, never
@@ -309,7 +311,9 @@ returned by `Device::keyboard_layout`:
   the keys that Windows tells; one of them without a common number needs its scan code in
   `scan_codes.rs`. Every other key must arrive from the driver: with `ControlCapabilities::keys`,
   `poll_event` reports `InputEvent::Down` and `Up` for it and `Wheel` for a wheel, without a
-  request made for the test. A key that never arrives is shown as one that gives no answer, so
+  request made for the test. A roller needs nothing from the driver: Windows gets volume keys from
+  it, which the test takes for its two ways, unless another key of the keyboard sends one of them.
+  Check that on the device too. A key that never arrives is shown as one that gives no answer, so
   check each of them on the device. Say `fixed_keys` only if a recording or a trial shows that the keyboard
   tells also of the keys that cannot be given other work (`PartKind::Fixed`, such as Fn);
   otherwise the page says that they cannot be tested.

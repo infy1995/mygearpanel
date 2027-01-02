@@ -206,7 +206,8 @@ Fn (`122`) is among the keys too, although it works only inside the keyboard [T4
 The volume roller sends keys `103` (up) and `104` (down), pressing the wheel
 sends key `137`. The wheel and the roller of the recorded keyboard are worn:
 one step gives a burst of reports in both directions within milliseconds, so
-this recording cannot confirm the direction of the wheel. In [T2] one movement
+this recording cannot confirm the direction of the wheel. Windows gets volume up and
+volume down from the roller, also in bursts (our trial, 2027-01-02). In [T2] one movement
 gave 26 reports within 0.2 s, 15 forwards and 11 backwards.
 
 Source: [S2], [S4], [C], [T4]

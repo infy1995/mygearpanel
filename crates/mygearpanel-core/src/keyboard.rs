@@ -160,6 +160,8 @@ pub struct KeyboardLayout {
     /// drawing of the keys and not among [`parts`](Self::parts), so whatever colors
     /// lights does not see them.
     pub unlit: &'static [KeyboardPart],
+    /// Whether what the `unlit` parts send was seen on a real keyboard.
+    pub is_unlit_tried: bool,
     /// The small screen on it, if it has one.
     pub screen: Option<Place>,
     /// The keys without a meaning of their own (G keys), in their order.

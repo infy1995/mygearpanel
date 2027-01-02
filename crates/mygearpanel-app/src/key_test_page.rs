@@ -1,7 +1,7 @@
 //! The test of the keys on the tab "Keys": its drawing while it runs, and the group that
 //! starts it, follows it and shows its result.
 
-use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId};
+use mygearpanel_core::{KeyboardLayout, KeyboardPart, PartId, PartLabel, PartName};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::tell::Tone;
 use mygearpanel_ui::theme::Glyph;
@@ -56,25 +56,23 @@ pub(crate) fn tested_part(
     let source = test.source(id);
     // Nobody tells when a key comes up after the end.
     let part = part.selected(!test.is_over() && test.down().contains(&id));
-    let jumps = test.wheel() == Some(id) && test.wheel_jumps().is_some();
+    let jumps = test.wheel_jumps(id).is_some();
     let part = if jumps {
         part.icon(Some(Glyph::WARNING))
-            .says(strings.wheel_jumps_back)
+            .says(strings.turn_jumps_heard)
     } else {
         part
     };
     if !test.tested().contains(&id) {
-        return if source.is_some_and(Source::can_answer) {
-            // A wheel that was pressed misses a turn.
-            let is_pressed =
-                test.wheel() == Some(id) && !test.wheel_misses().contains(&WheelCheck::Press);
-            if is_pressed {
-                part
-            } else {
-                part.says(strings.key_not_seen)
-            }
-        } else {
+        let (did, misses) = test.wheel_checks(id);
+        return if !source.is_some_and(Source::can_answer) {
             part.tone(PartTone::Dim).says(strings.key_cannot_be_tested)
+        } else if jumps {
+            part
+        } else if did.is_empty() {
+            part.says(strings.key_not_seen)
+        } else {
+            part.says(&(strings.turn_misses)(&in_words(&misses, strings)))
         };
     }
     let part = part.tone(PartTone::Tinted).marked(true);
@@ -149,38 +147,64 @@ fn help(model: &Model, view: &DeviceView, layout: &'static KeyboardLayout) -> St
         let names: Vec<_> = parts.map(|part| full_name(layout, part, strings)).collect();
         (!names.is_empty()).then(|| text(&listed(names, MOST_NAMES_IN_HELP, strings.more_keys)))
     };
+    let has_roller = sources.values().any(|&source| source == Source::Roller);
     let has_wheel = layout.has_wheel && sources.values().any(|&source| source == Source::Driver);
+    let has_play = key_parts(layout).any(|part| part.label == PartLabel::Named(PartName::Play));
+    let extras: Vec<_> = [
+        (has_wheel || has_roller, strings.key_test_wheel_help),
+        (has_roller, strings.key_test_roller_help),
+        (
+            has_roller && !layout.is_unlit_tried,
+            strings.key_test_untried_help,
+        ),
+        (has_play, strings.key_test_play_help),
+    ]
+    .into_iter()
+    .filter_map(|(is_said, sentence)| is_said.then_some(sentence))
+    .collect();
+    // One paragraph, as the smallest window has no room for more.
+    let extras = (!extras.is_empty()).then(|| extras.join(" "));
     let has_debounce = view.capabilities.debounce_levels.is_some();
     let lines = [
         with(None, strings.keys_cannot_be_tested),
         with(Some(Source::Changed), strings.keys_not_at_default),
         with(Some(Source::Uncontrolled), strings.keys_need_control),
         with(Some(Source::Driver), strings.keys_by_signal),
-        has_wheel.then(|| strings.key_test_wheel_help.to_owned()),
+        extras,
         Some(strings.key_test_help.to_owned()),
         has_debounce.then(|| strings.key_test_debounce_help.to_owned()),
     ];
     lines.into_iter().flatten().collect::<Vec<_>>().join("\n")
 }
 
-/// Returns what the wheel `misses`, and how to turn it if it has to be turned.
-fn wheel_line(misses: &[WheelCheck], strings: &Strings) -> String {
-    let line = (strings.wheel_misses)(&missing(misses, strings));
-    if misses == [WheelCheck::Press] {
-        line
-    } else {
-        format!("{line}. {}", strings.wheel_how)
+/// Returns what the wheel or the roller `name` did and what it `misses`, and how to turn it if it
+/// has to be turned.
+fn wheel_line(name: &str, did: &[WheelCheck], misses: &[WheelCheck], strings: &Strings) -> String {
+    let mut line = (strings.turn_seen)(name, &in_words(did, strings));
+    if !misses.is_empty() {
+        let missing = (strings.turn_missing)(&in_words(misses, strings));
+        line = format!("{line} {missing}");
     }
+    if misses.iter().any(|check| *check != WheelCheck::Press) {
+        line = format!("{line} {}", strings.turn_how);
+    }
+    line
 }
 
-/// Returns what the wheel `misses`, in words.
-fn missing(misses: &[WheelCheck], strings: &Strings) -> String {
-    let words = misses.iter().map(|check| match check {
-        WheelCheck::Turn => strings.wheel_turn,
-        WheelCheck::TurnBack => strings.wheel_turn_back,
-        WheelCheck::Press => strings.wheel_press,
-    });
+/// Returns `checks` in words.
+fn in_words(checks: &[WheelCheck], strings: &Strings) -> String {
+    let words = checks.iter().map(|check| word_of(*check, strings));
     words.collect::<Vec<_>>().join(", ")
+}
+
+const fn word_of(check: WheelCheck, strings: &Strings) -> &'static str {
+    match check {
+        WheelCheck::Right => strings.turn_right,
+        WheelCheck::Left => strings.turn_left,
+        WheelCheck::Press => strings.turn_press,
+        WheelCheck::Quieter => strings.turn_quieter,
+        WheelCheck::Louder => strings.turn_louder,
+    }
 }
 
 /// Returns the first `most` of `names` and how many more there are.
@@ -208,29 +232,27 @@ impl TestLines<'_> {
     fn progress(&self, listens: bool) -> Element<Msg> {
         let strings = self.strings;
         let end = Button::primary(strings.end_key_test).on_click(Msg::KeyTest(KeyTestMsg::Stop));
-        let (how, paused) = (strings.key_test_how, strings.key_test_paused);
-        let what = if listens { how } else { paused };
-        let misses = self.test.wheel_misses();
-        let wheel = (listens && self.test.is_at_wheel() && !misses.is_empty())
-            .then(|| wheel_line(&misses, strings));
-        let mut longest = vec![Label::new(how).into()];
-        if self.test.wheel().is_some() {
-            let all = [WheelCheck::TurnBack, WheelCheck::Press];
-            longest.push(Label::new(wheel_line(&all, strings)).into());
-        }
+        let what = if listens {
+            self.how()
+        } else {
+            strings.key_test_paused
+        };
+        let wheel = self.wheel_now().filter(|_| listens);
         let line = Element::from(Label::new(wheel.as_deref().unwrap_or(what)))
             .announced(Tone::Polite, wheel);
-        let doubles = match self.faults(full_name) {
+        let doubles = match self.faults(full_name, true) {
             Some(text) => {
-                let told = self.faults(told_name);
+                // Without the count of the jumps, so that not each of them is told.
+                let told = self.faults(told_name, false);
                 warning(&text).announced(Tone::Urgent, told)
             }
             None => muted(strings.no_double_presses),
         };
         Element::column(vec![
             self.first_line(Element::from(end).leaves_focus_near().key("end key test")),
-            line.room_for(longest),
-            doubles.room_for(vec![warning(&self.longest_faults())]),
+            // In a column each stands at the top of its room, so that no line moves.
+            Element::column(vec![line]).room_for(self.longest_lines()),
+            Element::column(vec![doubles]).room_for(vec![warning(&self.longest_faults())]),
         ])
         .spacing(Space::S)
         .announced(Tone::Polite, Some(what.to_owned()))
@@ -239,11 +261,11 @@ impl TestLines<'_> {
     /// Returns what the test found, with the button that starts another one.
     fn result(&self, start: Element<Msg>) -> Element<Msg> {
         let strings = self.strings;
-        let doubles = match self.faults(full_name) {
+        let doubles = match self.faults(full_name, true) {
             Some(text) => warning(&text),
             None => Label::new(strings.no_key_typed_twice).into(),
         };
-        let told_doubles = self.faults(told_name);
+        let told_doubles = self.faults(told_name, true);
         let told_doubles = told_doubles.unwrap_or_else(|| strings.no_key_typed_twice.to_owned());
         let told = [self.tested(), told_doubles].into_iter();
         let told: Vec<_> = told
@@ -283,11 +305,70 @@ impl TestLines<'_> {
         (self.strings.tested_keys)(tested, all)
     }
 
-    /// Returns the keys that typed twice and how often, and whether the wheel jumps, if any did.
-    fn faults(&self, name_of: NameOf) -> Option<String> {
-        let jumps = self.test.wheel_jumps().map(self.strings.wheel_jumps);
+    /// Returns what to do before any key was pressed, and how to end the test.
+    fn how(&self) -> &'static str {
+        let mut parts = key_parts(self.layout);
+        if parts.any(|part| self.test.source(part.id) == Some(Source::Roller)) {
+            self.strings.key_test_how_with_roller
+        } else {
+            self.strings.key_test_how
+        }
+    }
+
+    /// Returns what the wheel or the roller that was used last did and misses, or how to begin with
+    /// the roller once it is next; `None` if there is nothing to say of them.
+    fn wheel_now(&self) -> Option<String> {
+        let (test, strings) = (self.test, self.strings);
+        let last = key_parts(self.layout).find(|part| test.at_wheel() == Some(part.id));
+        let last = last.map(|part| (part, test.wheel_checks(part.id)));
+        let misses_any = last
+            .as_ref()
+            .is_some_and(|(_, (_, misses))| !misses.is_empty());
+        if !misses_any && test.is_roller_next() {
+            return Some(strings.roller_quiet_first.to_owned());
+        }
+        let (part, (did, misses)) = last.filter(|(_, (did, _))| !did.is_empty())?;
+        let name = full_name(self.layout, part, strings);
+        Some(wheel_line(&name, &did, &misses, strings))
+    }
+
+    /// Returns the texts that can need the most room in the line of what to do.
+    fn longest_lines(&self) -> Vec<Element<Msg>> {
+        let strings = self.strings;
+        let wheels = key_parts(self.layout).filter_map(|part| {
+            let (did, misses) = self.test.wheel_checks(part.id);
+            let all = [did, misses].concat();
+            let (first, others) = all.split_first()?;
+            let name = full_name(self.layout, part, strings);
+            Some(wheel_line(&name, &[*first], others, strings))
+        });
+        let fixed = [self.how(), strings.roller_quiet_first].map(str::to_owned);
+        let lines = fixed.into_iter().chain(wheels);
+        lines.map(|line| Label::new(&line).into()).collect()
+    }
+
+    /// Returns the keys that typed twice and how often, and which wheel or roller jumps, if any
+    /// did; how often it did only with `has_jumps`.
+    fn faults(&self, name_of: NameOf, has_jumps: bool) -> Option<String> {
+        let jumps = key_parts(self.layout).filter_map(|part| {
+            let count = self.test.wheel_jumps(part.id)?;
+            let text = self.jumps(part, name_of)?;
+            Some(if has_jumps {
+                format!("{text} ({count}×)")
+            } else {
+                text
+            })
+        });
         let faults: Vec<_> = self.doubles(name_of).into_iter().chain(jumps).collect();
         (!faults.is_empty()).then(|| faults.join(". "))
+    }
+
+    /// Says that `part` jumps between its two ways; `None` if it is no wheel and no roller.
+    fn jumps(&self, part: &KeyboardPart, name_of: NameOf) -> Option<String> {
+        let name = name_of(self.layout, part, self.strings);
+        let [one, other] = self.test.wheel_ways(part.id)?;
+        let [one, other] = [one, other].map(|way| word_of(way, self.strings));
+        Some((self.strings.turn_jumps)(&name, one, other))
     }
 
     /// Returns the keys that typed twice and how often, if any did. The line of a test
@@ -322,8 +403,14 @@ impl TestLines<'_> {
         names.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
         let doubles =
             (self.strings.double_presses)(&listed(names, MOST_NAMES, self.strings.more_keys));
-        let wheel = self.test.wheel();
-        let jumps = wheel.map(|_| (self.strings.wheel_jumps)(MOST_DOUBLES));
+        let jumps = key_parts(self.layout)
+            .filter(|part| self.test.source(part.id).is_some_and(Source::can_answer))
+            .filter_map(|part| {
+                Some(format!(
+                    "{} ({MOST_DOUBLES}×)",
+                    self.jumps(part, full_name)?
+                ))
+            });
         let all: Vec<_> = std::iter::once(doubles).chain(jumps).collect();
         all.join(". ")
     }
@@ -360,19 +447,16 @@ impl TestLines<'_> {
     }
 
     /// Returns the names of the keys with `is_named`, in the order of the drawing. That of a
-    /// wheel that did something says what it did not do.
+    /// wheel or a roller that did something says what it did not do.
     fn names(&self, is_named: impl Fn(PartId) -> bool, name_of: NameOf) -> Vec<String> {
-        let misses = self.test.wheel_misses();
         let parts = key_parts(self.layout).filter(|part| is_named(part.id));
         let names = parts.map(|part| {
             let name = name_of(self.layout, part, self.strings);
-            let is_part_tested = self.test.wheel() == Some(part.id)
-                && !misses.is_empty()
-                && misses != [WheelCheck::Turn, WheelCheck::Press];
-            if is_part_tested {
-                format!("{name} ({})", missing(&misses, self.strings))
-            } else {
+            let (did, misses) = self.test.wheel_checks(part.id);
+            if did.is_empty() || misses.is_empty() {
                 name
+            } else {
+                format!("{name} ({})", in_words(&misses, self.strings))
             }
         });
         names.collect()

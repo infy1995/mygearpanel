@@ -237,6 +237,7 @@ pub const K100_LAYOUT: KeyboardLayout = KeyboardLayout {
         PartName::VolumeRoller,
         ROLLER,
     )],
+    is_unlit_tried: true,
     screen: None,
     macro_keys: &[
         PartId(131),

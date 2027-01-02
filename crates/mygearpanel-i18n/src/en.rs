@@ -120,6 +120,7 @@ pub(crate) const EN: Strings = Strings {
     start_key_test: "Start the test",
     end_key_test: "End",
     key_test_how: "Press each key a few times. Hold Esc for 2 seconds and let go to end.",
+    key_test_how_with_roller: "Press each key a few times. Turn the roller down first. Hold Esc for 2 seconds and let go to end.",
     key_test_paused: "Paused: click this window to go on.",
     tested_keys,
     double_presses,
@@ -137,18 +138,26 @@ pub(crate) const EN: Strings = Strings {
     keys_not_at_default,
     keys_need_control,
     keys_by_signal,
-    wheel_misses,
-    wheel_turn: "turning",
-    wheel_turn_back: "turn the other way",
-    wheel_press: "pressing",
-    wheel_how: "Turn slowly one way, stop, then the other way.",
-    wheel_jumps,
-    wheel_jumps_back: "jumps back",
-    key_test_wheel_help: "“Wheel jumps back”: you turn one way, but it signals both.",
+    turn_right: "right",
+    turn_left: "left",
+    turn_press: "press",
+    turn_quieter: "quieter",
+    turn_louder: "louder",
+    turn_seen,
+    turn_missing,
+    turn_misses,
+    turn_how: "Turn slowly and stop between the ways.",
+    roller_quiet_first: "The roller changes the volume: turn it down first, then up.",
+    turn_jumps,
+    turn_jumps_heard: "jumps",
+    key_test_wheel_help: "“Jumps”: you turn one way, but it signals both.",
+    key_test_untried_help: "Nobody has tried the roller and the media key on a real keyboard yet. No reaction does not have to mean a fault.",
+    key_test_roller_help: "Pressing the roller is not checked.",
+    key_test_play_help: "The play key may start music.",
     key_test_help: "Press calmly, one key at a time. Test a single double press again: fast \
                     tapping can cause it. Keys of another keyboard count too.\nThe Windows key may \
-                    open Start; while it is locked, the test does not see it. Volume keys still \
-                    work. Nothing is saved.",
+                    open Start; while it is locked, the test does not see it. The volume \
+                    changes during the test. Nothing is saved.",
     key_test_debounce_help: "If a key types twice, a higher debounce level can help.",
     backup: "Backup of the settings",
     backup_help: "MyGearPanel saves the settings of the device before it changes them for the first time, and never overwrites that file. Here you can put them back.",
@@ -1183,12 +1192,20 @@ fn keys_by_signal(keys: &str) -> String {
     format!("Signal only, no double presses: {keys}.")
 }
 
-fn wheel_jumps(count: u32) -> String {
-    format!("Wheel jumps back: {count}×")
+fn turn_seen(name: &str, ways: &str) -> String {
+    format!("{name}, seen: {ways}.")
 }
 
-fn wheel_misses(what: &str) -> String {
-    format!("Wheel, missing: {what}")
+fn turn_missing(ways: &str) -> String {
+    format!("Missing: {ways}.")
+}
+
+fn turn_misses(ways: &str) -> String {
+    format!("missing: {ways}")
+}
+
+fn turn_jumps(name: &str, one: &str, other: &str) -> String {
+    format!("{name} jumps: {one} and {other}")
 }
 
 fn more_keys_without_dot(count: usize) -> String {

@@ -1224,7 +1224,8 @@ fn key_of_the_drawing_says_whether_it_was_tested() {
         "Caps Lock, tested, signal only",
         "Q, tested",
         "G3, no press seen",
-        "Wheel, no press seen",
+        "Wheel, missing: left, press",
+        "Volume roller, missing: quieter",
         "Fn, no press seen",
     ] {
         assert!(said.contains(&name), "{name}: {said:#?}");
@@ -1232,10 +1233,10 @@ fn key_of_the_drawing_says_whether_it_was_tested() {
 }
 
 #[test]
-fn test_tells_what_the_wheel_did_not_do_yet() {
+fn test_tells_what_the_roller_did_not_do_yet() {
     let news = news_of("keyboard-key-test-controlled");
-    let missing = "Wheel, missing: turn the other way, pressing. \
-                   Turn slowly one way, stop, then the other way.";
+    let missing = "Volume roller, seen: louder. Missing: quieter. \
+                   Turn slowly and stop between the ways.";
     assert!(
         news.iter()
             .any(|it| it.1 == Tone::Polite && it.2 == missing)

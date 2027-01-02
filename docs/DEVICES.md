@@ -21,12 +21,15 @@ pressed, and which typed twice: pressed again almost at once after they came up.
 profile key, the lock, the wheel, Fn and the keys G1 to G6 of the K100, and its keys with other work,
 can be tested while MyGearPanel controls it: whether their signal comes, not whether they
 type twice. Until the test ends they do nothing else. The wheel has to be turned both ways and
-pressed; one that turns back and forth within a single turn is named, with how often it did.
+pressed. The volume roller of the K100 and of the Apex Pro has to be turned both ways, also
+while MyGearPanel does not control the keyboard; whether it can be pressed is not checked, and the
+volume changes meanwhile. A wheel or a roller that turns back and forth within a single turn is
+named, with how often it did. That of the Apex Pro was never tried here: what its roller and
+its media key send is not confirmed.
 On the Onionite a key that was given another single key counts by that key; one with a shortcut, a
 macro, nothing, or the work of another key is named and can be tested once it is back at
 "Default". The keys that such a shortcut presses count as tested with it. Fn of
-the other keyboards cannot be tested, the volume roller of the K100 is not part of the test, and the Windows key gives no
-answer while it is locked. Keys of another keyboard count too. Nothing is saved, and nothing is
+the other keyboards cannot be tested, and the Windows key gives no answer while it is locked. Keys of another keyboard count too. Nothing is saved, and nothing is
 sent to the keyboard for the test.
 
 The tab "Device" of every device ends with how it is connected. With it stands the firmware

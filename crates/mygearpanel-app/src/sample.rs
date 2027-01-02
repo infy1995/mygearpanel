@@ -51,7 +51,7 @@ use crate::oled::{
 };
 use crate::pair_pick::PairsMsg;
 use crate::profiles::ProfileMsg;
-use crate::scan_codes::scan_code_of;
+use crate::scan_codes::{scan_code_of, scan_code_of_work};
 use crate::selection::{DrawingMsg, PartGroup};
 use crate::settings_store::DeviceKey;
 
@@ -1260,6 +1260,14 @@ fn controlled_key_test_steps() -> Vec<Msg> {
         steps.extend([InputEvent::Down(part), InputEvent::Up(part)].map(heard));
     }
     steps.push(heard(InputEvent::Wheel(1)));
+    // The roller, one way.
+    let louder = scan_code_of_work(KeyWork::Media(MediaKey::VolumeUp));
+    let turn = louder.map(|key| RawKey {
+        key,
+        change: RawKeyChange::Down,
+        at: *AT,
+    });
+    steps.extend(turn.map(|key| Msg::KeyTest(KeyTestMsg::Key(key))));
     steps
 }
 
