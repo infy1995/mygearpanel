@@ -5,6 +5,7 @@ use mygearpanel_ui::widget::MapPick;
 
 use crate::key_actions::key_parts;
 use crate::macros::{Pauses, PlayMode, PressChange};
+use crate::picking::{HowMany, Picked, clicked};
 
 /// The kinds of work a key can do. Some need one more choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,8 +85,7 @@ pub enum KeysMsg {
 /// The key being changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyEditor {
-    part: Option<PartId>,
-    cursor: Option<usize>,
+    picked: Picked,
     /// The layer in view, of a keyboard that has more than one.
     layer: KeyLayer,
     /// Whether the next click says which key it presses.
@@ -103,8 +103,8 @@ pub struct KeyEditor {
 impl KeyEditor {
     /// Returns the key being changed.
     #[must_use]
-    pub const fn part(&self) -> Option<PartId> {
-        self.part
+    pub fn part(&self) -> Option<PartId> {
+        self.picked.parts().first().copied()
     }
 
     /// Returns the layer in view.
@@ -116,7 +116,7 @@ impl KeyEditor {
     /// Returns where the arrow keys are on the drawing.
     #[must_use]
     pub const fn cursor(&self) -> Option<usize> {
-        self.cursor
+        self.picked.cursor()
     }
 
     /// Returns whether the next click says which key it presses.
@@ -159,14 +159,14 @@ impl KeyEditor {
     }
 
     /// Shows the options of `kind`.
-    pub const fn open(&mut self, kind: ActionKind) {
+    pub fn open(&mut self, kind: ActionKind) {
         self.choose(false);
         self.opened = Some(kind);
     }
 
     /// Shows what all the keys do on `layer`: no key is picked.
-    pub const fn show_layer(&mut self, layer: KeyLayer) {
-        self.part = None;
+    pub fn show_layer(&mut self, layer: KeyLayer) {
+        self.picked.pick_only([]);
         self.choose(false);
         self.layer = layer;
     }
@@ -175,27 +175,27 @@ impl KeyEditor {
     pub(crate) fn show_key(&mut self, layout: &KeyboardLayout, layer: KeyLayer, part: PartId) {
         if let Some(index) = key_parts(layout).position(|key| key.id == part) {
             *self = Self {
-                part: Some(part),
-                cursor: Some(index),
                 layer,
                 ..Self::default()
             };
+            let click = MapPick::Part(index);
+            self.picked.follow(&click, HowMany::One, |_| Some(part));
         }
     }
 
     /// Shows what pressing the wheel does, or what turning it does.
-    pub const fn show_pressing(&mut self, is_pressing: bool) {
+    pub fn show_pressing(&mut self, is_pressing: bool) {
         self.choose(false);
         self.is_pressing = is_pressing;
     }
 
     /// Starts or gives up choosing the key to press. The options of another
     /// kind of work are closed, and no press of a macro is picked any more.
-    pub const fn choose(&mut self, is_choosing: bool) {
+    pub fn choose(&mut self, is_choosing: bool) {
         self.has_missed = false;
         self.opened = None;
         self.press = None;
-        self.is_choosing = is_choosing && self.part.is_some();
+        self.is_choosing = is_choosing && !self.picked.parts().is_empty();
     }
 
     /// Follows the user on the drawing of `layout`. Returns the key being
@@ -207,37 +207,26 @@ impl KeyEditor {
         pick: &MapPick,
         key_of: impl FnOnce(PartId) -> Option<Key>,
     ) -> Option<(PartId, Key)> {
-        let index = match pick {
-            // One key at a time: a frame is a click that slipped.
-            MapPick::Part(index)
-            | MapPick::Frame {
-                start: Some(index), ..
-            } => *index,
-            MapPick::Frame { start: None, .. } => return None,
-            MapPick::Cursor(index) => {
-                self.cursor = Some(*index);
-                return None;
-            }
-            MapPick::Clear => {
-                if !self.is_choosing {
-                    self.part = None;
-                }
+        let part_of = |index| key_parts(layout).nth(index).map(|part| part.id);
+        if self.is_choosing {
+            if *pick == MapPick::Clear {
                 self.choose(false);
                 return None;
             }
-        };
-        let picked = key_parts(layout).nth(index)?.id;
-        self.cursor = Some(index);
-        if self.is_choosing {
-            let chosen = self.part.zip(key_of(picked));
-            self.has_missed = chosen.is_none();
-            self.is_choosing = self.has_missed;
-            return chosen;
+            if let Some(index) = clicked(pick) {
+                let pressed = part_of(index)?;
+                let cursor = MapPick::Cursor(index);
+                self.picked.follow(&cursor, HowMany::One, part_of);
+                let chosen = self.part().zip(key_of(pressed));
+                self.has_missed = chosen.is_none();
+                self.is_choosing = self.has_missed;
+                return chosen;
+            }
         }
-        self.choose(false);
-        self.is_pressing = false;
-        // A second click drops the key.
-        self.part = (self.part != Some(picked)).then_some(picked);
+        if self.picked.follow(pick, HowMany::One, part_of) {
+            self.choose(false);
+            self.is_pressing = false;
+        }
         None
     }
 }
@@ -330,10 +319,8 @@ mod tests {
 
             assert_eq!(editor.pick(&LAYOUT, &second, code_of), None);
 
-            let dropped = KeyEditor {
-                cursor: Some(index),
-                ..KeyEditor::default()
-            };
+            let mut dropped = KeyEditor::default();
+            dropped.pick(&LAYOUT, &MapPick::Cursor(index), code_of);
             assert_eq!(editor, dropped);
         }
         // While a key to press is chosen it is one like any other.

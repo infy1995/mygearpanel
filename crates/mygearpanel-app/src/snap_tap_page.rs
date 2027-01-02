@@ -103,7 +103,7 @@ pub(crate) fn snap_tap_tab(
         view,
         layout,
         pairs: state.pairs.as_ref(),
-        pick: state.pick,
+        pick: &state.pick,
         works: &state.works,
         both_arrive: state.both_arrive,
         can_change: state.can_change,
@@ -232,7 +232,7 @@ struct PairsPage<'a> {
     layout: &'static KeyboardLayout,
     /// `None` until they are read.
     pairs: Option<&'a ShownPairs>,
-    pick: PairPick,
+    pick: &'a PairPick,
     works: &'a [Option<ShownWorks>; 2],
     both_arrive: bool,
     can_change: bool,

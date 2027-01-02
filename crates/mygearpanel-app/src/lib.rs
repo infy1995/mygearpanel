@@ -104,6 +104,7 @@ pub mod options;
 mod own_keys;
 pub mod pair_pick;
 mod part_colors;
+mod picking;
 pub mod preferences;
 mod profile_menu;
 pub mod profiles;
