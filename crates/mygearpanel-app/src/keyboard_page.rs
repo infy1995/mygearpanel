@@ -24,7 +24,7 @@ use crate::blend_picker::{BlendEdit, BlendShown, KeysPicker};
 use crate::color_picker::{
     ColorPick, ColorPicker, ColorPlace, ColorTarget, CurrentColor, color_name,
 };
-use crate::control::{ControlChange, ControlConfig};
+use crate::control::{ControlChange, ControlConfig, Source};
 use crate::device_page::TabContent;
 use crate::devices::DeviceView;
 use crate::effects::{
@@ -153,7 +153,10 @@ pub(crate) fn take_over_group(
 ) -> Element<Msg> {
     let button = Button::primary(strings.take_control);
     let button = if view.connection.is_some() {
-        button.on_click(Msg::ChangeControl(view.key, ControlChange::Enabled(true)))
+        button.on_click(Msg::ChangeControl(
+            view.key,
+            ControlChange::Source(Source::App),
+        ))
     } else {
         button
     };
@@ -254,7 +257,7 @@ pub(crate) fn lighting_tab(
     let enabled = view.connection.is_some();
     let brightness = lighting_state.brightness;
     if let Some((lights, layout)) = controlled
-        .filter(|lights| lights.control.enabled)
+        .filter(|lights| lights.control.source == Source::App)
         .zip(view.layout)
     {
         return TabContent {
@@ -345,7 +348,7 @@ pub(crate) fn still_frame(
     state: LightingState,
     control: Option<&ControlConfig>,
 ) -> Option<LightFrame> {
-    if let Some(control) = control.filter(|control| control.enabled) {
+    if let Some(control) = control.filter(|control| control.source == Source::App) {
         let ControlConfig { effect, edge, .. } = *control;
         let scene = Scene {
             layout,

@@ -34,7 +34,7 @@ use crate::blend_picker::{self, BlendEdit, FillMsg, UsedBlend};
 use crate::charged::{ChargeNotice, ChargedWatch};
 use crate::color_from_key;
 use crate::color_picker::{BLACK, ColorPick, ColorPlace, ColorTarget, CurrentColor, Picked};
-use crate::control::{ControlChange, ControlConfig};
+use crate::control::{ControlChange, ControlConfig, Source};
 use crate::data_file::FileProblem;
 use crate::device_page;
 use crate::device_tab::SleepState;
@@ -1426,8 +1426,9 @@ pub fn stored_keys_in_view(model: &Model) -> Option<(DeviceKey, KeyLayer)> {
 fn effect_in_view(model: &Model) -> Option<(DeviceKey, EffectKind)> {
     let view = tab_in_view(model, DeviceTab::Lighting)?;
     view.connection.and(view.controlled_layout())?;
-    let control = model.preferences.control_config(view.key);
-    let is_shown = control.enabled && controlled_lights(model, &control).shows_effect();
+    let control = control_in_use(model, view.key);
+    let is_shown =
+        control.source == Source::App && controlled_lights(model, &control).shows_effect();
     is_shown.then_some((view.key, control.effect.kind))
 }
 
@@ -2779,7 +2780,7 @@ pub(crate) fn change_control_by(
         // The next click on the drawing must not change the key again.
         model.key_editor.choose(false);
     }
-    if matches!(change, ControlChange::Enabled(_)) {
+    if matches!(change, ControlChange::Source(_)) {
         model.profile_menu = None;
     }
     let before = model.preferences.control_config(device);
@@ -2818,6 +2819,7 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
     let mut profiles = model.preferences.control_profiles(device);
     let is_selected = is_selected(model, device);
     let is_there = can_use_profiles(&model.device_views, device);
+    let is_controlled = source_in_use(model, device) == Source::App;
     // Whatever is done with the profiles ends the menu. What it showed is read before.
     let shown = model.profile_menu.take_if(|(key, _)| *key == device);
     let opens = match msg {
@@ -2828,14 +2830,14 @@ fn change_profile(model: &mut Model, device: DeviceKey, msg: ProfileMsg) -> Effe
     if let Some(menu) = opens
         && is_selected
         && is_there
-        && profiles.is_enabled()
+        && is_controlled
     {
         model.profile_menu = Some((device, menu));
         // Never two popups at once.
         model.open_help = None;
         return Effect::None;
     }
-    let is_switched = profiles.is_enabled()
+    let is_switched = is_controlled
         && match msg {
             ProfileMsg::Choose(index) => profiles.choose(index),
             ProfileMsg::Next => profiles.go_to_next(),
@@ -3224,9 +3226,10 @@ fn macro_to_change(
     device: DeviceKey,
     layout: &'static KeyboardLayout,
 ) -> Option<PartId> {
-    let config = model.preferences.control_config(device);
+    let config = control_in_use(model, device);
     let part = model.key_editor.part()?;
-    let plays = config.enabled && config.action_of(layout, part) == Some(KeyAction::Macro(()));
+    let plays = config.source == Source::App
+        && config.action_of(layout, part) == Some(KeyAction::Macro(()));
     (plays && model.recording.is_none()).then_some(part)
 }
 
@@ -3343,6 +3346,20 @@ fn selected_device_tab_count(model: &Model) -> usize {
         .device_views
         .get(model.selected_device)
         .map_or(0, |view| tabs_of(view).len())
+}
+
+/// Returns who controls the keyboard `device` now.
+pub(crate) fn source_in_use(model: &Model, device: DeviceKey) -> Source {
+    model.preferences.control_source(device).in_use()
+}
+
+/// Returns the choices in force for the keyboard `device`, with who controls it now as their
+/// source. Only for showing them: what is saved is the choice of the user.
+pub(crate) fn control_in_use(model: &Model, device: DeviceKey) -> ControlConfig {
+    ControlConfig {
+        source: source_in_use(model, device),
+        ..model.preferences.control_config(device)
+    }
 }
 
 /// Returns whether the worker leaves `view` alone because its vendor
@@ -4816,7 +4833,10 @@ mod tests {
             tabs_of(&keyboard),
             [DeviceTab::Lighting, DeviceTab::Keys, DeviceTab::Device]
         );
+        let key = keyboard.key;
         let mut model = model_with(keyboard);
+        let memory = ControlChange::Source(Source::Device);
+        update(&mut model, Msg::ChangeControl(key, memory));
         let strings = model.strings();
 
         let lighting = texts(&model);
@@ -6312,8 +6332,11 @@ mod tests {
                 if !connected {
                     view.connection = None;
                 }
+                let key = view.key;
                 let tabs = tabs_of(&view);
                 let mut model = model_with(view);
+                let memory = ControlChange::Source(Source::Device);
+                update(&mut model, Msg::ChangeControl(key, memory));
                 model.language = language;
                 let strings = model.strings();
                 let kept = keeper.map(|keeper| match keeper {

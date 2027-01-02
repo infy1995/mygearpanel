@@ -79,7 +79,7 @@ use mygearpanel_ui::shell::SessionState;
 use crate::app::Msg;
 use crate::battery_history::BatteryHistory;
 use crate::calendar::{Date, SECONDS_PER_DAY};
-use crate::control::{ControlConfig, Output};
+use crate::control::{ControlConfig, Output, Source};
 use crate::data_file::{
     DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file, app_data_folder,
 };
@@ -2322,7 +2322,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 }
             }
             Command::SetControl(key, config) => {
-                if !config.enabled {
+                if config.source == Source::Device {
                     // Nobody waits for it any more.
                     self.note_success(key, FailedAction::TakeControl, None);
                 }
@@ -5294,8 +5294,16 @@ mod tests {
             let (commands, receiver) = mpsc::channel();
             // The save-failure test gives a path that cannot be written.
             let _ = store.save(&mut DataFile::new(path));
+            let mut worker = Worker::new(environment, send, store, Some(DataFile::new(path)));
+            // A test about the control asks for it, and the others are not about it.
+            let memory = || ControlConfig {
+                source: Source::Device,
+                ..ControlConfig::default()
+            };
+            let keyboards = [KEPT_KEY, OTHER_KEPT_KEY].map(|key| (key, memory()));
+            worker.set_control_configs(keyboards.into());
             Self {
-                worker: Worker::new(environment, send, store, Some(DataFile::new(path))),
+                worker,
                 found,
                 g_hub,
                 steelseries_gg,
@@ -11042,7 +11050,7 @@ mod tests {
     impl Harness {
         fn set_control(&self, enabled: bool, wheel: WheelAction) {
             self.send_control(ControlConfig {
-                enabled,
+                source: if enabled { Source::App } else { Source::Device },
                 wheel,
                 ..ControlConfig::default()
             });
@@ -11089,7 +11097,7 @@ mod tests {
         let dir = TempDir::new("control-lights");
         let (mut harness, state) = limited_harness(&dir, ControlCapabilities::default());
         harness.send_control(ControlConfig {
-            enabled: true,
+            source: Source::App,
             effect: LightEffect {
                 kind: EffectKind::KeyGlow,
                 ..LightEffect::default()
@@ -11184,7 +11192,7 @@ mod tests {
         harness.turn_at(Duration::from_secs(2));
         assert_eq!(take_control_calls(&state), [""; 0]);
         let config = ControlConfig {
-            enabled: true,
+            source: Source::App,
             color: red,
             wheel: WheelAction::Nothing,
             ..ControlConfig::default()
@@ -11523,7 +11531,7 @@ mod tests {
     /// Returns choices that keep the control, where `part` does `action`.
     fn with_key(part: PartId, action: &str) -> ControlConfig {
         ControlConfig {
-            enabled: true,
+            source: Source::App,
             keys: [(part, parse_action(action).unwrap())].into(),
             ..ControlConfig::default()
         }
@@ -11611,7 +11619,7 @@ mod tests {
         let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
         let (g1, g2) = (PartId(131), PartId(132));
         harness.send_control(ControlConfig {
-            enabled: true,
+            source: Source::App,
             keys: [
                 (g1, parse_action("key:ctrl+43").unwrap()),
                 (g2, parse_action("key:ctrl+56").unwrap()),
@@ -11698,7 +11706,7 @@ mod tests {
         let dir = TempDir::new("control-lock-empty");
         let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
         harness.send_control(ControlConfig {
-            enabled: true,
+            source: Source::App,
             shortcuts: BTreeSet::new(),
             ..ControlConfig::default()
         });
@@ -11716,7 +11724,7 @@ mod tests {
         let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
         press_lock(&mut harness, &state);
         let with = |shortcuts: &[Shortcut]| ControlConfig {
-            enabled: true,
+            source: Source::App,
             shortcuts: shortcuts.iter().copied().collect(),
             ..ControlConfig::default()
         };
@@ -12042,7 +12050,7 @@ mod tests {
     /// Returns choices that keep the control, where the `keys` play macros.
     fn with_macros(keys: &[(PartId, &str)]) -> ControlConfig {
         ControlConfig {
-            enabled: true,
+            source: Source::App,
             wheel: WheelAction::Volume,
             keys: keys
                 .iter()
@@ -13102,7 +13110,7 @@ mod tests {
     /// Returns choices that keep the control, with the effect `text`.
     fn with_effect(text: &str) -> ControlConfig {
         ControlConfig {
-            enabled: true,
+            source: Source::App,
             effect: text.parse().unwrap(),
             wheel: WheelAction::Nothing,
             ..ControlConfig::default()
@@ -14149,7 +14157,7 @@ mod tests {
         let dir = TempDir::new("sound-no-control");
         let (mut harness, _state) = kept_harness(&dir, false);
         harness.send_control(ControlConfig {
-            enabled: false,
+            source: Source::Device,
             ..with_effect("music")
         });
 
@@ -19732,7 +19740,7 @@ mod tests {
 
         let mut harness = Harness::new(&dir.file(), store);
         let enabled = ControlConfig {
-            enabled: true,
+            source: Source::App,
             ..ControlConfig::default()
         };
         harness.worker.control_configs.insert(key, enabled.clone());
@@ -19785,7 +19793,7 @@ mod tests {
             .send(Command::SetControl(
                 key,
                 ControlConfig {
-                    enabled: false,
+                    source: Source::Device,
                     ..enabled
                 },
             ))
@@ -19824,11 +19832,11 @@ mod tests {
 
         let mut harness = Harness::new(&dir.file(), store);
         let enabled = ControlConfig {
-            enabled: true,
+            source: Source::App,
             ..ControlConfig::default()
         };
         let disabled = ControlConfig {
-            enabled: false,
+            source: Source::Device,
             ..enabled.clone()
         };
         harness.worker.control_configs.insert(key, enabled.clone());

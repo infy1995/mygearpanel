@@ -28,8 +28,10 @@ use mygearpanel_ui::Element;
 use mygearpanel_ui::{RawKey, RawKeyChange, ScanCode};
 
 use crate::app::{
-    DeviceTab, Model, Page, is_typed_here, open_tab, shown_debounce, shown_works, tab_in_view,
+    DeviceTab, Model, Page, control_in_use, is_typed_here, open_tab, shown_debounce, shown_works,
+    tab_in_view,
 };
+use crate::control;
 use crate::devices::{DeviceView, FailedAction};
 use crate::key_actions::key_parts;
 use crate::scan_codes::{roller_steps, scan_code_of, scan_code_of_work, scan_codes_of_work};
@@ -563,11 +565,12 @@ pub(crate) fn sources(
     layout: &KeyboardLayout,
 ) -> BTreeMap<PartId, Source> {
     let can = view.control.unwrap_or_default();
-    let control = model.preferences.control_config(view.key);
+    let control = control_in_use(model, view.key);
     let mut failures = model.failures.iter().map(|shown| shown.failure);
     let has_failed = failures
         .any(|failure| failure.device == view.key && failure.action == FailedAction::TakeControl);
-    let is_controlled = view.control.is_some() && control.enabled && !has_failed;
+    let is_controlled =
+        view.control.is_some() && control.source == control::Source::App && !has_failed;
     let taken = if is_controlled && can.keys {
         control.taken_keys(layout)
     } else {
@@ -901,7 +904,12 @@ mod tests {
         let mut view = devices_in(SampleState::Keyboard).remove(0);
         view.layout = Some(layout);
         let lock = KeyAction::Keyboard(KeyboardFunction::ShortcutLock);
-        let mut config = ControlConfig::default().with(ControlChange::Enabled(is_controlled));
+        let source = if is_controlled {
+            control::Source::App
+        } else {
+            control::Source::Device
+        };
+        let mut config = ControlConfig::default().with(ControlChange::Source(source));
         for &key in keys {
             config = config.with(ControlChange::Key(key, Some(lock)));
         }

@@ -18,10 +18,10 @@ use crate::app::{
     bar_number, controlled_lights, device_line, failure_message, has_low_battery, is_in_use,
     is_left_alone, last_static_color, other_layer, shown_debounce, shown_dpi_levels,
     shown_key_pairs, shown_keys, shown_lighting, shown_on_page, shown_scroll_guard, shown_sleep,
-    shown_stored_light, shown_works, vendor_app_texts,
+    shown_stored_light, shown_works, source_in_use, vendor_app_texts,
 };
 use crate::battery_page::{self, BatteryState};
-use crate::control::ControlConfig;
+use crate::control::{ControlConfig, Source};
 use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
 use crate::device_tab::{self, DeviceTabState};
@@ -175,7 +175,7 @@ fn head(model: &Model, device: &DeviceSummary) -> Element<Msg> {
     }
     if let Some(view) = view
         && let Some(profiles) = profiles_of(model, view)
-        && profiles.is_enabled()
+        && profiles.source() == Source::App
     {
         let numbers = 1..=profiles.all().len();
         let list = ProfileList {
@@ -246,10 +246,14 @@ pub(crate) fn undo_button(undo: Option<(DeviceKey, String)>) -> Element<Msg> {
     }
 }
 
-/// Returns the profiles of the keyboard `view`, if MyGearPanel can control it.
+/// Returns the profiles of the keyboard `view` with who controls it now, if MyGearPanel can.
 pub(crate) fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlProfiles> {
     let can_control = view.control.is_some();
-    can_control.then(|| model.preferences.control_profiles(view.key))
+    let source = source_in_use(model, view.key);
+    can_control.then(|| {
+        let profiles = model.preferences.control_profiles(view.key);
+        profiles.with_source(source)
+    })
 }
 
 /// Returns the messages above the options of the selected device, above all devices or above
@@ -484,7 +488,9 @@ fn keys_tab(model: &Model, view: &DeviceView, control: Option<ControlConfig>) ->
     }
     let state = keyboard_tab_state(model);
     let control = control.unwrap_or_default();
-    let layout = view.controlled_layout().filter(|_| control.enabled);
+    let layout = view
+        .controlled_layout()
+        .filter(|_| control.source == Source::App);
     let mut tab = if let Some((tab, layer)) = stored_keys_tab(model, view, state) {
         if layer == Some(KeyLayer::WithFn) {
             return tab;
@@ -644,7 +650,7 @@ fn tab_content(
         }
         DeviceTab::Device => {
             let state = DeviceTabState {
-                is_controlled: control.map(|control| control.enabled),
+                is_controlled: control.map(|control| control.source == Source::App),
                 sleep: shown_sleep(model, view),
                 asked_of_headset: asked_of_headset(model, view.key),
                 connection: connection_text(model, view),

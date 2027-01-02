@@ -1869,7 +1869,7 @@ fn fill_of_another_keyboard_forgets_no_own_keys() {
     let controlled = devices_in(SampleState::Keyboard).remove(0);
     let key = controlled.key;
     app.worker(Msg::DevicesChanged(vec![stored, controlled]));
-    app.worker(Msg::ChangeControl(key, ControlChange::Enabled(true)));
+    app.worker(Msg::ChangeControl(key, ControlChange::Source(Source::App)));
     for parts in [Vec::new(), WASD.to_vec()] {
         let place = ColorPlace::Parts(0, Arc::new(parts.into_iter().collect()));
         app.worker(Msg::PickColor {

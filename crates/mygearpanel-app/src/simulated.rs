@@ -478,7 +478,7 @@ mod tests {
 
     use super::*;
     use crate::app::Msg;
-    use crate::control::ControlConfig;
+    use crate::control::{ControlConfig, Source};
     use crate::devices::{Command, DeviceFailure, DeviceView, Worker};
     use crate::settings_store::{DeviceKey, SettingsStore};
     use crate::wake::{self, CommandInbox, CommandSender};
@@ -816,7 +816,7 @@ mod tests {
     fn simulated_keyboard_lets_the_app_control_it() {
         let mut harness = started_after("add keyboard\n");
         let config = ControlConfig {
-            enabled: true,
+            source: Source::App,
             ..ControlConfig::default()
         };
 

@@ -249,7 +249,12 @@ fn row_of_the_settings_is_there_only_while_the_keyboard_controls_itself() {
         ] {
             let mut app = app_with(&view, language);
             for (is_controlled, title) in [(false, title), (true, alone), (false, title)] {
-                let change = ControlChange::Enabled(is_controlled);
+                let source = if is_controlled {
+                    Source::App
+                } else {
+                    Source::Device
+                };
+                let change = ControlChange::Source(source);
                 app.worker(Msg::ChangeControl(view.key, change));
                 // Control changes which tabs there are; this one is always the last.
                 let tabs = (0..).take_while(|&tab| app.can_send(&Msg::SelectTab(tab)));
