@@ -534,6 +534,14 @@ pub(crate) const PL: Strings = Strings {
     controlled_by: "Sterowanie klawiaturą",
     controlled_by_keyboard: "Sama klawiatura",
     controlled_by_app: "MyGearPanel",
+    settings_source: "Źródło ustawień",
+    keyboard_memory: "Pamięć klawiatury",
+    first_control: "MyGearPanel steruje teraz podświetleniem i klawiszami. Profile i makra \
+                    klawiatury zostały w jej pamięci.",
+    first_control_lights: "MyGearPanel steruje teraz podświetleniem. Własne kolory klawiatury \
+                           zostały w jej pamięci.",
+    use_keyboard_memory: "Używaj pamięci klawiatury",
+    keep_control: "OK",
     controlled_by_hint: "Kolory, klawisze G i pokrętło działają tylko wtedy, gdy klawiaturą steruje \
                          MyGearPanel. Profile i makra zapisane w klawiaturze nie działają, dopóki \
                          nie przełączysz z powrotem. MyGearPanel dostaje wtedy informację o każdym \

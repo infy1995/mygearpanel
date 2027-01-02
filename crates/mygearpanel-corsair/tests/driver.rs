@@ -1289,3 +1289,43 @@ fn every_button_of_the_layout_is_reported_without_a_request() {
     }
     assert_eq!(keyboard.commands(), requests);
 }
+
+/// A keyboard for which the user never chose gets this without a click, so nothing else may be
+/// among it.
+// capture: docs/protocols/captures/corsair-k100-rgb.md, Start and end of
+// computer control
+#[test]
+fn default_session_writes_only_the_known_requests() {
+    let keyboard = FakeKeyboard::new(7, 1000);
+    let mut driver = keyboard.driver();
+    let light = LightFrame::filled(RgbColor::new(0x00, 0xCC, 0xFF));
+
+    driver.start().unwrap();
+    driver.take_keys(&[]).unwrap();
+    driver.lock_shortcuts(&[]).unwrap();
+    driver.show(&light).unwrap();
+    driver.stop().unwrap();
+
+    let keyboard = keyboard.0.borrow();
+    let starts = keyboard.written.iter().map(|report| &report[2..6]);
+    let sent: Vec<&[u8]> = starts.collect();
+    let expected = [
+        // The control, and the lights.
+        [WRITE, CONTROLLER, 0, 2],
+        [OPEN, 0x01, 0x22, 0],
+        // The list of the keys that do not type: none.
+        [OPEN, KEYS, 0x02, 0],
+        [FRAME, KEYS, 138, 0],
+        [CLOSE, 0x01, KEYS, 0],
+        // Which shortcuts a lock has, then the lock off.
+        [READ, SHORTCUTS, 0, 0],
+        [WRITE, LOCK, 0, 0],
+        // The picture, which has 581 bytes.
+        [FRAME, 0x01, 0x45, 0x02],
+        // The end: the lock off, its shortcuts as they were, and the control back.
+        [WRITE, LOCK, 0, 0],
+        [WRITE, SHORTCUTS, 0, 0],
+        [WRITE, CONTROLLER, 0, 1],
+    ];
+    assert_eq!(sent, expected);
+}

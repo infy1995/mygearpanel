@@ -16,7 +16,9 @@
 //! `control.<vid:pid>.<field>`, the others `control.<vid:pid>.p2.<field>`;
 //! `control.<vid:pid>.profile = 2` says which one is in force, if not the
 //! first. `control.<vid:pid>.enabled` says whether MyGearPanel controls it, and is missing as long as
-//! the user did not choose.
+//! the user did not choose. `choices_lost = true` stays from the start on at which this file was
+//! damaged or could not be read, or `settings.ini` was: a keyboard without that choice works
+//! from its own memory then, because the user may have said so.
 //!
 //! `taskbar.<vid:pid> = false` is written only for devices whose widget is
 //! hidden, `low_battery.<vid:pid> = 15` only for those whose battery is low at
@@ -36,12 +38,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use mygearpanel_core::{PartId, RgbColor, Shortcut};
+use mygearpanel_core::{Lighting, PartId, RgbColor, Shortcut};
 use mygearpanel_ui::widget::LOW_BATTERY_PERCENT;
 
 use crate::charged::ChargeNotice;
 use crate::color_picker::is_ready_color;
-use crate::control::{ControlConfig, Source};
+use crate::control::{ControlChange, ControlConfig, Source};
 use crate::data_file::{DataFile, FileProblem, Loaded, SAVE_RETRY_PAUSES, app_data_file};
 use crate::effects::{EdgeLight, LightEffect, parse_color};
 use crate::gradient::Gradient;
@@ -49,10 +51,11 @@ use crate::indicators::Indicators;
 use crate::key_actions::{KeyAction, action_text, parse_action};
 use crate::oled::{OledConfig, OledInterval, OledMetric};
 use crate::profiles::{ControlProfiles, MAX_PROFILES};
-use crate::settings_store::DeviceKey;
+use crate::settings_store::{DeviceKey, SettingsStore};
 
 const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
 const START_WITH_WINDOWS_KEY: &str = "start_with_windows";
+const CHOICES_LOST_KEY: &str = "choices_lost";
 const TASKBAR_PREFIX: &str = "taskbar.";
 const LOW_BATTERY_PREFIX: &str = "low_battery.";
 const CHARGED_PREFIX: &str = "charged.";
@@ -109,6 +112,9 @@ pub struct Preferences {
     pub own_gradient: Option<Gradient>,
     /// Lines this version does not understand, kept as they were read.
     unknown_lines: Vec<String>,
+    /// Whether choices about the keyboards were lost with a file that was damaged or could not be
+    /// read, now or at an earlier start.
+    are_choices_lost: bool,
 }
 
 /// Returns how `notice` is written in the file.
@@ -136,6 +142,7 @@ impl fmt::Debug for Preferences {
             gradient,
             own_gradient,
             unknown_lines,
+            are_choices_lost,
         } = self;
         f.debug_struct("Preferences")
             .field("close_to_tray", close_to_tray)
@@ -149,6 +156,7 @@ impl fmt::Debug for Preferences {
             .field("gradient", gradient)
             .field("own_gradient", own_gradient)
             .field("unknown_lines", &unknown_lines.len())
+            .field("are_choices_lost", are_choices_lost)
             .finish()
     }
 }
@@ -167,6 +175,7 @@ impl Default for Preferences {
             gradient: Gradient::default(),
             own_gradient: None,
             unknown_lines: Vec::new(),
+            are_choices_lost: false,
         }
     }
 }
@@ -203,6 +212,7 @@ impl Preferences {
         for line in damaged {
             loaded.set_problem(FileProblem::Damaged, &format!("{line:?} is not understood"));
         }
+        loaded.content.are_choices_lost |= loaded.problem.is_some();
         loaded
     }
     /// Writes the file atomically, the same way the device settings are
@@ -237,6 +247,8 @@ impl Preferences {
             if is_damaged(trimmed) {
                 damaged.push(trimmed.to_owned());
             } else {
+                // The user chose something, but nobody knows what.
+                self.are_choices_lost |= is_about_choice(trimmed);
                 self.unknown_lines.push(line.to_owned());
             }
         }
@@ -300,6 +312,10 @@ impl Preferences {
         let Some(on) = parse_bool(value) else {
             return false;
         };
+        if key == CHOICES_LOST_KEY {
+            self.are_choices_lost = on;
+            return true;
+        }
         if key == CLOSE_TO_TRAY_KEY {
             self.close_to_tray = on;
             return true;
@@ -397,6 +413,9 @@ impl Preferences {
                 metrics.join(",")
             );
         }
+        if self.are_choices_lost {
+            let _ = writeln!(text, "{CHOICES_LOST_KEY} = true");
+        }
         for (device, profiles) in &self.control {
             let start = profile_start(*device, 1);
             // Without the line nobody chose, also for a version that did not know that.
@@ -449,17 +468,59 @@ impl Preferences {
     /// from the profile in force.
     #[must_use]
     pub fn control_config(&self, device: DeviceKey) -> ControlConfig {
-        self.control
-            .get(&device)
-            .map_or_else(ControlConfig::default, ControlProfiles::current)
+        let profiles = self.control.get(&device);
+        ControlConfig {
+            source: self.control_source(device),
+            ..profiles.map_or_else(ControlConfig::default, ControlProfiles::current)
+        }
     }
 
-    /// Returns who controls `device`, as the user chose it.
+    /// Returns who controls `device`, as the user chose it: its own memory if that choice may be
+    /// [lost](Self::are_choices_lost).
     #[must_use]
     pub fn control_source(&self, device: DeviceKey) -> Source {
-        self.control
+        let source = self
+            .control
             .get(&device)
-            .map_or_default(ControlProfiles::source)
+            .map_or_default(ControlProfiles::source);
+        source.or_memory_if(self.are_choices_lost)
+    }
+
+    /// Returns whether choices about the keyboards were lost with a file that was damaged or could
+    /// not be read, now or at an earlier start.
+    #[must_use]
+    pub const fn are_choices_lost(&self) -> bool {
+        self.are_choices_lost
+    }
+
+    /// Follows the light saved in `settings` for each keyboard without an
+    /// entry here, and remembers it if the `settings` were damaged or could not be read.
+    ///
+    /// The former comes out the same at every start, so nobody has to save it.
+    pub fn start_sources(&mut self, settings: &Loaded<SettingsStore>) {
+        self.are_choices_lost |= settings.problem.is_some();
+        for (device, light) in settings.content.saved_lights() {
+            if !self.control.contains_key(&device) {
+                self.follow_light(device, light);
+            }
+        }
+    }
+
+    /// Takes over the `light` that the user chose for `device` without the control, if they never
+    /// chose who controls it: its color becomes the one of the profile in force, and the light of
+    /// its own memory means that memory.
+    pub(crate) fn follow_light(&mut self, device: DeviceKey, light: Lighting) {
+        // As stored: one whose choice may be lost is not chosen either.
+        let profiles = self.control.get(&device);
+        let config = profiles.map_or_else(ControlConfig::default, ControlProfiles::current);
+        if config.source != Source::Unchosen {
+            return;
+        }
+        let change = match light {
+            Lighting::Static(color) => ControlChange::Color(color),
+            Lighting::Onboard => ControlChange::Source(Source::Device),
+        };
+        self.set_control_config(device, config.with(change));
     }
 
     /// Saves who controls `device` and how MyGearPanel does it, in the profile in
@@ -471,15 +532,17 @@ impl Preferences {
     /// Returns for every keyboard with stored choices those in force.
     #[must_use]
     pub fn control_configs(&self) -> BTreeMap<DeviceKey, ControlConfig> {
-        let all = self.control.iter();
-        all.map(|(&device, profiles)| (device, profiles.current()))
+        let devices = self.control.keys();
+        devices
+            .map(|&device| (device, self.control_config(device)))
             .collect()
     }
 
     /// Returns the profiles of `device`.
     #[must_use]
     pub fn control_profiles(&self, device: DeviceKey) -> ControlProfiles {
-        self.control.get(&device).cloned().unwrap_or_default()
+        let profiles = self.control.get(&device).cloned().unwrap_or_default();
+        profiles.with_source(self.control_source(device))
     }
 
     /// Saves the profiles of `device`.
@@ -685,6 +748,15 @@ fn is_damaged(line: &str) -> bool {
         .is_none_or(|(key, _)| [CLOSE_TO_TRAY_KEY, START_WITH_WINDOWS_KEY].contains(&key.trim()))
 }
 
+/// Whether `line`, which was not understood, tells who controls a keyboard or that this was lost.
+fn is_about_choice(line: &str) -> bool {
+    let key = line.split_once('=').map_or(line, |(key, _)| key).trim();
+    let field = key
+        .strip_prefix(CONTROL_PREFIX)
+        .and_then(|rest| rest.split_once('.'));
+    key == CHOICES_LOST_KEY || field.is_some_and(|(_, field)| field == "enabled")
+}
+
 /// Applies one `control.<vid:pid>.<field> = <value>` entry; `None` if it is
 /// not understood.
 fn apply_control(
@@ -857,13 +929,29 @@ fn parse_bool(text: &str) -> Option<bool> {
     }
 }
 
+/// Returns whether `app.ini` is written at the start, by what went wrong with it and with
+/// `settings.ini`. One that could not be read may be whole and only held by another program, so
+/// it waits for a change of the user.
+#[must_use]
+pub const fn is_saved_at_start(
+    preferences: Option<FileProblem>,
+    settings: Option<FileProblem>,
+) -> bool {
+    match preferences {
+        Some(FileProblem::Unreadable) => false,
+        Some(FileProblem::Damaged) => true,
+        None => settings.is_some(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::sync::mpsc;
 
+    use mygearpanel_core::Setting;
+
     use super::*;
-    use crate::control::ControlChange;
     use crate::effects::EffectKind;
     use crate::gradient::{GradientDirection, GradientTheme};
     use crate::indicators::Indicator;
@@ -1151,12 +1239,31 @@ mod tests {
         assert!(text.contains("control.1b1c:1b7d.enabled = true\n"));
     }
 
+    /// The user chose something, and nobody knows what.
     #[test]
-    fn unreadable_source_is_never_chosen() {
-        let (source, text) = source_in(&["enabled = maybe", "color = #ff0000"]);
+    fn damaged_choice_counts_as_lost() {
+        let folder = empty_folder("prefs-damaged-choice");
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let source_after = |line: &str| {
+            fs::write(
+                folder.join("app.ini"),
+                format!("close_to_tray = true\n{line}\n"),
+            )
+            .unwrap();
+            let start = start_in(&folder);
+            assert!(start.content.to_text().contains(line), "{line}");
+            start.content.control_source(keyboard)
+        };
 
-        assert_eq!(source, Source::Unchosen);
-        assert!(text.contains("control.1b1c:1b7d.enabled = maybe\n"));
+        assert_eq!(
+            source_after("control.1b1c:1b7d.enabled = fal"),
+            Source::Device
+        );
+        assert_eq!(source_after("choices_lost = tr"), Source::Device);
+
+        let color = "control.1b1c:1b7d.color = #ff0000";
+        assert_eq!(source_after(color), Source::Unchosen);
+        let _ = fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1429,7 +1536,6 @@ mod tests {
             "control.1b1c:1b7d.effect = wave sideways\n",
             "control.1b1c:1b7d.effect_all = maybe\n",
             "control.1b1c:1b7d.color = 01abff\n",
-            "control.1b1c:1b7d.enabled = maybe\n",
         ] {
             let parsed = Preferences::parse(line);
 
@@ -1770,5 +1876,166 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0);
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// Returns the preferences of `lines` after the start with `light` saved for the keyboard,
+    /// whose choices are returned too.
+    fn started_with(lines: &[&str], light: Lighting) -> (Preferences, ControlConfig) {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let mut settings = SettingsStore::default();
+        settings.set(keyboard, Setting::Lighting(light), None);
+        let mut preferences = read_control(lines);
+        preferences.start_sources(&loaded(settings, None));
+        let config = preferences.control_config(keyboard);
+        (preferences, config)
+    }
+
+    fn loaded(content: SettingsStore, problem: Option<FileProblem>) -> Loaded<SettingsStore> {
+        Loaded {
+            content,
+            file: DataFile::new("settings.ini"),
+            problem,
+        }
+    }
+
+    /// Loads `app.ini` from `folder`, as at a start.
+    fn start_in(folder: &Path) -> Loaded<Preferences> {
+        Preferences::load(&folder.join("app.ini"), || false)
+    }
+
+    fn empty_folder(name: &str) -> PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("mygearpanel-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// The choice may have been in the lines that are gone.
+    #[test]
+    fn keyboard_stays_on_its_memory_after_its_choice_was_lost() {
+        let folder = empty_folder("prefs-lost");
+        let [never, yes] = [
+            DeviceKey::new(0x1B1C, 0x1B7D),
+            DeviceKey::new(0x1038, 0x1610),
+        ];
+        assert_eq!(
+            start_in(&folder).content.control_source(never),
+            Source::Unchosen
+        );
+        for text in [&b"\0\0\0\0"[..], b"", b"close_to_tray = true\n\xff\xff"] {
+            fs::write(folder.join("app.ini"), text).unwrap();
+            let mut first = start_in(&folder);
+            assert_eq!(first.content.control_source(never), Source::Device);
+            let chosen = ControlConfig::default().with(ControlChange::Source(Source::App));
+            first.content.set_control_config(yes, chosen);
+            first.content.save(&mut first.file).unwrap();
+
+            let later = start_in(&folder);
+
+            assert_eq!(later.problem, None);
+            assert_eq!(later.content.control_source(never), Source::Device);
+            assert_eq!(later.content.control_config(never).source, Source::Device);
+            assert_eq!(
+                later.content.control_profiles(never).source(),
+                Source::Device
+            );
+            assert_eq!(later.content.control_source(yes), Source::App);
+        }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn file_that_can_never_be_read_makes_room_for_a_new_one() {
+        let folder = empty_folder("prefs-never-read");
+        // A folder in place of the file cannot be read.
+        fs::create_dir(folder.join("app.ini")).unwrap();
+        let mut first = start_in(&folder);
+
+        first.content.save(&mut first.file).unwrap();
+
+        assert!(folder.join("app.ini.bad").is_dir());
+        let later = start_in(&folder);
+        assert_eq!(later.problem, None);
+        assert!(later.content.are_choices_lost());
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// The light in them may have said that the keyboard stays with its memory.
+    #[test]
+    fn choices_are_lost_with_settings_that_are_damaged_or_cannot_be_read() {
+        let mut first = Preferences::default();
+        first.start_sources(&loaded(SettingsStore::default(), None));
+        assert!(!first.are_choices_lost(), "a first start");
+
+        for problem in [FileProblem::Damaged, FileProblem::Unreadable] {
+            let mut preferences = Preferences::default();
+            preferences.start_sources(&loaded(SettingsStore::default(), Some(problem)));
+
+            assert!(preferences.are_choices_lost(), "{problem:?}");
+            assert!(Preferences::parse(&preferences.to_text()).are_choices_lost());
+        }
+    }
+
+    #[test]
+    fn saved_color_becomes_the_color_of_the_first_profile() {
+        let color = RgbColor::new(1, 2, 3);
+
+        let (preferences, config) = started_with(&[], Lighting::Static(color));
+
+        assert_eq!((config.source, config.color), (Source::Unchosen, color));
+        assert!(!preferences.to_text().contains("enabled"));
+    }
+
+    /// A later switch to MyGearPanel shows it then.
+    #[test]
+    fn saved_color_is_taken_over_when_choices_were_lost() {
+        let keyboard = DeviceKey::new(0x1B1C, 0x1B7D);
+        let color = RgbColor::new(1, 2, 3);
+        let mut settings = SettingsStore::default();
+        settings.set(keyboard, Setting::Lighting(Lighting::Static(color)), None);
+        let mut preferences = Preferences::default();
+
+        preferences.start_sources(&loaded(settings, Some(FileProblem::Damaged)));
+
+        let config = preferences.control_config(keyboard);
+        assert_eq!((config.source, config.color), (Source::Device, color));
+        assert!(
+            !preferences.to_text().contains("enabled"),
+            "no choice of the user"
+        );
+    }
+
+    #[test]
+    fn saved_onboard_light_means_the_memory() {
+        let (_, config) = started_with(&[], Lighting::Onboard);
+
+        assert_eq!(config.source, Source::Device);
+    }
+
+    #[test]
+    fn entry_is_left_alone() {
+        let color = RgbColor::new(1, 2, 3);
+        for light in [Lighting::Onboard, Lighting::Static(color)] {
+            for line in ["enabled = false", "enabled = true", "color = #ff0000"] {
+                let before = read_control(&[line]);
+
+                let (after, _) = started_with(&[line], light);
+
+                assert_eq!(after, before, "{line} {light:?}");
+            }
+        }
+    }
+
+    /// A backup that holds both files for a moment must not cost the user their profiles.
+    #[test]
+    fn unreadable_choices_are_not_replaced_at_the_start() {
+        let [damaged, unreadable] = [FileProblem::Damaged, FileProblem::Unreadable].map(Some);
+
+        assert!(!is_saved_at_start(unreadable, unreadable));
+        assert!(!is_saved_at_start(unreadable, None));
+        assert!(is_saved_at_start(damaged, None));
+        assert!(is_saved_at_start(None, unreadable));
+        assert!(!is_saved_at_start(None, None));
     }
 }

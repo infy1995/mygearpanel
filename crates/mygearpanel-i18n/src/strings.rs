@@ -1136,6 +1136,19 @@ pub struct Strings {
     pub controlled_by_keyboard: &'static str,
     /// MyGearPanel controls the keyboard: "MyGearPanel".
     pub controlled_by_app: &'static str,
+    /// Who controls a keyboard, before the one that does, for a screen reader: "Settings source".
+    pub settings_source: &'static str,
+    /// The keyboard works from its own memory: "Keyboard memory".
+    pub keyboard_memory: &'static str,
+    /// Note above the options of a keyboard that MyGearPanel controls although the user never
+    /// chose so. Its lights and its keys.
+    pub first_control: &'static str,
+    /// The same for a keyboard of which only the lights can be controlled.
+    pub first_control_lights: &'static str,
+    /// Answer to that note that gives the keyboard back: "Use the keyboard's memory".
+    pub use_keyboard_memory: &'static str,
+    /// Answer to that note that leaves everything as it is: "OK".
+    pub keep_control: &'static str,
     /// Explanation of the group "Controlled by": what MyGearPanel does with the
     /// keyboard, what stops working meanwhile, what it hears, whose the profiles
     /// are and what the profile button does.

@@ -577,11 +577,22 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   also looked for when it reports waking; if it misses that look, the retries after a failed
   rescan follow, and no more. A rescan for another reason still probes
   it, because it may be on its cable now. When the receiver is gone, the handle is dropped as usual.
-  A keyboard that the user gives to MyGearPanel (`Device::computer_control`,
+  A keyboard that MyGearPanel can control (`Device::computer_control`,
   `ControlConfig` in `control.rs`) is controlled by the worker
-  (`devices/controlled.rs`): it shows a `LightFrame` when that changes, turns the
-  G keys, the keys the user changed (`key_actions.rs`; the keyboard stops typing
-  these itself) and the wheel into input for Windows
+  (`devices/controlled.rs`) unless the user chose its own memory. `Source::in_use`
+  alone decides that, for the worker and the pages: one for which the user never
+  chose (no line `enabled` in `app.ini`) is left alone while its vendor app runs, and
+  nobody but the user stores a choice. It is also left alone until the next start if `app.ini`
+  or `settings.ini` is there but could not be read (`Preferences::are_choices_unread`):
+  the choice may be in it. Such an `app.ini` is not written before it can be read again, and its
+  choices go into the new one (`Preferences::save`). A light picked without the control counts
+  for it too (`Preferences::follow_light`, also at the start). Not every keyboard shows that a vendor app
+  started. So while one is connected for which the user never chose, the worker looks
+  for them once more, a minute after its start (`LATE_VENDOR_CHECK`): they may start at the same
+  sign-in. One that starts later than that is found only by the checks above, and until
+  then both programs light such a keyboard. In control, the worker shows a
+  `LightFrame` when that changes, turns the G keys, the keys the user changed
+  (`key_actions.rs`; the keyboard stops typing these itself) and the wheel into input for Windows
   (`mygearpanel_win::send_input`). An action names a key by its USB usage; that
   becomes a Windows code only in `app.ini` and when it is sent. The worker also
   gives the keyboard a sign of life every 50

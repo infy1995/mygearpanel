@@ -164,13 +164,25 @@ pub enum Source {
 }
 
 impl Source {
-    /// Returns who controls it now: [`App`](Self::App) or [`Device`](Self::Device). Nothing
-    /// else decides what a keyboard gets for which the user never chose.
+    /// Returns who controls it now: [`App`](Self::App) or [`Device`](Self::Device). A keyboard
+    /// for which the user never chose is controlled, unless the application of its vendor runs
+    /// (`is_vendor_app_running`). Nothing else decides that.
     #[must_use]
-    pub const fn in_use(self) -> Self {
+    pub const fn in_use(self, is_vendor_app_running: bool) -> Self {
         match self {
             Self::App => Self::App,
+            Self::Unchosen if !is_vendor_app_running => Self::App,
             Self::Device | Self::Unchosen => Self::Device,
+        }
+    }
+
+    /// Returns the choice, which is the memory of the keyboard for one never chosen if the choices
+    /// of the user `are_lost`: they may have said so.
+    #[must_use]
+    pub const fn or_memory_if(self, are_lost: bool) -> Self {
+        match self {
+            Self::Unchosen if are_lost => Self::Device,
+            source => source,
         }
     }
 }

@@ -82,6 +82,7 @@ mod reach;
 mod scroll_offset;
 mod setting_undo;
 mod snap_tap;
+mod source;
 mod stored_keys;
 mod stored_macros;
 

@@ -210,6 +210,14 @@ impl VendorApp {
         matches!(self, Self::CorsairIcue)
     }
 
+    /// Tells whether this application counts as running also when Windows does not let us wait for
+    /// its end, as when it runs as administrator. Only the next check notices the end then, so it is
+    /// for those that a keyboard we control must not share.
+    #[cfg(windows)]
+    const fn counts_unwatched(self) -> bool {
+        matches!(self, Self::CorsairIcue | Self::SteelSeriesGg)
+    }
+
     /// Tells whether the worker leaves devices of this vendor alone while this
     /// application runs (either closing the handle for iCUE or pausing asks
     /// for Turtle Beach Swarm II).
@@ -276,6 +284,11 @@ const LATE_EVENTS: Duration = Duration::from_millis(100);
 /// How long after a sleeping device was found it is looked for once more: it may
 /// be awake and only have missed its one try, and then it reports nothing.
 const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(5);
+
+/// How long after the start the vendor applications are looked for once more, while a keyboard is
+/// connected for which the user never chose who controls it: one of them may start at the same
+/// sign-in, later than MyGearPanel, and not every keyboard shows that.
+const LATE_VENDOR_CHECK: Duration = Duration::from_mins(1);
 
 /// Something the UI asks the worker to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -482,6 +495,8 @@ pub struct DeviceView {
     /// What MyGearPanel can run on it besides its lights, or `None` if it cannot
     /// control it ([`Device::computer_control`]). Its layout is known if it can.
     pub control: Option<ControlCapabilities>,
+    /// Whether MyGearPanel controls it now.
+    pub is_controlled: bool,
     /// What it can do, as it reported when it was last found.
     pub capabilities: Capabilities,
     /// The settings it supports, as it reported when it was last found.
@@ -678,8 +693,8 @@ pub trait Environment {
     /// each running app, returns its [`VendorApp`] and a handle that becomes
     /// signalled once it exits; the handles stay valid until the next call,
     /// which drops them. There is no handle for an app that Windows does not
-    /// let this program wait for; such an app is returned only if its devices
-    /// are closed while it runs.
+    /// let this program wait for; such an app is returned only if it
+    /// counts all the same.
     fn watch_vendor_apps(&mut self) -> Vec<(VendorApp, Option<WaitHandle>)>;
 
     /// Returns a handle that is signalled when a device of a supported
@@ -885,6 +900,23 @@ impl SystemEnvironment {
     }
 }
 
+/// Returns the applications that run, by the names of their processes, each with its process.
+#[cfg(windows)]
+fn running_apps(
+    groups: &[(&[&str], VendorApp)],
+) -> Vec<(VendorApp, mygearpanel_win::FoundProcess)> {
+    use mygearpanel_win::FoundProcess;
+
+    let names: Vec<&[&str]> = groups.iter().map(|(names, _)| *names).collect();
+    let found = mygearpanel_win::ProcessWatch::find_groups(&names);
+    let apps = groups.iter().map(|&(_, app)| app).zip(found);
+    apps.filter_map(|(app, process)| Some((app, process?)))
+        .filter(|(app, process)| {
+            matches!(process, FoundProcess::Watched(_)) || app.counts_unwatched()
+        })
+        .collect()
+}
+
 impl Environment for SystemEnvironment {
     fn discover(
         &mut self,
@@ -919,15 +951,7 @@ impl Environment for SystemEnvironment {
                 VendorApp::TurtleBeachSwarm,
             ),
         ];
-        let process_lists: Vec<&[&str]> = groups.iter().map(|(names, _)| *names).collect();
-        let found = mygearpanel_win::ProcessWatch::find_groups(&process_lists);
-        for ((_, app), process) in groups.into_iter().zip(found) {
-            if let Some(process) = process
-                && (matches!(process, FoundProcess::Watched(_)) || app.needs_device_alone())
-            {
-                self.vendor_apps.push((app, process));
-            }
-        }
+        self.vendor_apps = running_apps(&groups);
         self.vendor_apps
             .iter()
             .map(|(app, process)| match process {
@@ -1709,6 +1733,8 @@ pub struct Worker<E, S> {
     /// Whether vendor apps are looked for in this turn: one exited, a device
     /// connected or the window was shown.
     vendor_app_check_due: bool,
+    /// When they are looked for once more after the start ([`LATE_VENDOR_CHECK`]), until then.
+    late_vendor_check_at: Option<Instant>,
     /// Whether the devices are listed again in this turn: a device
     /// arrived, a link went down right after that, a waiting mouse woke up,
     /// the window was shown with a device not connected, or a failure planned a
@@ -1739,6 +1765,8 @@ pub struct Worker<E, S> {
     oled_reported: Option<OledPicture>,
     /// Whether and how MyGearPanel controls the keyboards.
     control_configs: BTreeMap<DeviceKey, ControlConfig>,
+    /// Whether choices of the user were lost, so a keyboard never chosen works from its memory.
+    are_choices_lost: bool,
     /// Whether the sound of the computer is listened to.
     is_listening: bool,
     /// Whether that may be started, or started anew in silence.
@@ -1847,6 +1875,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             look_for: Vec::new(),
             restart: None,
             vendor_app_check_due: false,
+            late_vendor_check_at: None,
             rescan_due: false,
             arrival_seen: false,
             last_arrival: None,
@@ -1858,6 +1887,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             oled_configs: BTreeMap::new(),
             oled_reported: None,
             control_configs: BTreeMap::new(),
+            are_choices_lost: false,
             is_listening: false,
             may_listen: true,
             unsent_ups: Vec::new(),
@@ -1910,9 +1940,15 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     }
 
     /// Sets whether and how the keyboards are controlled, as loaded from the
-    /// preferences.
-    pub fn set_control_configs(&mut self, configs: BTreeMap<DeviceKey, ControlConfig>) {
+    /// preferences, and [whether choices were
+    /// lost](crate::preferences::Preferences::are_choices_lost).
+    pub fn set_control_configs(
+        &mut self,
+        configs: BTreeMap<DeviceKey, ControlConfig>,
+        are_choices_lost: bool,
+    ) {
         self.control_configs = configs;
+        self.are_choices_lost = are_choices_lost;
     }
 
     /// Appends a diagnostic log to the file at `path` from now on, renamed
@@ -2057,6 +2093,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     pub fn start(&mut self, now: Instant) {
         self.now = now;
         self.report(Msg::SearchingDevices);
+        self.late_vendor_check_at = Some(now + LATE_VENDOR_CHECK);
         self.check_vendor_apps(now);
         self.rescan();
     }
@@ -2087,7 +2124,11 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         }
         // One process snapshot per turn is enough.
         let vendor_apps_checked = mem::take(&mut self.vendor_app_check_due);
-        if vendor_apps_checked {
+        let is_late_check = self
+            .late_vendor_check_at
+            .take_if(|due| now >= *due)
+            .is_some();
+        if vendor_apps_checked || (is_late_check && self.has_never_chosen()) {
             self.check_vendor_apps(now);
         }
         self.read_due_settings(vendor_apps_checked);
@@ -2179,7 +2220,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     /// the worker sleeps until something wakes it.
     fn next_deadline(&self) -> Option<Instant> {
         let restart_ends = self.restart.map(|restart| restart.until);
+        let late_check = self.late_vendor_check_at;
         [
+            late_check.filter(|_| self.has_never_chosen()),
             self.save_due,
             self.save_retry.due,
             self.retries.due,
@@ -3244,8 +3287,9 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 // A saved DPI X/Y sets the same sensor value; sending the
                 // plain DPI first would only repeat it.
                 Some(_) if kind == SettingKind::Dpi && self.has_saved_dpi_xy(index) => continue,
-                // Computer control will draw its own lighting frame right after sync.
-                Some(_) if kind == SettingKind::Lighting && self.wants_control(index) => continue,
+                Some(_) if kind == SettingKind::Lighting && self.is_saved_light_idle(index) => {
+                    continue;
+                }
                 Some(setting) => {
                     let result = self.restore(index, setting);
                     self.log
@@ -3914,6 +3958,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
                 layout: slot.layout,
                 parts: slot.parts,
                 control: slot.controlled.can,
+                is_controlled: slot.controlled.is_running(),
                 capabilities: slot.capabilities.clone(),
                 supported: slot.supported.clone(),
                 settings: self.settings_of(slot),
@@ -4114,9 +4159,10 @@ fn next_oled_deadline(
 
 /// Starts the device worker on its own thread.
 ///
-/// It loads the saved settings and keeps the diagnostic log at
-/// [`log_path`], then reports to `proxy` until the window is
-/// closed or `inbox` has no sender left. Between turns it sleeps until a
+/// It works with the saved `settings`, those of [`SettingsStore::default_path`] as they were
+/// loaded, and keeps the diagnostic log at [`log_path`], then reports to `proxy` until the window is
+/// closed or `inbox` has no sender left. `control_configs` are the arguments of
+/// [`Worker::set_control_configs`]. Between turns it sleeps until a
 /// device has a report or a sender wakes it ([`crate::wake::channel`]).
 ///
 /// # Errors
@@ -4125,15 +4171,15 @@ fn next_oled_deadline(
 pub fn spawn(
     proxy: Proxy<Msg>,
     inbox: CommandInbox,
+    settings: Option<Loaded<SettingsStore>>,
     oled_configs: BTreeMap<DeviceKey, OledConfig>,
-    control_configs: BTreeMap<DeviceKey, ControlConfig>,
+    control_configs: (BTreeMap<DeviceKey, ControlConfig>, bool),
 ) -> io::Result<JoinHandle<()>> {
-    let path = SettingsStore::default_path();
     spawn_worker(
         proxy,
         inbox,
+        settings,
         Files {
-            settings: path,
             batteries: app_data_file("battery.dat"),
             macros: macro_folder(),
             backups: backup_folder(),
@@ -4159,21 +4205,20 @@ pub fn spawn_simulated(
     spawn_worker(
         proxy,
         inbox,
+        Some(SettingsStore::load(&folder.join("settings.ini"))),
         Files {
-            settings: Some(folder.join("settings.ini")),
             batteries: Some(folder.join("battery.dat")),
             macros: Some(folder.join(MACRO_FOLDER)),
             backups: Some(folder.join(BACKUP_FOLDER)),
             log: None,
         },
-        (BTreeMap::new(), BTreeMap::new()),
+        (BTreeMap::new(), (BTreeMap::new(), false)),
         |wake| SimulatedEnvironment::new(devices, wake),
     )
 }
 
 /// Where the worker keeps its files; it goes without those that are `None`.
 struct Files {
-    settings: Option<PathBuf>,
     batteries: Option<PathBuf>,
     /// The folder for our copy of the macros that keyboards store.
     macros: Option<PathBuf>,
@@ -4182,14 +4227,15 @@ struct Files {
     log: Option<PathBuf>,
 }
 
-/// Starts the worker thread with `files`; `environment` runs on that thread.
+/// Starts the worker thread with `settings` and `files`; `environment` runs on that thread.
 fn spawn_worker<E: Environment>(
     proxy: Proxy<Msg>,
     inbox: CommandInbox,
+    settings: Option<Loaded<SettingsStore>>,
     files: Files,
-    (oled_configs, control_configs): (
+    (oled_configs, (control_configs, are_choices_lost)): (
         BTreeMap<DeviceKey, OledConfig>,
-        BTreeMap<DeviceKey, ControlConfig>,
+        (BTreeMap<DeviceKey, ControlConfig>, bool),
     ),
     environment: impl FnOnce(Arc<Wake>) -> E + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
@@ -4197,7 +4243,7 @@ fn spawn_worker<E: Environment>(
     thread::Builder::new()
         .name("devices".to_owned())
         .spawn(move || {
-            let (store, file, problem) = match files.settings.as_deref().map(SettingsStore::load) {
+            let (store, file, problem) = match settings {
                 Some(Loaded {
                     content,
                     file,
@@ -4211,7 +4257,7 @@ fn spawn_worker<E: Environment>(
                 worker.report_file_problem(problem);
             }
             worker.set_oled_configs(oled_configs);
-            worker.set_control_configs(control_configs);
+            worker.set_control_configs(control_configs, are_choices_lost);
             if let Some(path) = files.batteries {
                 worker.set_battery_history(BatteryHistory::load(&path, unix_time()));
             }
@@ -5301,7 +5347,7 @@ mod tests {
                 ..ControlConfig::default()
             };
             let keyboards = [KEPT_KEY, OTHER_KEPT_KEY].map(|key| (key, memory()));
-            worker.set_control_configs(keyboards.into());
+            worker.set_control_configs(keyboards.into(), false);
             Self {
                 worker,
                 found,
@@ -19914,5 +19960,269 @@ mod tests {
                 .contains(&Msg::ApplyFailed(timeout_failure))
         );
         assert!(harness.worker.slots[0].device.is_none());
+    }
+
+    /// Starts a worker with an Apex Pro that can be controlled, with one color saved for it and
+    /// what the user chose about its control, while SteelSeries GG runs or not. It ran its
+    /// first turn, at 0.
+    fn apex_harness(
+        dir: &TempDir,
+        source: Source,
+        gg: bool,
+    ) -> (Harness, Arc<Mutex<StaticAndControlledState>>) {
+        let mut store = SettingsStore::default();
+        let color = RgbColor::new(0x11, 0x22, 0x33);
+        store.set(OLED_KEY, Setting::Lighting(Lighting::Static(color)), None);
+        let mut harness = Harness::new(&dir.file(), store);
+        if source != Source::Unchosen {
+            let config = ControlConfig {
+                source,
+                ..ControlConfig::default()
+            };
+            harness.worker.control_configs.insert(OLED_KEY, config);
+        }
+        harness.steelseries_gg.store(gg, Ordering::SeqCst);
+        let state = Arc::new(Mutex::new(StaticAndControlledState::default()));
+        let info = DeviceInfo {
+            vendor_id: 0x1038,
+            product_id: 0x1610,
+            name: "Apex Pro".to_owned(),
+            kind: DeviceKind::Keyboard,
+        };
+        let device = FakeStaticAndControlledKeyboard(Arc::clone(&state), info);
+        harness.will_find(vec![Box::new(device)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        (harness, state)
+    }
+
+    /// Returns how often the control of the keyboard began and ended, and how many settings it
+    /// got.
+    fn counts(state: &Mutex<StaticAndControlledState>) -> [usize; 3] {
+        let state = state.lock().unwrap();
+        [state.starts, state.stops, state.applied.len()]
+    }
+
+    fn is_controlled(harness: &Harness) -> bool {
+        harness.last_view_for(OLED_KEY).unwrap().is_controlled
+    }
+
+    /// Starts a worker with a K100 RGB for which the user never chose, and runs its first turn.
+    fn never_chosen_harness(dir: &TempDir) -> (Harness, Arc<Mutex<KeptState>>) {
+        never_chosen_harness_with(dir, false)
+    }
+
+    /// The same, where choices were lost if `are_choices_lost`.
+    fn never_chosen_harness_with(
+        dir: &TempDir,
+        are_choices_lost: bool,
+    ) -> (Harness, Arc<Mutex<KeptState>>) {
+        let state = Arc::new(Mutex::new(KeptState {
+            brightness: 92,
+            rate: Some(PollingRate::Hz8000),
+            ..KeptState::default()
+        }));
+        let mut harness = Harness::new(&dir.file(), SettingsStore::default());
+        let worker = &mut harness.worker;
+        worker.set_control_configs(BTreeMap::new(), are_choices_lost);
+        harness.will_find(vec![kept_keyboard(&state)]);
+        harness.worker.start(harness.start);
+        harness.turn_at(Duration::ZERO);
+        (harness, state)
+    }
+
+    #[test]
+    fn keyboard_never_chosen_is_controlled_on_connect() {
+        let dir = TempDir::new("never-chosen");
+        let (harness, state) = never_chosen_harness(&dir);
+
+        assert_eq!(take_control_calls(&state), ["start", "show"]);
+        assert!(harness.kept_view().is_controlled);
+    }
+
+    #[test]
+    fn control_by_default_sets_no_setting() {
+        let dir = TempDir::new("never-chosen-settings");
+        let (mut harness, state) = never_chosen_harness(&dir);
+        assert_eq!(state.lock().unwrap().starts, 1);
+
+        harness.worker.finish();
+
+        assert_eq!(state.lock().unwrap().applied, []);
+        assert_eq!(fs::read_to_string(&harness.path).unwrap(), "");
+    }
+
+    #[test]
+    fn keyboard_on_its_memory_is_never_taken() {
+        let dir = TempDir::new("on-its-memory");
+        let (mut harness, state) = apex_harness(&dir, Source::Device, true);
+
+        harness.steelseries_gg_exits();
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(2));
+        for (second, session) in [(3, SessionState::Asleep), (4, SessionState::Active)] {
+            let command = Command::SetSession(session);
+            harness.commands.send(command).unwrap();
+            harness.turn_at(Duration::from_secs(second));
+        }
+
+        assert_eq!(counts(&state)[..2], [0, 0]);
+        assert!(!is_controlled(&harness));
+    }
+
+    #[test]
+    fn never_chosen_waits_while_its_vendor_app_runs() {
+        let dir = TempDir::new("never-chosen-waits");
+
+        let (harness, state) = apex_harness(&dir, Source::Unchosen, true);
+
+        assert_eq!(counts(&state), [0, 0, 0], "nor is its saved light shown");
+        assert!(!is_controlled(&harness));
+    }
+
+    #[test]
+    fn never_chosen_starts_when_the_vendor_app_ends() {
+        let dir = TempDir::new("never-chosen-starts");
+        let (mut harness, state) = apex_harness(&dir, Source::Unchosen, true);
+
+        harness.steelseries_gg_exits();
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(1));
+
+        assert_eq!(counts(&state), [1, 0, 0]);
+        assert!(is_controlled(&harness));
+    }
+
+    #[test]
+    fn never_chosen_is_left_alone_when_choices_were_lost() {
+        let dir = TempDir::new("choices-lost");
+        let (mut harness, state) = never_chosen_harness_with(&dir, true);
+
+        harness.turn_at(LATE_VENDOR_CHECK);
+
+        assert_eq!(state.lock().unwrap().starts, 0);
+        assert!(!harness.kept_view().is_controlled);
+    }
+
+    /// The page says that the keyboard has the color chosen there.
+    #[test]
+    fn saved_light_is_sent_when_choices_were_lost() {
+        let dir = TempDir::new("choices-lost-light");
+        let (mut harness, state) = apex_harness(&dir, Source::Unchosen, true);
+        assert_eq!(state.lock().unwrap().applied, []);
+        harness.worker.set_control_configs(BTreeMap::new(), true);
+
+        harness.steelseries_gg_exits();
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(1));
+
+        let color = RgbColor::new(0x11, 0x22, 0x33);
+        let light = Setting::Lighting(Lighting::Static(color));
+        assert_eq!(state.lock().unwrap().applied, [light]);
+        assert_eq!(counts(&state)[0], 0);
+    }
+
+    /// `csrss.exe` always runs, and only an administrator may wait for it.
+    #[cfg(windows)]
+    #[test]
+    fn vendor_app_of_a_controlled_keyboard_counts_when_it_cannot_be_waited_for() {
+        for app in [VendorApp::SteelSeriesGg, VendorApp::CorsairIcue] {
+            let running = running_apps(&[(&["csrss.exe"], app)]);
+
+            assert_eq!(running.len(), 1, "{app:?}");
+        }
+    }
+
+    #[test]
+    fn light_picked_while_held_back_is_the_one_after_the_vendor_app() {
+        let dir = TempDir::new("picked-held-back");
+        let (mut harness, state) = apex_harness(&dir, Source::Unchosen, true);
+        let red = RgbColor::new(0xFF, 0, 0);
+        let config = ControlConfig {
+            color: red,
+            ..ControlConfig::default()
+        };
+        let setting = Setting::Lighting(Lighting::Static(red));
+        for command in [
+            Command::SetControl(OLED_KEY, config),
+            Command::Apply(OLED_KEY, setting),
+        ] {
+            harness.commands.send(command).unwrap();
+        }
+        harness.turn_at(Duration::from_secs(1));
+        assert_eq!(state.lock().unwrap().applied, [setting]);
+
+        harness.steelseries_gg_exits();
+        harness.turn_at(Duration::from_secs(2));
+        harness.turn_at(Duration::from_secs(2));
+
+        assert_eq!(state.lock().unwrap().frames, [LightFrame::filled(red)]);
+    }
+
+    /// The saved light would be painted over the one of the other program.
+    #[test]
+    fn never_chosen_gives_back_when_the_vendor_app_comes() {
+        let dir = TempDir::new("never-chosen-gives-back");
+        let (mut harness, state) = apex_harness(&dir, Source::Unchosen, false);
+        assert_eq!(counts(&state), [1, 0, 0]);
+
+        harness.steelseries_gg.store(true, Ordering::SeqCst);
+        harness.commands.send(Command::WindowShown).unwrap();
+        harness.turn_at(Duration::from_secs(1));
+        harness.turn_at(Duration::from_secs(1));
+
+        assert_eq!(counts(&state), [1, 1, 0]);
+        assert!(!is_controlled(&harness));
+    }
+
+    #[test]
+    fn chosen_app_runs_beside_the_vendor_app() {
+        let dir = TempDir::new("chosen-beside");
+
+        let (harness, state) = apex_harness(&dir, Source::App, true);
+
+        assert_eq!(counts(&state), [1, 0, 0]);
+        assert!(is_controlled(&harness));
+    }
+
+    #[test]
+    fn never_chosen_keyboard_of_lights_sleeps_without_a_deadline() {
+        let dir = TempDir::new("never-chosen-sleeps");
+        let (mut harness, state) = apex_harness(&dir, Source::Unchosen, false);
+        harness.turn_at(LATE_VENDOR_CHECK);
+
+        assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+        assert_eq!(harness.worker.next_deadline(), None);
+        assert_eq!(counts(&state), [1, 0, 0]);
+    }
+
+    #[test]
+    fn vendor_app_that_starts_after_us_is_found_by_one_late_check() {
+        let dir = TempDir::new("late-check");
+        let (mut harness, state) = apex_harness(&dir, Source::Unchosen, false);
+        let due = harness.start + LATE_VENDOR_CHECK;
+        assert_eq!(harness.worker.next_deadline(), Some(due));
+        harness.steelseries_gg.store(true, Ordering::SeqCst);
+
+        harness.turn_at(LATE_VENDOR_CHECK / 2);
+        assert_eq!(counts(&state), [1, 0, 0]);
+        harness.turn_at(LATE_VENDOR_CHECK);
+
+        assert_eq!(counts(&state), [1, 1, 0]);
+        assert_eq!(harness.worker.next_deadline(), None, "it is used up");
+    }
+
+    #[test]
+    fn chosen_keyboard_needs_no_late_check() {
+        for source in [Source::App, Source::Device] {
+            let dir = TempDir::new("no-late-check");
+            let (mut harness, _) = apex_harness(&dir, source, false);
+            let checks = harness.g_hub_checks();
+
+            assert_eq!(harness.worker.next_deadline(), None, "{source:?}");
+            harness.turn_at(LATE_VENDOR_CHECK);
+
+            assert_eq!(harness.g_hub_checks(), checks, "{source:?}");
+        }
     }
 }

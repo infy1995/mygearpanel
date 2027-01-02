@@ -179,6 +179,13 @@ impl Selection {
         self.cursor
     }
 
+    /// Forgets the changes that can be taken back.
+    pub(crate) fn forget_undo(&mut self) {
+        self.undo.clear();
+        self.stepped = None;
+        self.before_clear = None;
+    }
+
     /// Returns whether a color change can be taken back.
     #[must_use]
     pub const fn can_undo(&self) -> bool {

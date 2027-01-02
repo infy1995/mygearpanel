@@ -1527,3 +1527,25 @@ fn every_known_model_has_a_short_name() {
 
     assert_eq!(names, [Some("Apex Pro"), Some("Nova 7")]);
 }
+
+/// A keyboard for which the user never chose gets this without a click, so nothing else may be
+/// among it.
+#[test]
+fn default_session_writes_only_the_known_requests() {
+    // capture: docs/protocols/captures/steelseries-apex-pro.md, Direct RGB (0x3A) and Return to onboard lighting (0x3B)
+    let transport = SharedMock::default();
+    let mut keyboard = SteelSeriesKeyboard::new(transport.clone(), &MODELS[0]);
+    let control = keyboard.computer_control().unwrap();
+
+    control.start().unwrap();
+    control
+        .show(&LightFrame::filled(RgbColor::new(0x00, 0xCC, 0xFF)))
+        .unwrap();
+    control.stop().unwrap();
+
+    let commands = |reports: Vec<Vec<u8>>| -> Vec<Vec<u8>> {
+        reports.iter().map(|report| report[..2].to_vec()).collect()
+    };
+    assert_eq!(commands(transport.written_features()), [[0x00, 0x3A]]);
+    assert_eq!(commands(transport.written()), [[0x00, 0x3B]]);
+}

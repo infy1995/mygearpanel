@@ -297,6 +297,11 @@ mod tests {
             [
                 strings.keyboard_in_control,
                 strings.take_control,
+                strings.settings_source,
+                strings.keyboard_memory,
+                strings.first_control,
+                strings.first_control_lights,
+                strings.use_keyboard_memory,
                 strings.controlled_by,
                 strings.controlled_by_keyboard,
                 strings.controlled_by_hint,

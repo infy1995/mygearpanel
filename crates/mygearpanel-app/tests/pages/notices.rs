@@ -33,6 +33,10 @@ note: Buttons use their factory functions. Your own are still stored in the mous
   PRO X SUPERLIGHT 2, AppRunsAway: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
 note: Connect the cable or the receiver to change settings. What the keyboard has stored keeps working.
   ALU104 Onionite, Bluetooth: Lighting, Keys, Snap Tap, Device
+note: MyGearPanel now controls the lighting and keys. The keyboard's own profiles and macros are still in its memory. [Use the keyboard's memory]
+  K100 RGB, Connected: Lighting in keyboard and bar-2 and bar-4 and bar-6 and bar-10 and bar-all-states, Keys in keyboard and bar-2 and bar-4 and bar-6 and bar-10 and bar-all-states, Device in keyboard and bar-2 and bar-4 and bar-6 and bar-10 and bar-all-states
+note: MyGearPanel now controls the lighting. The keyboard's own colors are still in its memory. [Use the keyboard's memory]
+  Apex Pro, Connected: Lighting in keyboard-lights-first, Keys in keyboard-lights-first, Display in keyboard-lights-first, Device in keyboard-lights-first
 note: On Bluetooth the keyboard does not tell whether it charges. The chart shows a charge once the level has risen.
   ALU104 Onionite, Bluetooth: Battery
 note: The keyboard does not tell its color. Choose one, and the other options work again.

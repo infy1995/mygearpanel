@@ -389,7 +389,10 @@ fn recording_is_news_but_its_keys_are_not() {
     let strings = Language::English.strings();
     let told = |state| {
         let news = news_of(state).into_iter();
-        let news = news.filter(|news| news.1 != Tone::Over || !news.2.ends_with(": connected"));
+        // How the keyboard is and who controls it stand on every tab.
+        let is_usual =
+            |text: &str| text.ends_with(": connected") || text.starts_with(strings.settings_source);
+        let news = news.filter(|news| news.1 != Tone::Over || !is_usual(&news.2));
         news.collect::<Vec<_>>()
     };
 
