@@ -152,7 +152,8 @@ Onionite); without another device it exits with code 1.
 `list` and `get` change nothing. `set` switches a mouse to host mode
 (see [protocols/logitech.md](protocols/logitech.md), "Decisions"). The mouse stores
 `surface` and `switches` for good. It does not store the other values: they last until
-it is switched off or another program changes them. The app does not learn a
+it is switched off or another program changes them. This also holds for a mouse that the app lets
+use its own memory: `set` takes it out of that, and the app brings it back at the next connect. The app does not learn a
 `scroll-guard` that was set here, because no mouse tells it.
 
 ## Protocol work

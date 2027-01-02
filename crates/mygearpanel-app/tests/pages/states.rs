@@ -38,6 +38,22 @@ use mygearpanel_ui::Zoom;
 use mygearpanel_ui::element::Adjust;
 use mygearpanel_ui::widget::MapPick;
 
+/// Returns the states of a mouse that works with its own memory, one for each of its tabs with
+/// settings.
+fn mouse_memory_states(language: Language) -> Vec<(&'static str, Model)> {
+    let on_tab = |index| {
+        let found = Msg::DevicesChanged(devices_in(SampleState::MouseMemory));
+        let steps = steps_in(SampleState::MouseMemory);
+        let msgs = [found].into_iter().chain(steps);
+        model(Page::Main, language, msgs.chain([Msg::SelectTab(index)]))
+    };
+    vec![
+        ("mouse-memory", on_tab(0)),
+        ("mouse-memory-buttons", on_tab(1)),
+        ("mouse-memory-device", on_tab(3)),
+    ]
+}
+
 /// How many mice the state `many-devices` has: more than the bar has
 /// room for.
 const MANY: u16 = 12;
@@ -161,6 +177,7 @@ pub fn states(language: Language) -> Vec<State> {
     .chain(bar_states(language))
     .chain(desk_states(language))
     .chain(mouse_states(language))
+    .chain(mouse_memory_states(language))
     .chain(keyboard_states(language))
     .chain(one_color_states(language))
     .chain(controlled_keyboard_states(language))

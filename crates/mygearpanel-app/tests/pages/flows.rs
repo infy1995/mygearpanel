@@ -74,6 +74,7 @@ mod macro_correction;
 mod macro_playback;
 mod macro_replay;
 mod mouse_buttons;
+mod mouse_memory;
 mod notices;
 mod picked_key;
 mod profiles;

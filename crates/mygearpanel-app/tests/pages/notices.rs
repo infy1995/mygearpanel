@@ -26,7 +26,7 @@ const WINDOW: Size = Size::new(1280.0, 6000.0);
 /// vendor for the Onionite, which has none; iCUE beside a connected device; Bluetooth for
 /// all but the Onionite; a restart of a device that does not store its polling rate.
 const NOTICES: &str = r#"
-note: Buttons use their factory functions. Your own are still stored in the mouse. [Dismiss]
+note: Buttons use their factory functions. Your own are still stored in the mouse. [Use the mouse's memory]
   PRO X SUPERLIGHT 2, Connected: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
   PRO X SUPERLIGHT 2, Away: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
   PRO X SUPERLIGHT 2, AppRuns: Sensor in mouse-buttons-left-out, Buttons in mouse-buttons-left-out, Battery in mouse-buttons-left-out, Device in mouse-buttons-left-out
@@ -43,6 +43,8 @@ note: The keyboard does not tell its color. Choose one, and the other options wo
   ALU104 Onionite, Connected: Lighting in keyboard-light-unknown and keyboard-light-asleep
 note: The keyboard shows the effect "Wave" now. It shows these colors when you turn them on or choose a color. [Turn on]
   ALU104 Onionite, Connected: Lighting in keyboard-light-keys-note
+note: The mouse uses the settings in its own memory. [Control from MyGearPanel]
+  PRO X SUPERLIGHT 2, Connected: Sensor in mouse-memory, Buttons in mouse-memory
 note: The whole keyboard has the color chosen here. [Control from MyGearPanel]
   Apex Pro, Connected: Lighting in keyboard-memory
 nothing
@@ -265,6 +267,7 @@ fn message_at(calls: &[DrawCall], theme: &Theme, strings: &Strings) -> Option<(P
     let banners = [
         strings.file_damaged,
         strings.g_hub_running,
+        strings.g_hub_keeps_mouse,
         strings.steelseries_gg_running,
         strings.turtle_beach_swarm_running,
         strings.icue_running,

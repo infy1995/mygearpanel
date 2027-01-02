@@ -294,6 +294,7 @@ fn values_of_the_group_start_in_one_line() {
         // A mouse that would keep its settings, for the row of them.
         let view = DeviceView {
             keeps_settings: true,
+            has_memory: false,
             ..mouse()
         };
         let app = app_with(&view, language);
