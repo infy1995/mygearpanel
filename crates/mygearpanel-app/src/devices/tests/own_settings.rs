@@ -17,7 +17,7 @@ type Lines = &'static [&'static str];
 
 /// Returns a mouse with the values that it tells while the computer controls it, and with
 /// others in its memory.
-fn mouse_with_memory(connection: Connection) -> (Box<dyn Device + Send>, Shared) {
+pub(super) fn mouse_with_memory(connection: Connection) -> (Box<dyn Device + Send>, Shared) {
     let (device, script) = ScriptedDevice::boxed(
         connection,
         &[
@@ -34,13 +34,14 @@ fn mouse_with_memory(connection: Connection) -> (Box<dyn Device + Send>, Shared)
     {
         let mut script = script.lock().unwrap();
         script.untold = vec![SettingKind::ScrollGuard];
+        script.has_memory = true;
         script.own.push_back(Ok(memory()));
     }
     (device, script)
 }
 
 /// Returns what the memory of the mouse has: nothing of it is what the mouse tells.
-fn memory() -> OwnSettings {
+pub(super) fn memory() -> OwnSettings {
     let rate = Setting::PollingRate(PollingRate::Hz8000);
     OwnSettings {
         settings: vec![

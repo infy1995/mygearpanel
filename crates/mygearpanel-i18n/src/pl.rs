@@ -355,6 +355,7 @@ pub(crate) const PL: Strings = Strings {
     failure_restore,
     failure_read,
     failure_take_control: "MyGearPanel nie może sterować urządzeniem.",
+    failure_release_control: "Urządzenie nie wróciło do własnej pamięci.",
     failure_save: "Nie udało się zapisać ustawień w urządzeniu.",
     failure_change_key: "Nie udało się zmienić działania klawisza.",
     reason_not_connected: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem.",

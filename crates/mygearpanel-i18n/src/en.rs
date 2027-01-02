@@ -351,6 +351,7 @@ pub(crate) const EN: Strings = Strings {
     failure_restore,
     failure_read,
     failure_take_control: "MyGearPanel cannot control the device.",
+    failure_release_control: "The device did not go back to its own memory.",
     failure_save: "Could not save the settings on the device.",
     failure_change_key: "Could not change what the key does.",
     reason_not_connected: "The device is asleep, off or out of range.",

@@ -1608,6 +1608,7 @@ pub fn steelseries_keyboard() -> DeviceView {
         parts: DeviceParts::default(),
         control: None,
         is_controlled: false,
+        has_memory: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
@@ -1683,6 +1684,7 @@ pub fn apex_pro_controlled() -> DeviceView {
     DeviceView {
         control: Some(ControlCapabilities::default()),
         is_controlled: true,
+        has_memory: false,
         ..apex_pro()
     }
 }

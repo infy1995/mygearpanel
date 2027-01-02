@@ -376,6 +376,8 @@ A device that works with settings of its own until `Device::take_control` also i
 requests that were recorded as reads, and check the answer (format, size, checksum) before you
 believe it. Leave out a value whose meaning is not confirmed. Example: the stored profile of a
 Logitech mouse ([protocols/logitech.md](protocols/logitech.md), "Decisions").
+If it can also go back to them, without a write to its memory, it implements
+`Device::can_release_control` and `Device::release_control`: then the user chooses between both.
 
 When one setter carries several settings, the driver reads the ones it
 does not change first and sends them back unchanged. Example: Logitech's
