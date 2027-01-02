@@ -554,13 +554,19 @@ fn desk(strings: &Strings) -> Element<Msg> {
 /// Returns groups and banners as they lie on the panel with the options, narrow and wide.
 fn panels(gallery: &Gallery, strings: &Strings) -> Element<Msg> {
     let panels = PANELS.map(|width| {
+        let dismiss = || gallery_msg(GalleryMsg::DismissSample);
         let banners = [
+            Banner::note(strings.stored_colors_wait).button(strings.turn_on, dismiss()),
             Banner::note(strings.stored_colors_wait)
-                .button(strings.turn_on, gallery_msg(GalleryMsg::DismissSample)),
+                .action(strings.turn_on, dismiss())
+                .second_action(strings.dismiss, dismiss()),
             Banner::danger((strings.failure_apply)(strings.setting_polling_rate))
-                .action(strings.dismiss, gallery_msg(GalleryMsg::DismissSample)),
+                .action(strings.dismiss, dismiss()),
         ];
-        let mut parts: Vec<Element<Msg>> = banners.map(|banner| banner.in_panel().into()).into();
+        let mut parts: Vec<Element<Msg>> = (0_usize..)
+            .zip(banners)
+            .map(|(at, banner)| Element::from(banner.in_panel()).key(("banner", at)))
+            .collect();
         parts.push(sample_groups(gallery, strings).into());
         let panel = Element::column(parts)
             .padding(Space::Xl, Space::L)
