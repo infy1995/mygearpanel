@@ -317,9 +317,8 @@ impl PairPick {
         {
             let is_picked = self.picked.parts().contains(&key);
             self.refused = (!is_picked && !pairs.is_free(key)).then_some(key);
-            let is_pair = self.picked.parts().len() == 2;
-            if is_picked || self.refused.is_some() {
-                if is_picked || is_pair {
+            if self.refused.is_some() {
+                if self.picked.parts().len() == 2 {
                     self.picked.pick_only([]);
                 }
                 self.picked
@@ -432,13 +431,18 @@ mod tests {
         assert_eq!(after_clicks(&pairs, &[A, D]), PickedKeys::Pair([A, D]));
         assert_eq!(after_clicks(&pairs, &[D, A]), PickedKeys::Pair([D, A]));
         assert_eq!(after_clicks(&pairs, &[A, D, F]), PickedKeys::One(F));
-        for keys in [&[B, B][..], &[B, F, F]] {
-            assert_eq!(
-                after_clicks(&pairs, keys),
-                PickedKeys::None,
-                "clicked again"
-            );
-        }
+    }
+
+    #[test]
+    fn second_click_drops_one_key_of_a_new_pair() {
+        let pairs = shown(&[]);
+
+        assert_eq!(after_clicks(&pairs, &[B, B]), PickedKeys::None);
+        assert_eq!(after_clicks(&pairs, &[B, F, F]), PickedKeys::One(B));
+        assert_eq!(after_clicks(&pairs, &[B, F, B]), PickedKeys::One(F));
+        // The key that stayed is the first one now.
+        let keys = after_clicks(&pairs, &[B, F, B, A]);
+        assert_eq!(keys, PickedKeys::Pair([F, A]));
     }
 
     #[test]
