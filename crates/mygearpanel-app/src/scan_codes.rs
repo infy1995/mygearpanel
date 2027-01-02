@@ -74,6 +74,19 @@ pub(crate) fn scan_codes_of_work(work: KeyWork) -> impl Iterator<Item = ScanCode
         .chain(scan_code_of_work(alone))
 }
 
+/// Returns the way that the volume roller turned by one step if Windows gets this `key` from it:
+/// positive for louder.
+pub(crate) fn roller_steps(key: ScanCode) -> Option<i32> {
+    let is = |name| media_key(name) == Some(key);
+    if is(PartName::VolumeUp) {
+        Some(1)
+    } else if is(PartName::VolumeDown) {
+        Some(-1)
+    } else {
+        None
+    }
+}
+
 const fn media_key(name: PartName) -> Option<ScanCode> {
     let code = match name {
         PartName::Previous => 0x10,

@@ -263,6 +263,8 @@ pub struct Strings {
     pub end_key_test: &'static str,
     /// What to do during the test, and how to end it with the keyboard.
     pub key_test_how: &'static str,
+    /// The same on a keyboard with a volume roller, which is to be turned down first.
+    pub key_test_how_with_roller: &'static str,
     /// In place of that while the window is not active.
     pub key_test_paused: &'static str,
     /// How many keys were pressed, of those that can be tested: "Tested: 61 of 98".
@@ -297,22 +299,39 @@ pub struct Strings {
     pub keys_need_control: fn(&str) -> String,
     /// These keys are tested, but not for double presses.
     pub keys_by_signal: fn(&str) -> String,
-    /// During the test, what the wheel did not do yet: "Wheel, missing: pressing".
-    pub wheel_misses: fn(&str) -> String,
-    /// What it misses: turning, either way.
-    pub wheel_turn: &'static str,
-    /// What it misses: turning the other way.
-    pub wheel_turn_back: &'static str,
-    /// What it misses: pressing.
-    pub wheel_press: &'static str,
-    /// How to turn the wheel in the test.
-    pub wheel_how: &'static str,
-    /// The wheel turned back and forth within one turn, and how often.
-    pub wheel_jumps: fn(u32) -> String,
-    /// Heard on such a wheel.
-    pub wheel_jumps_back: &'static str,
-    /// What the test says about the wheel, and what not.
+    /// A way of the wheel: clockwise.
+    pub turn_right: &'static str,
+    /// The other way of the wheel.
+    pub turn_left: &'static str,
+    /// The wheel was pressed.
+    pub turn_press: &'static str,
+    /// A way of the volume roller.
+    pub turn_quieter: &'static str,
+    /// The other way of the volume roller.
+    pub turn_louder: &'static str,
+    /// During the test, what the wheel or the roller with this name did: "Wheel, seen: right."
+    pub turn_seen: fn(&str, &str) -> String,
+    /// After that, what it did not do yet: "Missing: left, press."
+    pub turn_missing: fn(&str) -> String,
+    /// Heard on it: "missing: left".
+    pub turn_misses: fn(&str) -> String,
+    /// How to turn it in the test.
+    pub turn_how: &'static str,
+    /// What to do once only the volume roller is left to test.
+    pub roller_quiet_first: &'static str,
+    /// The wheel or the roller with this name told both of these ways within one turn:
+    /// "Wheel jumps: right and left".
+    pub turn_jumps: fn(&str, &str, &str) -> String,
+    /// Heard on it.
+    pub turn_jumps_heard: &'static str,
+    /// What it means that one jumps.
     pub key_test_wheel_help: &'static str,
+    /// Said where nobody has seen yet what the volume roller and the media key send.
+    pub key_test_untried_help: &'static str,
+    /// What the test does not check of the volume roller.
+    pub key_test_roller_help: &'static str,
+    /// What the test may do on a keyboard with a key that plays music.
+    pub key_test_play_help: &'static str,
     /// How to test, and what counts.
     pub key_test_help: &'static str,
     /// The same for a keyboard with a filter for double presses: what may help.

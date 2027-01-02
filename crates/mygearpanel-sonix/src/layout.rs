@@ -82,6 +82,7 @@ pub const ALU104_LAYOUT: KeyboardLayout = KeyboardLayout {
         &KEYS.bottom_right(),
     ],
     unlit: &[],
+    is_unlit_tried: true,
     screen: None,
     macro_keys: &[],
     wheel_button: None,

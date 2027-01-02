@@ -77,6 +77,7 @@ pub const APEX_PRO_LAYOUT: KeyboardLayout = KeyboardLayout {
         KeyboardPart::unlit(0xF1, PartKind::Roller, PartName::VolumeRoller, ROLLER),
         KeyboardPart::unlit(0xFB, PartKind::Key, PartName::Play, MEDIA_KEY),
     ],
+    is_unlit_tried: false,
     screen: Some(OLED),
     macro_keys: &[],
     wheel_button: None,

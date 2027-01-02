@@ -11,6 +11,10 @@
 //! Meanwhile they do nothing else. Each key has one `Source`, so no press counts twice. The
 //! worker knows only when it read a press, which may be later than it was made: such a key
 //! counts as tested, but is never said to type twice.
+//!
+//! Windows hears the volume roller as two keys, louder and quieter. The test puts them together
+//! and asks for both ways, as of the wheel. It asks for no press: whether a roller tells of one
+//! was never seen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -28,7 +32,7 @@ use crate::app::{
 };
 use crate::devices::{DeviceView, FailedAction};
 use crate::key_actions::key_parts;
-use crate::scan_codes::{scan_code_of, scan_code_of_work, scan_codes_of_work};
+use crate::scan_codes::{roller_steps, scan_code_of, scan_code_of_work, scan_codes_of_work};
 use crate::settings_store::DeviceKey;
 use crate::stored_works::ShownWorks;
 
@@ -38,11 +42,11 @@ use crate::stored_works::ShownWorks;
 // is two of them: a bounce of up to 16 ms always counts.
 pub(crate) const TOO_SOON: Duration = Duration::from_millis(32);
 
-/// A wheel that turns back and forth again within this time jumps: no hand does that. A
-/// judgement, because no healthy wheel was recorded.
+/// A wheel or a roller that turns back and forth again within this time jumps: no hand does that.
+/// A judgement, because no healthy one was recorded.
 const JUMP: Duration = Duration::from_millis(50);
 
-/// From so many jumps on the wheel is told to jump.
+/// From so many jumps on it is told to jump.
 const TELLING_JUMPS: u32 = 2;
 
 /// How long a test takes the keys at most, from its start or its last pause.
@@ -75,6 +79,8 @@ pub(crate) enum Source {
     Windows(ScanCode),
     /// The same, but another key sends this too, so that two presses may be of two keys.
     Shared(ScanCode),
+    /// Windows, as the two keys that change the volume.
+    Roller,
     /// Only the keyboard itself, to its driver.
     Driver,
     /// Nobody until it gets its usual work back: its own is none that could be told from that of
@@ -87,24 +93,33 @@ pub(crate) enum Source {
 impl Source {
     /// Tells whether a press of the key reaches the test.
     pub(crate) const fn can_answer(self) -> bool {
-        matches!(self, Self::Windows(_) | Self::Shared(_) | Self::Driver)
+        matches!(
+            self,
+            Self::Windows(_) | Self::Shared(_) | Self::Roller | Self::Driver
+        )
     }
 }
 
-/// What the wheel still has to do in a test.
+/// What the wheel or the volume roller has to do in a test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WheelCheck {
-    /// Turn, either way.
-    Turn,
-    /// Turn the other way than until now.
-    TurnBack,
-    /// Be pressed.
+    /// Turn the wheel clockwise.
+    Right,
+    /// Turn the wheel the other way.
+    Left,
+    /// Press the wheel.
     Press,
+    /// Turn the roller down.
+    Quieter,
+    /// Turn the roller up.
+    Louder,
 }
 
-/// What the wheel did in a test.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+/// What the wheel or the roller did in a test.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Wheel {
+    /// All that it has to do: first its two ways.
+    checks: &'static [WheelCheck],
     went_forward: bool,
     went_back: bool,
     was_pressed: bool,
@@ -117,6 +132,26 @@ struct Wheel {
 }
 
 impl Wheel {
+    const fn new(checks: &'static [WheelCheck]) -> Self {
+        Self {
+            checks,
+            went_forward: false,
+            went_back: false,
+            was_pressed: false,
+            is_forward: None,
+            turned_back: None,
+            jumps: 0,
+        }
+    }
+
+    const fn did(&self, check: WheelCheck) -> bool {
+        match check {
+            WheelCheck::Right | WheelCheck::Louder => self.went_forward,
+            WheelCheck::Left | WheelCheck::Quieter => self.went_back,
+            WheelCheck::Press => self.was_pressed,
+        }
+    }
+
     /// Takes a turn by `steps`, read at `at`.
     fn turn(&mut self, steps: i32, at: Instant) {
         if steps == 0 {
@@ -151,9 +186,10 @@ pub struct KeyTest {
     /// The keys of the drawing but those that nobody ever tells of.
     sources: BTreeMap<PartId, Source>,
     tested: BTreeSet<PartId>,
-    wheel: Wheel,
-    /// Whether the wheel was used last, and no key since.
-    is_at_wheel: bool,
+    /// The wheel and the roller, if the keyboard has them.
+    wheels: BTreeMap<PartId, Wheel>,
+    /// Which of them was used last, if no key was since.
+    at_wheel: Option<PartId>,
     /// The keys that are down. Emptied at a pause, as `released` is.
     down: BTreeSet<PartId>,
     released: BTreeMap<PartId, Instant>,
@@ -198,8 +234,8 @@ impl KeyTest {
             layout,
             sources,
             tested: BTreeSet::new(),
-            wheel: Wheel::default(),
-            is_at_wheel: false,
+            wheels: wheels_of(layout),
+            at_wheel: None,
             down: BTreeSet::new(),
             released: BTreeMap::new(),
             twice: BTreeMap::new(),
@@ -228,7 +264,8 @@ impl KeyTest {
         self.sources.get(&part).copied()
     }
 
-    /// Returns those of them that were pressed, and the wheel once it did everything.
+    /// Returns those of them that were pressed, and the wheel and the roller once they did
+    /// everything.
     #[must_use]
     pub const fn tested(&self) -> &BTreeSet<PartId> {
         &self.tested
@@ -258,33 +295,52 @@ impl KeyTest {
     }
 
     /// Returns the wheel, if it is tested.
-    pub(crate) fn wheel(&self) -> Option<PartId> {
-        let wheel = self.layout.wheel_button.filter(|_| self.layout.has_wheel)?;
-        (self.source(wheel) == Some(Source::Driver)).then_some(wheel)
+    fn wheel(&self) -> Option<PartId> {
+        let wheel = self.layout.wheel_button?;
+        let is_tested =
+            self.wheels.contains_key(&wheel) && self.source(wheel) == Some(Source::Driver);
+        is_tested.then_some(wheel)
     }
 
-    /// Returns what the wheel did not do yet; nothing where it is not tested.
-    pub(crate) fn wheel_misses(&self) -> Vec<WheelCheck> {
-        if self.wheel().is_none() {
-            return Vec::new();
-        }
-        let turn = match (self.wheel.went_forward, self.wheel.went_back) {
-            (false, false) => Some(WheelCheck::Turn),
-            (true, true) => None,
-            _ => Some(WheelCheck::TurnBack),
-        };
-        let press = (!self.wheel.was_pressed).then_some(WheelCheck::Press);
-        turn.into_iter().chain(press).collect()
+    /// Returns what `part` did and what it did not do yet; nothing where it is no wheel and no
+    /// roller, or is not tested.
+    pub(crate) fn wheel_checks(&self, part: PartId) -> (Vec<WheelCheck>, Vec<WheelCheck>) {
+        let can_answer = self.source(part).is_some_and(Source::can_answer);
+        let wheel = self.wheels.get(&part).filter(|_| can_answer);
+        let checks = wheel.into_iter().flat_map(|wheel| {
+            let checks = wheel.checks.iter();
+            checks.map(|&check| (check, wheel.did(check)))
+        });
+        let (did, misses): (Vec<_>, Vec<_>) = checks.partition(|(_, did)| *did);
+        let only = |checks: Vec<(WheelCheck, bool)>| checks.into_iter().map(|it| it.0).collect();
+        (only(did), only(misses))
     }
 
-    /// Returns how often the wheel jumped back and forth within one turn, if that was no chance.
-    pub(crate) fn wheel_jumps(&self) -> Option<u32> {
-        Some(self.wheel.jumps).filter(|&jumps| jumps >= TELLING_JUMPS)
+    /// Returns the two ways of `part`; `None` if it is no wheel and no roller.
+    pub(crate) fn wheel_ways(&self, part: PartId) -> Option<[WheelCheck; 2]> {
+        self.wheels.get(&part)?.checks.first_chunk().copied()
     }
 
-    /// Tells whether the wheel was used last, and no key since.
-    pub(crate) const fn is_at_wheel(&self) -> bool {
-        self.is_at_wheel
+    /// Returns how often `part` jumped between its two ways within one turn, if that was no
+    /// chance.
+    pub(crate) fn wheel_jumps(&self, part: PartId) -> Option<u32> {
+        let jumps = self.wheels.get(&part)?.jumps;
+        (jumps >= TELLING_JUMPS).then_some(jumps)
+    }
+
+    /// Returns the wheel or the roller that was used last, if no key was since.
+    pub(crate) const fn at_wheel(&self) -> Option<PartId> {
+        self.at_wheel
+    }
+
+    /// Tells whether only the roller is left to test, and was not touched yet.
+    pub(crate) fn is_roller_next(&self) -> bool {
+        let answering = self.sources.iter().filter(|(_, it)| it.can_answer());
+        let mut left = answering.filter(|(part, _)| !self.tested.contains(part));
+        let next = left.next().filter(|_| left.next().is_none());
+        next.is_some_and(|(&part, &source)| {
+            source == Source::Roller && self.wheel_checks(part).0.is_empty()
+        })
     }
 
     fn record(&mut self, raw: RawKey) {
@@ -294,6 +350,16 @@ impl KeyTest {
         // By its place, so that it ends the test also with other work.
         if raw.key == ESCAPE {
             self.follow_escape(raw.change, raw.at);
+        }
+        let mut sources = self.sources.iter();
+        let roller = sources.find(|(_, source)| **source == Source::Roller);
+        if let Some((&roller, _)) = roller
+            && let Some(steps) = roller_steps(raw.key)
+        {
+            if raw.change == RawKeyChange::Down {
+                self.turned(roller, steps, raw.at);
+            }
+            return;
         }
         let mut sources = self.sources.iter();
         let is_at =
@@ -324,7 +390,10 @@ impl KeyTest {
             return;
         }
         let Some(at) = at else {
-            self.wheel.forget_way();
+            // Windows tells of the roller, with a time.
+            if let Some(wheel) = self.wheel().and_then(|part| self.wheels.get_mut(&part)) {
+                wheel.forget_way();
+            }
             if let InputEvent::Up(part) = input {
                 self.down.remove(&part);
                 if self.is_escape(part) {
@@ -337,8 +406,10 @@ impl KeyTest {
             InputEvent::Down(part) => (part, RawKeyChange::Down),
             InputEvent::Up(part) => (part, RawKeyChange::Up),
             InputEvent::Wheel(steps) => {
-                self.wheel.turn(steps, at);
-                return self.used_wheel();
+                if let Some(wheel) = self.wheel() {
+                    self.turned(wheel, steps, at);
+                }
+                return;
             }
             // Windows gets these.
             InputEvent::Typed(_) | InputEvent::Released(_) => return,
@@ -354,8 +425,10 @@ impl KeyTest {
             self.down.remove(&part);
         } else if self.wheel() == Some(part) {
             self.down.insert(part);
-            self.wheel.was_pressed = true;
-            self.used_wheel();
+            if let Some(wheel) = self.wheels.get_mut(&part) {
+                wheel.was_pressed = true;
+            }
+            self.used_wheel(part);
         } else {
             self.went_down(part, at);
         }
@@ -366,14 +439,19 @@ impl KeyTest {
         parts.any(|it| it.id == part && scan_code_of(it) == Some(ESCAPE))
     }
 
-    /// Takes the wheel for tested once it did everything.
-    fn used_wheel(&mut self) {
-        let Some(wheel) = self.wheel() else {
-            return;
-        };
-        self.is_at_wheel = true;
-        if self.wheel_misses().is_empty() {
-            self.tested.insert(wheel);
+    /// Takes a turn of `part`, the wheel or the roller, by `steps` at `at`.
+    fn turned(&mut self, part: PartId, steps: i32, at: Instant) {
+        if let Some(wheel) = self.wheels.get_mut(&part) {
+            wheel.turn(steps, at);
+        }
+        self.used_wheel(part);
+    }
+
+    /// Takes `part`, the wheel or the roller, for tested once it did everything.
+    fn used_wheel(&mut self, part: PartId) {
+        self.at_wheel = Some(part);
+        if self.wheel_checks(part).1.is_empty() {
+            self.tested.insert(part);
         }
     }
 
@@ -395,7 +473,7 @@ impl KeyTest {
         if !self.down.insert(part) {
             return;
         }
-        self.is_at_wheel = false;
+        self.at_wheel = None;
         let released = self.released.get(&part);
         let is_twice =
             released.is_some_and(|&released| at.saturating_duration_since(released) <= TOO_SOON);
@@ -436,7 +514,7 @@ impl KeyTest {
         self.released.clear();
         self.escape_since = None;
         self.pressed_last = None;
-        self.wheel.forget_way();
+        self.wheels.values_mut().for_each(Wheel::forget_way);
     }
 
     /// Notes who tells of each key now. One that is held then may come up unheard.
@@ -460,6 +538,23 @@ impl KeyTest {
     }
 }
 
+/// Returns the wheel and the roller of `layout`, untouched.
+fn wheels_of(layout: &KeyboardLayout) -> BTreeMap<PartId, Wheel> {
+    const WHEEL: &[WheelCheck] = &[WheelCheck::Right, WheelCheck::Left, WheelCheck::Press];
+    const ROLLER: &[WheelCheck] = &[WheelCheck::Quieter, WheelCheck::Louder];
+    let wheels = key_parts(layout).filter_map(|part| {
+        let checks = if part.kind == PartKind::Roller {
+            ROLLER
+        } else if layout.has_wheel && layout.wheel_button == Some(part.id) {
+            WHEEL
+        } else {
+            return None;
+        };
+        Some((part.id, Wheel::new(checks)))
+    });
+    wheels.collect()
+}
+
 /// Returns who tells of a press of each key of `layout` on the keyboard `view`. A key that is
 /// missing is one that nobody ever tells of.
 pub(crate) fn sources(
@@ -481,9 +576,8 @@ pub(crate) fn sources(
     let works = shown_works(model, view, KeyLayer::Plain);
     let changed: BTreeSet<PartId> = works.iter().flat_map(ShownWorks::changed).collect();
     let source = |part: &KeyboardPart| {
-        // Windows hears a roller as two keys, which the test does not put together.
         if part.kind == PartKind::Roller {
-            return None;
+            return Some(Source::Roller);
         }
         if taken.contains(&part.id) {
             return Some(Source::Driver);
@@ -524,6 +618,15 @@ pub(crate) fn sources(
         {
             *source = Source::Shared(code);
         }
+    }
+    // Nor the roller from another key that changes the volume.
+    let codes = all.values().filter_map(|source| match source {
+        Source::Windows(code) | Source::Shared(code) => Some(*code),
+        _ => None,
+    });
+    let mut codes = codes.chain(sent.into_iter().map(|(_, code)| code));
+    if codes.any(|code| roller_steps(code).is_some()) {
+        all.retain(|_, source| *source != Source::Roller);
     }
     all
 }
@@ -823,6 +926,17 @@ mod tests {
     const WHEEL: PartId = PartId(137);
     const FN: PartId = PartId(122);
     const ESCAPE_KEY: PartId = PartId(41);
+    const ROLLER: PartId = PartId(103);
+    const LOUDER: ScanCode = ScanCode::extended(0x30);
+    const QUIETER: ScanCode = ScanCode::extended(0x2E);
+
+    /// Turns the roller by `steps`, each with its time, as Windows tells it.
+    fn roll(test: &mut KeyTest, start: Instant, steps: &[(u64, i32)]) {
+        for &(at, steps) in steps {
+            let key = if steps > 0 { LOUDER } else { QUIETER };
+            press(test, start, &[(key, Down, at), (key, Up, at)]);
+        }
+    }
 
     #[test]
     fn every_part_of_every_layout_has_a_source_or_is_named() {
@@ -832,8 +946,7 @@ mod tests {
                 let all = sources(&model, &view, layout);
                 for part in key_parts(layout) {
                     let expected = match scan_code_of(part) {
-                        // Named as one that cannot be tested.
-                        None if part.kind == PartKind::Roller => None,
+                        None if part.kind == PartKind::Roller => Some(Source::Roller),
                         Some(place) => Some(Source::Windows(place)),
                         None if is_controlled => Some(Source::Driver),
                         None => Some(Source::Uncontrolled),
@@ -1025,29 +1138,98 @@ mod tests {
     #[test]
     fn wheel_needs_both_ways_and_a_press() {
         use InputEvent::{Down as Press, Wheel};
-        use WheelCheck::{Turn, TurnBack};
+        use WheelCheck::{Left, Right};
         let mut test = controlled_test(&[]);
         let start = Instant::now();
-        assert_eq!(test.wheel_misses(), [Turn, WheelCheck::Press]);
-        assert!(!test.is_at_wheel());
+        let checks = |test: &KeyTest| test.wheel_checks(WHEEL);
+        assert_eq!(
+            checks(&test),
+            (vec![], vec![Right, Left, WheelCheck::Press])
+        );
+        assert_eq!(test.at_wheel(), None);
 
         hear(&mut test, start, &[(Wheel(-2), 0)]);
-        assert_eq!(test.wheel_misses(), [TurnBack, WheelCheck::Press]);
-        assert!(test.is_at_wheel());
+        assert_eq!(checks(&test), (vec![Left], vec![Right, WheelCheck::Press]));
+        assert_eq!(test.at_wheel(), Some(WHEEL));
         hear(&mut test, start, &[(Press(G1), 0)]);
-        assert!(!test.is_at_wheel(), "until the next key");
+        assert_eq!(test.at_wheel(), None, "until the next key");
         hear(&mut test, start, &[(Press(WHEEL), 0)]);
         assert!(test.down.contains(&WHEEL));
         hear(&mut test, start, &[(InputEvent::Up(WHEEL), 0)]);
         assert!(!test.down.contains(&WHEEL));
-        assert_eq!(test.wheel_misses(), [TurnBack]);
+        assert_eq!(checks(&test).1, [Right]);
         assert_eq!(test.tested, BTreeSet::from([G1]));
         hear(&mut test, start, &[(Wheel(1), 0)]);
 
-        assert_eq!(test.wheel_misses(), []);
+        assert_eq!(checks(&test).1, []);
         assert_eq!(test.tested, BTreeSet::from([G1, WHEEL]));
-        // A keyboard without one misses nothing.
-        assert_eq!(test_of(&ALU104_LAYOUT).wheel_misses(), []);
+        // A key has nothing of this, nor a wheel that nobody tells of.
+        assert_eq!(checks(&test_of(&ALU104_LAYOUT)), (vec![], vec![]));
+        assert_eq!(checks(&test_of(&K100_LAYOUT)), (vec![], vec![]));
+    }
+
+    #[test]
+    fn roller_needs_both_ways_and_no_press() {
+        for (layout, roller) in [(&K100_LAYOUT, ROLLER), (&APEX_PRO_LAYOUT, PartId(0xF1))] {
+            for is_controlled in [true, false] {
+                let (model, view) = controlled(layout, is_controlled, &[]);
+                let mut test = KeyTest::new(view.key, layout, sources(&model, &view, layout));
+                let start = Instant::now();
+
+                roll(&mut test, start, &[(0, 1), (1, 1)]);
+                let (did, misses) = (vec![WheelCheck::Louder], vec![WheelCheck::Quieter]);
+                assert_eq!(test.wheel_checks(roller), (did, misses));
+                assert_eq!(test.at_wheel(), Some(roller));
+                assert!(test.tested.is_empty());
+                roll(&mut test, start, &[(2, -1)]);
+
+                assert_eq!(test.tested, BTreeSet::from([roller]));
+                assert!(test.twice.is_empty() && test.down.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn roller_cannot_be_told_from_a_key_that_changes_the_volume() {
+        let mut view = devices_in(SampleState::KeyboardKeys).remove(0);
+        let plain = view.stored_keys.get_mut(&KeyLayer::Plain).unwrap();
+        let louder = StoredWork::Set(KeyWork::Media(MediaKey::VolumeUp));
+        plain.works = BTreeMap::from([(A, louder)]);
+
+        let all = sources(&Model::default(), &view, &K100_LAYOUT);
+
+        assert!(!all.contains_key(&ROLLER) && all[&A] == Source::Windows(LOUDER));
+        let mut test = KeyTest::new(view.key, &K100_LAYOUT, all);
+        roll(&mut test, Instant::now(), &[(0, 1), (0, -1)]);
+        assert_eq!(test.tested, BTreeSet::from([A]));
+        assert_eq!(test.wheel_checks(ROLLER), (vec![], vec![]));
+    }
+
+    #[test]
+    fn volume_keys_of_a_keyboard_without_a_roller_are_keys() {
+        let all = stored(&[]);
+        let view = devices_in(SampleState::KeyboardKeys).remove(0);
+        let mut test = KeyTest::new(view.key, &ALU104_LAYOUT, all);
+
+        roll(&mut test, Instant::now(), &[(0, 1), (1, 1), (1, -1)]);
+
+        assert_eq!((test.tested.len(), test.twice.len()), (2, 1));
+    }
+
+    #[test]
+    fn roller_is_next_once_every_other_key_is_tested() {
+        let mut test = controlled_test(&[]);
+        let others = test.sources.keys().filter(|&&part| part != ROLLER);
+        let others: BTreeSet<PartId> = others.copied().collect();
+        assert!(!test.is_roller_next());
+        test.tested.clone_from(&others);
+        test.tested.remove(&A);
+        assert!(!test.is_roller_next());
+        press(&mut test, Instant::now(), &[(KEY_A, Down, 0)]);
+        assert!(test.is_roller_next());
+
+        roll(&mut test, Instant::now(), &[(0, -1)]);
+        assert!(!test.is_roller_next(), "it was used");
     }
 
     #[test]
@@ -1082,32 +1264,40 @@ mod tests {
         };
         let mut worn = controlled_test(&[]);
         turn(&mut worn, &WORN_TURN);
-        assert_eq!(worn.wheel_jumps(), Some(5));
+        assert_eq!(worn.wheel_jumps(WHEEL), Some(5));
+        assert_eq!(worn.wheel_jumps(ROLLER), None, "each for itself");
+        roll(&mut worn, start, &WORN_TURN);
+        assert_eq!(worn.wheel_jumps(ROLLER), Some(5));
+        assert_eq!(worn.wheel_jumps(WHEEL), Some(5));
 
         // One turn each way, in one read and quickly after each other.
         let mut healthy = controlled_test(&[]);
         turn(&mut healthy, &[(0, 1), (0, 2), (0, -1), (0, -1)]);
         turn(&mut healthy, &[(60, 1), (70, 1), (120, -1), (180, 1)]);
-        assert_eq!(healthy.wheel.jumps, 0);
+        roll(&mut healthy, start, &[(0, 1), (16, 1), (16, -1), (80, 1)]);
+        assert!(healthy.wheels.values().all(|wheel| wheel.jumps == 0));
         // Once may be chance.
         turn(&mut healthy, &[(181, -1)]);
-        assert_eq!((healthy.wheel.jumps, healthy.wheel_jumps()), (1, None));
+        let jumps = healthy.wheels[&WHEEL].jumps;
+        assert_eq!((jumps, healthy.wheel_jumps(WHEEL)), (1, None));
     }
 
     #[test]
     fn pause_or_a_time_nobody_knows_forgets_which_way_the_wheel_turned() {
         let start = Instant::now();
-        let ways: [fn(&mut KeyTest); 2] = [KeyTest::pause, |test| {
-            test.hear(InputEvent::Wheel(1), None);
-        }];
-        for forget in ways {
+        let pause: fn(&mut KeyTest) = KeyTest::pause;
+        // Without a time the driver tells, which does not know the roller.
+        let unknown: fn(&mut KeyTest) = |test| test.hear(InputEvent::Wheel(1), None);
+        for (forget, jumps_of_roller) in [(pause, 0), (unknown, 2)] {
             let mut test = controlled_test(&[]);
             for _ in 0..3 {
                 hear(&mut test, start, &[(InputEvent::Wheel(1), 0)]);
                 hear(&mut test, start, &[(InputEvent::Wheel(-1), 0)]);
+                roll(&mut test, start, &[(0, 1), (0, -1)]);
                 forget(&mut test);
             }
-            assert_eq!(test.wheel.jumps, 0);
+            assert_eq!(test.wheels[&WHEEL].jumps, 0);
+            assert_eq!(test.wheels[&ROLLER].jumps, jumps_of_roller);
         }
     }
 

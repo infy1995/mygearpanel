@@ -535,8 +535,10 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   dot, one that is down has the look of a picked key, and one that typed twice shows
   `Glyph::WARNING` in place of its label. A key that cannot be tested is dim, without a dot.
   The result names these keys and why, so that the count never hides a gap. The wheel has its dot
-  after a turn each way and a press; until then the line below the count says what is missing.
-  One that jumps back and forth shows the warning sign too. After the end the drawing keeps
+  after a turn each way and a press, the volume roller after a turn each way; from the first use
+  until the next key the line below the count says which ways came and which are missing, never
+  the last step. Once only the roller is left, it says to turn it down first. That line keeps room
+  for its longest text. One that jumps back and forth shows the warning sign too. After the end the drawing keeps
   these looks until a key is picked, and a line of keys without an answer that is cut short
   says that they have no dot on it. A screen reader hears "no press seen" on each of them.
 - **A drawing without choices** has the same tones as any other, not those of a disabled

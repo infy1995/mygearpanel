@@ -123,6 +123,7 @@ pub(crate) const PL: Strings = Strings {
     start_key_test: "Zacznij test",
     end_key_test: "Zakończ",
     key_test_how: "Naciśnij każdy klawisz kilka razy. Przytrzymaj Esc 2 sekundy i puść, aby zakończyć.",
+    key_test_how_with_roller: "Naciśnij każdy klawisz kilka razy. Rolką najpierw ścisz. Przytrzymaj Esc 2 sekundy i puść, aby zakończyć.",
     key_test_paused: "Przerwa: kliknij to okno, żeby wrócić do testu.",
     tested_keys,
     double_presses,
@@ -140,18 +141,26 @@ pub(crate) const PL: Strings = Strings {
     keys_not_at_default,
     keys_need_control,
     keys_by_signal,
-    wheel_misses,
-    wheel_turn: "obrót",
-    wheel_turn_back: "obrót w drugą stronę",
-    wheel_press: "naciśnięcie",
-    wheel_how: "Kręć powoli w jedną stronę, zatrzymaj się, potem w drugą.",
-    wheel_jumps,
-    wheel_jumps_back: "cofa się",
-    key_test_wheel_help: "„Pokrętło cofa się”: kręcisz w jedną stronę, a sygnał idzie w obie.",
+    turn_right: "w prawo",
+    turn_left: "w lewo",
+    turn_press: "naciśnięcie",
+    turn_quieter: "ciszej",
+    turn_louder: "głośniej",
+    turn_seen,
+    turn_missing,
+    turn_misses,
+    turn_how: "Kręć powoli, z przerwą między kierunkami.",
+    roller_quiet_first: "Rolka zmienia głośność: najpierw ścisz, potem podgłośnij.",
+    turn_jumps,
+    turn_jumps_heard: "skacze",
+    key_test_wheel_help: "„Skacze”: kręcisz w jedną stronę, a sygnał idzie w obie.",
+    key_test_untried_help: "Rolki i klawisza multimedialnego nikt jeszcze nie sprawdził na prawdziwej klawiaturze. Brak reakcji nie musi oznaczać usterki.",
+    key_test_roller_help: "Naciśnięcia rolki test nie sprawdza.",
+    key_test_play_help: "Klawisz odtwarzania może włączyć muzykę.",
     key_test_help: "Naciskaj spokojnie, po jednym klawiszu. Jedno podwójne naciśnięcie sprawdź \
                     jeszcze raz: mogło wyjść z szybkiego stukania. Klawisze innej klawiatury też \
                     się liczą.\nKlawisz Windows może otworzyć Start; zablokowanego test nie widzi. \
-                    Klawisze głośności działają dalej. Nic nie jest zapisywane.",
+                    Głośność zmienia się w czasie testu. Nic nie jest zapisywane.",
     key_test_debounce_help: "Na podwójne naciśnięcia pomaga wyższy filtr drgań.",
     backup: "Kopia ustawień",
     backup_help: "MyGearPanel zapisuje ustawienia urządzenia, zanim zmieni je pierwszy raz, i nigdy nie nadpisuje tego pliku. Tutaj można je przywrócić.",
@@ -1199,12 +1208,20 @@ fn keys_by_signal(keys: &str) -> String {
     format!("Tylko sygnał, bez podwójnych naciśnięć: {keys}.")
 }
 
-fn wheel_jumps(count: u32) -> String {
-    format!("Pokrętło cofa się: {count}×")
+fn turn_seen(name: &str, ways: &str) -> String {
+    format!("{name}, jest: {ways}.")
 }
 
-fn wheel_misses(what: &str) -> String {
-    format!("Pokrętło, brakuje: {what}")
+fn turn_missing(ways: &str) -> String {
+    format!("Brakuje: {ways}.")
+}
+
+fn turn_misses(ways: &str) -> String {
+    format!("brakuje: {ways}")
+}
+
+fn turn_jumps(name: &str, one: &str, other: &str) -> String {
+    format!("{name} skacze: {one} i {other}")
 }
 
 fn more_keys_without_dot(count: usize) -> String {

@@ -272,9 +272,10 @@ fn debounce_stays_last_and_works_during_the_test() {
 #[test]
 fn nothing_moves_while_keys_are_pressed() {
     // Three keys do other work, and another four are sent by one of them too, so they cannot type
-    // twice. Ten are told only while MyGearPanel controls the keyboard.
+    // twice. Ten are told only while MyGearPanel controls the keyboard, and its roller never types
+    // twice.
     let k100 = devices_in(SampleState::Keyboard).remove(0);
-    for (view, silent, shared) in [(keyboard(), 3, 4), (k100, 10, 0)] {
+    for (view, silent, shared) in [(keyboard(), 3, 4), (k100, 10, 1)] {
         for size in WINDOWS {
             let mut app = app_testing_in(size, &view);
             let end = Msg::KeyTest(KeyTestMsg::Stop);
@@ -291,6 +292,47 @@ fn nothing_moves_while_keys_are_pressed() {
             app.worker(Msg::WindowFocused(false));
             assert!(app.shows(app.strings().key_test_paused));
             assert_eq!(places(&app), before, "{size:?}");
+        }
+    }
+}
+
+#[test]
+fn lines_of_the_test_stand_at_the_same_place_whatever_they_say() {
+    let k100 = devices_in(SampleState::Keyboard).remove(0);
+    for language in Language::ALL {
+        for (view, size) in WINDOWS.iter().flat_map(|&size| {
+            let views = [keyboard(), k100.clone()];
+            views.map(|view| (view, size))
+        }) {
+            let mut app = app_in(size, &view, false);
+            app.worker(Msg::SetLanguage(language));
+            for msg in [
+                Msg::WindowVisible(true),
+                Msg::WindowFocused(true),
+                Msg::SelectTab(KEYS_TAB),
+                Msg::KeyTest(KeyTestMsg::Start),
+            ] {
+                app.worker(msg);
+            }
+            let strings = app.strings();
+            let height = app.page_height();
+            let mut how = app.texts().into_iter();
+            let how = how.rfind(|text| text.contains("Esc") && text.len() > 20);
+            let how = place(&app, &how.unwrap()).y;
+            let none = place(&app, strings.no_double_presses);
+
+            tap(&mut app);
+            tap(&mut app);
+            let fault = (strings.double_presses)("A (1×)");
+            let fault = place(&app, &fault);
+            // A text is drawn in the middle of its place, so that is one line high too.
+            assert!((fault.y - none.y).abs() < 0.5, "{size:?}");
+            assert!((fault.height - none.height).abs() < 0.5, "{size:?}");
+            app.worker(Msg::WindowFocused(false));
+            let paused = place(&app, strings.key_test_paused);
+            assert!((paused.y - how).abs() < 0.5, "{size:?}");
+            assert!((paused.height - fault.height).abs() < 0.5, "{size:?}");
+            assert_eq!(app.page_height(), height);
         }
     }
 }
@@ -450,6 +492,13 @@ fn hear(app: &mut TestApp, device: DeviceKey, inputs: &[Heard]) {
 
 const G1: PartId = PartId(131);
 const WHEEL: PartId = PartId(137);
+const LOUDER: ScanCode = ScanCode::extended(0x30);
+const QUIETER: ScanCode = ScanCode::extended(0x2E);
+const HOW_WITH_ROLLER: &str = "Press each key a few times. Turn the roller down first. \
+                               Hold Esc for 2 seconds and let go to end.";
+const UNTRIED: &str = "Nobody has tried the roller and the media key on a real keyboard yet. \
+                       No reaction does not have to mean a fault.";
+const QUIET_FIRST: &str = "The roller changes the volume: turn it down first, then up.";
 
 /// Tells whether the drawing says that the key `name` cannot be tested.
 fn is_dim(app: &TestApp, name: &str) -> bool {
@@ -469,20 +518,15 @@ fn g_keys_are_dimmed_only_while_the_keyboard_controls_itself() {
         for name in names {
             assert_eq!(is_dim(&app, name), !is_controlled, "{name}");
         }
-        assert_eq!(test_of(&app).total(), 118, "all of them");
+        assert_eq!(test_of(&app).total(), 119, "all of them");
 
         app.click(strings.end_key_test);
         assert_eq!(app.shows(reason), !is_controlled);
-        // The roller alone: the test does not put its two keys together yet.
-        let texts = app.texts();
-        let mut untested = texts
-            .iter()
-            .filter(|text| text.contains("Cannot be tested"));
-        assert_eq!(
-            untested.next().map(String::as_str),
-            Some("Cannot be tested: Volume roller.")
+        assert!(
+            !app.texts()
+                .iter()
+                .any(|text| text.contains("Cannot be tested"))
         );
-        assert_eq!(untested.next(), None);
     }
 }
 
@@ -519,27 +563,98 @@ fn wheel_says_what_is_missing_until_the_next_key_and_in_the_result() {
     for (input, line) in [
         (
             Heard::Down(WHEEL),
-            "Wheel, missing: turning. Turn slowly one way, stop, then the other way.",
+            "Wheel, seen: press. Missing: right, left. Turn slowly and stop between the ways.",
         ),
         (
             Heard::Wheel(1),
-            "Wheel, missing: turn the other way. Turn slowly one way, stop, then the other way.",
+            "Wheel, seen: right, press. Missing: left. Turn slowly and stop between the ways.",
         ),
     ] {
         hear(&mut app, device, &[input]);
-        assert!(app.shows(line) && !app.shows(strings.key_test_how));
+        assert!(app.shows(line) && !app.shows(HOW_WITH_ROLLER));
         assert_eq!(app.page_height(), height);
     }
+    assert!(tells(&app, "Wheel, missing: left"));
     hear(&mut app, device, &[Heard::Down(G1)]);
-    assert!(app.shows(strings.key_test_how));
+    assert!(app.shows(HOW_WITH_ROLLER));
 
     app.click(strings.end_key_test);
-    let unseen = "No press seen: Profile, Wheel (turn the other way), Lock, ";
+    let unseen = "No press seen: Profile, Wheel (left), Lock, ";
     let texts = app.texts();
     assert!(
         texts.iter().any(|text| text.starts_with(unseen)),
         "{texts:?}"
     );
+}
+
+#[test]
+fn line_of_a_wheel_that_did_everything_stays_until_the_next_key() {
+    let (mut app, device) = app_testing_k100(true);
+    let turns = [Heard::Wheel(1), Heard::Wheel(-1)];
+    hear(&mut app, device, &turns);
+    assert!(app.shows("Wheel, seen: right, left. Missing: press."));
+    hear(&mut app, device, &[Heard::Down(WHEEL), Heard::Up(WHEEL)]);
+    let all = "Wheel, seen: right, left, press.";
+    assert!(app.shows(all));
+    hear(&mut app, device, &turns);
+    assert!(app.shows(all), "the way of the last step is not told");
+
+    tap_key(&mut app, ScanCode::new(0x1F));
+    assert!(app.shows(HOW_WITH_ROLLER));
+}
+
+#[test]
+fn volume_roller_is_tested_with_and_without_the_control() {
+    for is_controlled in [true, false] {
+        let (mut app, _) = app_testing_k100(is_controlled);
+        let height = app.page_height();
+        tap_key(&mut app, LOUDER);
+        assert!(app.shows(
+            "Volume roller, seen: louder. Missing: quieter. \
+             Turn slowly and stop between the ways."
+        ));
+        assert!(tells(&app, "Volume roller, missing: quieter"));
+        assert!(test_of(&app).tested().is_empty());
+
+        tap_key(&mut app, QUIETER);
+        assert!(app.shows("Volume roller, seen: quieter, louder."));
+        assert!(tells(&app, "Volume roller, tested"));
+        assert_eq!(app.page_height(), height);
+        assert_eq!(test_of(&app).tested().len(), 1);
+        assert!(test_of(&app).twice().is_empty());
+    }
+}
+
+#[test]
+fn roller_turned_one_way_is_named_in_the_result() {
+    let (mut app, _) = app_testing_k100(false);
+    tap_key(&mut app, QUIETER);
+    send(&mut app, KeyTestMsg::Stop);
+    assert!(tells(&app, "Volume roller, missing: louder"));
+}
+
+#[test]
+fn test_says_quiet_first_once_only_the_roller_is_left() {
+    let view = devices_in(SampleState::Keyboard).remove(0);
+    for size in WINDOWS {
+        let mut app = app_testing_in(size, &view);
+        let height = app.page_height();
+        for code in 1..=0x5D {
+            for key in [ScanCode::new(code), ScanCode::extended(code)] {
+                assert!(!app.shows(QUIET_FIRST) || test_of(&app).tested().len() == 108);
+                if key != LOUDER && key != QUIETER {
+                    tap_key(&mut app, key);
+                }
+            }
+        }
+        assert!(app.shows(QUIET_FIRST), "{size:?}");
+        assert_eq!(app.page_height(), height);
+
+        tap_key(&mut app, QUIETER);
+        assert!(!app.shows(QUIET_FIRST));
+        app.click(app.strings().end_key_test);
+        assert!(app.shows("No press seen: Volume roller (louder)"));
+    }
 }
 
 #[test]
@@ -564,6 +679,7 @@ fn explanation_of_the_test_fits_the_smallest_window() {
         (SampleState::KeyboardKeyTestControlled, true),
         (SampleState::KeyboardKeyTestControlled, false),
         (SampleState::KeyboardKeyTest, false),
+        (SampleState::KeyboardOneColor, false),
     ];
     for language in Language::ALL {
         for (state, is_controlled) in states {
@@ -584,8 +700,17 @@ fn explanation_of_the_test_fits_the_smallest_window() {
                     ControlChange::Enabled(false),
                 ));
             }
+            app.worker(Msg::SelectTab(KEYS_TAB));
             app.worker(Msg::ToggleHelp(HelpTopic::KeyTest));
             app.painted();
+            let strings = app.strings();
+            let has_roller = device.layout.is_some_and(|layout| !layout.unlit.is_empty());
+            let says = |text: &str| app.texts().iter().any(|it| it.contains(text));
+            assert_eq!(says(strings.key_test_roller_help), has_roller);
+            assert_eq!(says(strings.key_test_play_help), has_roller);
+            if language == Language::English {
+                assert_eq!(says(UNTRIED), state == SampleState::KeyboardOneColor);
+            }
             let names_more = app.texts().iter().any(|text| text.contains(", G1"));
             assert!(
                 !names_more,
@@ -656,19 +781,34 @@ fn wheel_that_jumps_is_named_in_the_test_and_in_the_result() {
         let nodes = app.program.describe().nodes;
         nodes
             .iter()
-            .any(|node| node.telling.name.starts_with("Wheel, jumps back"))
+            .any(|node| node.telling.name.starts_with("Wheel, jumps"))
     };
 
     hear(&mut app, device, &[1, -1, 1].map(Heard::Wheel));
     assert!(app.shows(strings.no_double_presses), "once is chance");
     hear(&mut app, device, &[-1, 1].map(Heard::Wheel));
-    assert!(app.shows("Wheel jumps back: 2×") && told(&app));
+    assert!(app.shows("Wheel jumps: right and left (2×)") && told(&app));
     assert_eq!(app.page_height(), height);
     hear(&mut app, device, &[Heard::Down(WHEEL), Heard::Up(WHEEL)]);
     assert!(told(&app), "also once it did everything");
 
+    for key in [LOUDER, QUIETER, LOUDER, QUIETER, LOUDER] {
+        tap_key(&mut app, key);
+    }
+    let both = "Wheel jumps: right and left (2×). \
+                Volume roller jumps: quieter and louder (2×)";
+    assert!(app.shows(both) && tells(&app, "Volume roller, jumps"));
+    assert_eq!(app.page_height(), height);
+    let urgent = app.program.describe().nodes.into_iter();
+    let urgent = urgent.filter_map(|node| node.news);
+    let urgent = urgent.filter(|news| news.tone == Tone::Urgent);
+    let urgent: Vec<_> = urgent.map(|news| news.text).collect();
+    let without_count = "Wheel jumps: right and left. \
+                         Volume roller jumps: quieter and louder";
+    assert_eq!(urgent, [without_count]);
+
     app.click(strings.end_key_test);
-    assert!(app.shows("Wheel jumps back: 2×"));
+    assert!(app.shows(both));
     assert!(!app.shows(strings.no_key_typed_twice));
 }
 
