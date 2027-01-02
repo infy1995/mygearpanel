@@ -3679,8 +3679,10 @@ pub(crate) fn shown_on_page(model: &Model) -> impl Hash + use<> {
 
 /// Returns the messages about the running applications of vendors that concern the selected
 /// device. The page with all devices names those that may overwrite what is changed there; the
-/// devices of the others are left alone, and their states say so.
-pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
+/// devices of the others are left alone, and their states say so. There is no text for an
+/// application that keeps every keyboard waiting that it concerns
+/// ([`device_page::held_back_by`]).
+pub(crate) fn vendor_app_texts(model: &Model) -> Vec<(VendorApp, Option<&'static str>)> {
     let strings = model.strings();
     let mut texts = Vec::new();
     let selected = model.device_views.get(model.selected_device);
@@ -3702,11 +3704,14 @@ pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
                 view.is_some_and(|view| view.info.vendor_id == app.vendor_id())
             }
         };
-        let show = if device_page::shows_all_devices(model) {
-            let mut views = model.device_views.iter();
-            !app.leaves_device_alone() && views.any(|view| concerns(Some(view)))
+        let waits = |view: &DeviceView| device_page::held_back_by(model, view) == Some(app);
+        let (show, is_held) = if device_page::shows_all_devices(model) {
+            let views = model.device_views.iter();
+            let mut views = views.filter(|view| concerns(Some(view))).peekable();
+            let show = !app.leaves_device_alone() && views.peek().is_some();
+            (show, views.all(waits))
         } else {
-            concerns(selected)
+            (concerns(selected), selected.is_some_and(waits))
         };
         if show {
             let text = match app {
@@ -3715,7 +3720,7 @@ pub(crate) fn vendor_app_texts(model: &Model) -> Vec<&'static str> {
                 VendorApp::TurtleBeachSwarm => strings.turtle_beach_swarm_running,
                 VendorApp::CorsairIcue => strings.icue_running,
             };
-            texts.push(text);
+            texts.push((app, (!is_held).then_some(text)));
         }
     }
     texts

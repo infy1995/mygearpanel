@@ -350,7 +350,7 @@ pub(crate) const EN: Strings = Strings {
     failure_of_device,
     failure_restore,
     failure_read,
-    failure_take_control: "Could not take over the settings of the device.",
+    failure_take_control: "MyGearPanel cannot control the device.",
     failure_save: "Could not save the settings on the device.",
     failure_change_key: "Could not change what the key does.",
     reason_not_connected: "The device is asleep, off or out of range.",
@@ -521,32 +521,26 @@ pub(crate) const EN: Strings = Strings {
                            the memory stick RAM usage, and the graphics card NVIDIA GPU load and temperature. \
                            While media is playing or paused, the current track replaces them.\nThe display \
                            is black while the computer is locked or asleep, and when you switch this off.",
-    keyboard_in_control: "The keyboard controls itself.",
-    take_control: "Let MyGearPanel control it",
-    controlled_by: "Controlled by",
-    controlled_by_keyboard: "The keyboard",
     controlled_by_app: "MyGearPanel",
     settings_source: "Settings source",
     keyboard_memory: "Keyboard memory",
+    settings_source_hint: "MyGearPanel: what you set in the app works. Memory: what is stored in \
+                           the device works. Switching deletes no profiles.",
+    source_keys_hint: "While MyGearPanel controls the keyboard, it is told about every key press. \
+                       It does not send or store them, except in macros you record. Some games do \
+                       not allow programs that press keys. A shortcut lock that is on turns off \
+                       when you switch.",
+    memory_lights: "The keyboard uses the lighting in its own memory. These colors cannot be read.",
+    memory_one_color: "The whole keyboard has the color chosen here.",
+    memory_keys: "The keys do what is stored in the keyboard's memory.",
+    control_from_app: "Control from MyGearPanel",
+    held_back,
     first_control: "MyGearPanel now controls the lighting and keys. The keyboard's own profiles \
                     and macros are still in its memory.",
     first_control_lights: "MyGearPanel now controls the lighting. The keyboard's own colors are \
                            still in its memory.",
     use_keyboard_memory: "Use the keyboard's memory",
     keep_control: "OK",
-    controlled_by_hint: "Colors, the G keys and the wheel work only while MyGearPanel controls the \
-                         keyboard. The profiles and macros stored in the keyboard stop until you \
-                         switch back. MyGearPanel then receives every key press; it does not send \
-                         or store them, except for macros that you record. The profiles on this \
-                         page, up to 5, are kept by MyGearPanel, not by the keyboard. Each has its \
-                         own colors, keys and wheel. The profile button goes to the next one. Some \
-                         games do not allow programs that press keys for you.",
-    controlled_by_lights_hint: "Colors of single keys and effects work only while MyGearPanel \
-                                controls the keyboard. When you switch back, the lighting you \
-                                chose before returns; when you close MyGearPanel, the keyboard's \
-                                own lighting returns. The profiles on this page, up to 5, are \
-                                kept by MyGearPanel, not by the keyboard; each has its own colors \
-                                and effect.",
     profile: "Profile",
     profile_named,
     add_profile: "Add profile",
@@ -901,13 +895,13 @@ pub(crate) const EN: Strings = Strings {
     switch_on: "on",
     switch_off: "off",
     lighting: "Lighting",
-    lighting_onboard: "Onboard",
+    lighting_onboard: "From memory",
     lighting_static: "Static color",
     lighting_presets: "Preset colors",
     lighting_last_colors: "Last used",
     lighting_brightness: "Brightness",
     color_off: "Off",
-    lighting_hint: "Onboard leaves the keyboard's own lighting profile untouched. Brightness \
+    lighting_hint: "“From memory” keeps the lighting that is stored in the keyboard. Brightness \
                     scales the static color.",
     help_for,
     profile_options: "Profile options",
@@ -1194,6 +1188,10 @@ fn keys_not_at_default(keys: &str) -> String {
 
 fn keys_need_control(keys: &str) -> String {
     format!("Only while MyGearPanel controls the keyboard: {keys}.")
+}
+
+fn held_back(app: &str) -> String {
+    format!("{app} is running. MyGearPanel will control the keyboard once you close it.")
 }
 
 fn keys_by_signal(keys: &str) -> String {

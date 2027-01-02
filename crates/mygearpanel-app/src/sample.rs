@@ -213,6 +213,10 @@ pub enum SampleState {
     KeyboardLights,
     /// The same keyboard before the user chose who controls it: with the note about that.
     KeyboardLightsFirst,
+    /// The same keyboard after the user chose its own memory.
+    KeyboardMemory,
+    /// The same keyboard, never chosen, while it waits for the application of its vendor to end.
+    KeyboardHeldBack,
     /// A wireless keyboard on its receiver with 36 % and still light in one color.
     KeyboardWireless,
     /// The same keyboard on its cable with 64 %, charging.
@@ -306,7 +310,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 126] = [
+    pub const ALL: [Self; 128] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -351,6 +355,8 @@ impl SampleState {
         Self::KeyboardNowPlaying,
         Self::KeyboardLights,
         Self::KeyboardLightsFirst,
+        Self::KeyboardMemory,
+        Self::KeyboardHeldBack,
         Self::KeyboardWireless,
         Self::KeyboardWirelessCharging,
         Self::KeyboardAsleep,
@@ -483,6 +489,8 @@ impl SampleState {
             Self::KeyboardNowPlaying => "keyboard-now-playing",
             Self::KeyboardLights => "keyboard-lights",
             Self::KeyboardLightsFirst => "keyboard-lights-first",
+            Self::KeyboardMemory => "keyboard-memory",
+            Self::KeyboardHeldBack => "keyboard-held-back",
             Self::KeyboardWireless => "keyboard-wireless",
             Self::KeyboardWirelessCharging => "keyboard-wireless-charging",
             Self::KeyboardAsleep => "keyboard-asleep",
@@ -705,9 +713,10 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::KeyboardOneColor | SampleState::KeyboardNowPlaying => {
             return vec![keyboard_of_one_color()];
         }
-        SampleState::KeyboardLights | SampleState::KeyboardLightsFirst => {
-            return vec![keyboard_with_lights()];
-        }
+        SampleState::KeyboardLights
+        | SampleState::KeyboardLightsFirst
+        | SampleState::KeyboardMemory
+        | SampleState::KeyboardHeldBack => return vec![keyboard_with_lights_in(state)],
         SampleState::KeyboardWireless => return vec![wireless_keyboard()],
         SampleState::KeyboardWirelessCharging => return vec![charging_keyboard()],
         SampleState::KeyboardAsleep | SampleState::KeyboardSnapTapNotRead => {
@@ -835,6 +844,17 @@ fn keyboard_with_lights() -> DeviceView {
     keyboard
 }
 
+/// Returns that keyboard in `state`: nothing controls it while it works from its own memory.
+fn keyboard_with_lights_in(state: SampleState) -> DeviceView {
+    DeviceView {
+        is_controlled: !matches!(
+            state,
+            SampleState::KeyboardMemory | SampleState::KeyboardHeldBack
+        ),
+        ..keyboard_with_lights()
+    }
+}
+
 /// Returns the steps that show a lights-only controlled keyboard with WASD highlighted.
 fn lights_only_steps() -> Vec<Msg> {
     let key = keyboard_of_one_color().key;
@@ -860,6 +880,13 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
     Some(match state {
         SampleState::KeyboardOneColor | SampleState::KeyboardLightsFirst => oled_steps(),
         SampleState::KeyboardNowPlaying => now_playing_steps(),
+        SampleState::KeyboardMemory => {
+            let memory = ControlChange::Source(Source::Device);
+            vec![Msg::ChangeControl(keyboard_with_lights().key, memory)]
+        }
+        SampleState::KeyboardHeldBack => {
+            vec![Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg])]
+        }
         SampleState::KeyboardLights => lights_only_steps(),
         SampleState::StartBlocked => blocked_start_steps(),
         SampleState::MouseButtonsLeftOut => vec![Msg::ButtonsLeftOut(sample_mouse().key, true)],

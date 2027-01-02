@@ -135,46 +135,6 @@ pub(crate) fn debounce(view: &DeviceView) -> Option<DebounceLevel> {
     })
 }
 
-/// Returns the explanation of computer control that fits what `view` hands over.
-pub(crate) fn control_hint(view: &DeviceView, strings: &Strings) -> &'static str {
-    if view.control.is_some_and(|can| can.keys) {
-        strings.controlled_by_hint
-    } else {
-        strings.controlled_by_lights_hint
-    }
-}
-
-/// Returns the group that stands in for what works only while MyGearPanel
-/// controls the keyboard `view`, with the button that starts that.
-pub(crate) fn take_over_group(
-    view: &DeviceView,
-    help: Option<HelpTopic>,
-    strings: &Strings,
-) -> Element<Msg> {
-    let button = Button::primary(strings.take_control);
-    let button = if view.connection.is_some() {
-        button.on_click(Msg::ChangeControl(
-            view.key,
-            ControlChange::Source(Source::App),
-        ))
-    } else {
-        button
-    };
-    let row = titled_row(vec![
-        Label::new(strings.keyboard_in_control).into(),
-        Element::from(help_button(
-            HelpTopic::Control,
-            (strings.help_for)(strings.controlled_by),
-            control_hint(view, strings),
-            help,
-        ))
-        .key("control help"),
-        Element::spacer(),
-        button.into(),
-    ]);
-    Group::new().child(row).into()
-}
-
 /// Which controls the group below the drawing of the lights shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LightsView {
@@ -245,8 +205,7 @@ impl ControlledLights<'_> {
 }
 
 /// Returns the lighting tab content of `view`. While a keyboard that MyGearPanel can control
-/// controls itself, it still offers its own lighting or brightness below the
-/// button to take over.
+/// works from its own memory, it still offers its own lighting or brightness.
 pub(crate) fn lighting_tab(
     view: &DeviceView,
     lighting_state: LightingState,
@@ -267,8 +226,6 @@ pub(crate) fn lighting_tab(
             )])
         };
     }
-    let take_over = controlled.and(view.layout);
-    let take_over = take_over.map(|_| take_over_group(view, state.help, strings));
     let own = if view.supported.contains(&SettingKind::Lighting) {
         lighting_group(view, lighting_state, enabled, state, strings)
     } else {
@@ -294,7 +251,7 @@ pub(crate) fn lighting_tab(
     });
     TabContent {
         drawing,
-        ..TabContent::new(take_over.into_iter().chain(own))
+        ..TabContent::new(own)
     }
 }
 
@@ -960,11 +917,6 @@ fn lighting_group(
             (is_static && has_brightness).then(|| head_brightness(view, state.brightness, strings));
         let brightness = brightness.unwrap_or_else(Element::spacer);
         let mut head = vec![modes.into(), brightness];
-        if !is_static && view.control.is_none() {
-            let text = Label::new(strings.keyboard_in_control).role(TextRole::Muted);
-            head.push(text.into());
-        }
-        // A take-over group above this one has a help button too.
         head.push(
             Element::from(help_button(
                 HelpTopic::Lighting,

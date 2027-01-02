@@ -1181,11 +1181,27 @@ fn controlled_keyboard_states(language: Language) -> Vec<(&'static str, Model)> 
             ),
         ),
         (
-            "keyboard-take-over",
-            keyboard(
-                corsair_keyboard(),
-                vec![Msg::SelectTab(1), Msg::ToggleHelp(HelpTopic::Control)],
+            "keyboard-memory-lights",
+            keyboard(corsair_keyboard(), Vec::new()),
+        ),
+        (
+            "keyboard-memory-one-color",
+            lights_only_keyboard(language, Vec::new()),
+        ),
+        (
+            "keyboard-held-back",
+            model(
+                Page::Main,
+                language,
+                [
+                    Msg::DevicesChanged(vec![apex_pro_controlled()]),
+                    Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]),
+                ],
             ),
+        ),
+        (
+            "keyboard-memory-keys",
+            keyboard(corsair_keyboard(), vec![Msg::SelectTab(1)]),
         ),
         (
             "keyboard-controlled-not-connected",

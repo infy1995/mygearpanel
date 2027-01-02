@@ -1,5 +1,7 @@
 //! Who controls a keyboard: the note about it until the user chose, and what counts as a choice.
 
+use mygearpanel_app::data_file::{DataFile, Loaded};
+use mygearpanel_app::settings_store::SettingsStore;
 use mygearpanel_core::Connection;
 use mygearpanel_ui::tell::NodeId;
 
@@ -185,8 +187,8 @@ fn held_back_keyboard_has_no_note_and_shows_its_memory() {
     app.worker(Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]));
 
     assert!(!has_note(&app));
-    let said = app.strings().keyboard_in_control;
-    assert!(app.shows(said), "{:?}", app.texts());
+    let said = (app.strings().held_back)("SteelSeries GG");
+    assert!(app.shows(&said), "{:?}", app.texts());
 }
 
 #[test]
@@ -272,4 +274,239 @@ fn light_picked_while_held_back_counts_for_the_control() {
         let expected = Effect::ApplyLight(device.key, setting, config);
         assert_eq!(app.effects(), [expected]);
     }
+}
+
+/// Returns how often the page shows `text`.
+fn count(app: &TestApp, text: &str) -> usize {
+    app.texts()
+        .into_iter()
+        .filter(|shown| shown == text)
+        .count()
+}
+
+fn on_memory(device: &DeviceView) -> TestApp {
+    let mut app = app_with(device);
+    let memory = ControlChange::Source(Source::Device);
+    app.worker(Msg::ChangeControl(device.key, memory));
+    app.effects();
+    app
+}
+
+#[test]
+fn source_group_lists_the_app_first() {
+    for device in [k100(), apex_pro_controlled()] {
+        let mut app = app_with(&device);
+        let strings = app.strings();
+        app.click(strings.device);
+
+        assert!(app.shows(strings.settings_source));
+        let texts = app.texts();
+        let place = |name| {
+            texts
+                .iter()
+                .position(|text| text == name)
+                .expect("a choice")
+        };
+        assert!(place(strings.controlled_by_app) < place(strings.keyboard_memory));
+
+        app.worker(Msg::ToggleHelp(HelpTopic::Control));
+        let shown = app.texts().join("\n");
+        assert!(shown.contains(strings.settings_source_hint));
+        let keys = device.control.unwrap().keys;
+        assert_eq!(shown.contains(strings.source_keys_hint), keys);
+        app.worker(Msg::ToggleHelp(HelpTopic::Control));
+
+        app.click(strings.keyboard_memory);
+        assert_eq!(chosen(&app, &device), Source::Device);
+        app.click(strings.controlled_by_app);
+        assert_eq!(chosen(&app, &device), Source::App);
+    }
+}
+
+#[test]
+fn device_with_one_way_has_no_source_group() {
+    for sample in [
+        SampleState::Connected,
+        SampleState::Headset,
+        SampleState::HeadsetSimple,
+        SampleState::HeadsetAttention,
+        SampleState::KeyboardWireless,
+    ] {
+        let mut app = app_with(&devices_in(sample).remove(0));
+        let strings = app.strings();
+
+        app.click(strings.device);
+
+        assert!(!app.shows(strings.settings_source), "{sample:?}");
+    }
+}
+
+#[test]
+fn bar_stands_on_lighting_and_keys_with_its_button() {
+    let device = k100();
+    let mut app = on_memory(&device);
+    let strings = app.strings();
+
+    assert!(app.shows(strings.memory_lights));
+    assert!(app.shows(strings.control_from_app));
+    app.click(strings.keys);
+    assert!(app.shows(strings.memory_keys));
+    app.click(strings.device);
+    assert!(!app.shows(strings.control_from_app));
+    app.click(strings.keys);
+
+    app.click(strings.control_from_app);
+
+    assert_eq!(chosen(&app, &device), Source::App);
+    assert!(!app.shows(strings.memory_keys));
+    assert!(!app.shows(strings.control_from_app));
+}
+
+#[test]
+fn bar_of_lights_alone_stands_on_lighting_only() {
+    let mut app = on_memory(&apex_pro_controlled());
+    let strings = app.strings();
+
+    assert!(app.shows(strings.memory_one_color));
+    app.click(strings.keys);
+    assert!(!app.shows(strings.control_from_app));
+}
+
+#[test]
+fn bar_of_one_color_says_so() {
+    let mut app = on_memory(&apex_pro_controlled());
+    let strings = app.strings();
+
+    app.click(strings.lighting_static);
+
+    assert!(app.shows(strings.memory_one_color));
+    assert!(!app.shows(strings.memory_lights));
+    app.click(strings.lighting_onboard);
+    assert!(app.shows(strings.memory_lights));
+}
+
+#[test]
+fn away_takes_the_place_of_the_bar() {
+    let mut device = k100();
+    let mut app = on_memory(&device);
+    let strings = app.strings();
+    device.connection = None;
+    device.is_controlled = false;
+
+    app.worker(Msg::DevicesChanged(vec![device]));
+
+    assert!(app.shows(strings.connect_keyboard), "{:?}", app.texts());
+    assert!(!app.shows(strings.memory_lights));
+    assert!(!app.shows(strings.control_from_app));
+}
+
+#[test]
+fn held_back_keyboard_shows_the_memory_as_in_use() {
+    let mut device = apex_pro_controlled();
+    device.is_controlled = false;
+    let mut app = app_with(&device);
+    app.worker(Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]));
+    let strings = app.strings();
+    let said = (strings.held_back)("SteelSeries GG");
+
+    for tab in 0..4 {
+        app.worker(Msg::SelectTab(tab));
+        assert_eq!(count(&app, &said), 1, "{tab}");
+        assert!(!app.shows(strings.steelseries_gg_running), "{tab}");
+        assert!(!app.shows(strings.memory_lights), "{tab}");
+        assert_eq!(count(&app, strings.control_from_app), 1, "{tab}");
+    }
+
+    app.click(strings.control_from_app);
+
+    assert_eq!(chosen(&app, &device), Source::App);
+    assert!(!app.shows(&said));
+    assert!(app.shows(strings.steelseries_gg_running));
+}
+
+#[test]
+fn keyboard_whose_choices_were_lost_is_said_to_work_from_its_memory() {
+    let mut preferences = Preferences::default();
+    preferences.start_sources(&Loaded {
+        content: SettingsStore::default(),
+        file: DataFile::new("never written"),
+        problem: Some(FileProblem::Unreadable),
+    });
+    let mut app = TestApp::with_preferences(preferences, vec![apex_pro_controlled()]);
+    let strings = app.strings();
+    assert!(!has_note(&app));
+    assert!(app.shows(strings.memory_one_color), "{:?}", app.texts());
+
+    app.worker(Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]));
+
+    assert!(!app.shows(&(strings.held_back)("SteelSeries GG")));
+    assert!(app.shows(strings.steelseries_gg_running));
+}
+
+/// The warning says enough, and the bar would offer to fight with the program.
+#[test]
+fn warning_about_the_vendor_app_takes_the_place_of_the_bar() {
+    let mut app = on_memory(&apex_pro_controlled());
+    let strings = app.strings();
+    assert!(app.shows(strings.control_from_app));
+
+    app.worker(Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]));
+
+    assert!(app.shows(strings.steelseries_gg_running));
+    assert!(!app.shows(strings.memory_one_color));
+    assert!(!app.shows(strings.control_from_app));
+}
+
+/// Returns whether the page says by itself where the settings come from.
+fn tells_source(app: &TestApp) -> bool {
+    let page = app.program.describe();
+    let mut news = page.nodes.into_iter().filter_map(|node| node.news);
+    news.any(|news| news.text.starts_with(app.strings().settings_source))
+}
+
+#[test]
+fn keyboard_that_leaves_with_its_note_tells_no_source() {
+    let device = k100();
+    for is_answered in [false, true] {
+        let mut app = app_with(&device);
+        if is_answered {
+            app.worker(blue_for(&device));
+        }
+        assert!(has_note(&app));
+
+        app.worker(Msg::DevicesChanged(vec![DeviceView {
+            connection: None,
+            is_controlled: false,
+            ..device.clone()
+        }]));
+
+        assert!(!has_note(&app));
+        assert!(!tells_source(&app), "{is_answered}");
+    }
+}
+
+#[test]
+fn click_in_the_bar_tells_the_source() {
+    let mut app = on_memory(&k100());
+    let strings = app.strings();
+
+    app.click(strings.control_from_app);
+
+    let told = "Settings source: MyGearPanel";
+    let page = app.program.describe();
+    let mut news = page.nodes.into_iter().filter_map(|node| node.news);
+    assert!(news.any(|news| news.text == told && news.tone == Tone::Over));
+}
+
+#[test]
+fn button_of_the_bar_leaves_the_focus_to_what_follows() {
+    let device = k100();
+    let mut app = on_memory(&device);
+    let msg = Msg::ChangeControl(device.key, ControlChange::Source(Source::App));
+    app.focus(|it| *it == msg);
+
+    app.key(Key::Activate);
+
+    assert_eq!(chosen(&app, &device), Source::App);
+    assert!(app.program.describe().focus.is_some());
 }

@@ -264,7 +264,7 @@ fn keyboard_in_its_own_control_is_taken_over_beside_its_still_lights() {
         let place = drawing(app.program.root()).rect();
         assert_eq!(app.clickables("W"), []);
 
-        app.scroll_and_click(app.strings().take_control);
+        app.scroll_and_click(app.strings().control_from_app);
 
         assert_eq!(app.model().selected_tab, tab);
         assert_eq!(drawing(app.program.root()).rect(), place, "tab {tab}");

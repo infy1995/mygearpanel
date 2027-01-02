@@ -354,7 +354,7 @@ pub(crate) const PL: Strings = Strings {
     failure_of_device,
     failure_restore,
     failure_read,
-    failure_take_control: "Nie udało się przejąć ustawień urządzenia.",
+    failure_take_control: "MyGearPanel nie może sterować urządzeniem.",
     failure_save: "Nie udało się zapisać ustawień w urządzeniu.",
     failure_change_key: "Nie udało się zmienić działania klawisza.",
     reason_not_connected: "Urządzenie jest uśpione, wyłączone albo poza zasięgiem.",
@@ -529,33 +529,26 @@ pub(crate) const PL: Strings = Strings {
                            Gdy odtwarzacz gra lub jest wstrzymany, zastępuje je bieżący utwór.\nEkran \
                            jest czarny, gdy komputer jest zablokowany lub uśpiony oraz po wyłączeniu tej \
                            opcji.",
-    keyboard_in_control: "Klawiatura steruje się sama.",
-    take_control: "Przejmij sterowanie",
-    controlled_by: "Sterowanie klawiaturą",
-    controlled_by_keyboard: "Sama klawiatura",
     controlled_by_app: "MyGearPanel",
     settings_source: "Źródło ustawień",
     keyboard_memory: "Pamięć klawiatury",
+    settings_source_hint: "MyGearPanel: działa to, co ustawisz w aplikacji. Pamięć: działa to, co \
+                           jest zapisane w urządzeniu. Przełączenie nie kasuje profili.",
+    source_keys_hint: "Gdy steruje MyGearPanel, dostaje informację o każdym naciśniętym klawiszu. \
+                       Nie wysyła jej ani nie zapisuje, poza makrami, które nagrasz. Niektóre gry \
+                       nie pozwalają na programy, które same naciskają klawisze. Włączona blokada \
+                       skrótów wyłącza się przy przełączeniu.",
+    memory_lights: "Klawiatura świeci z własnej pamięci. Nie da się odczytać tych kolorów.",
+    memory_one_color: "Cała klawiatura świeci kolorem wybranym tutaj.",
+    memory_keys: "Klawisze działają tak, jak zapisano w pamięci klawiatury.",
+    control_from_app: "Steruj z MyGearPanel",
+    held_back,
     first_control: "MyGearPanel steruje teraz podświetleniem i klawiszami. Profile i makra \
                     klawiatury zostały w jej pamięci.",
     first_control_lights: "MyGearPanel steruje teraz podświetleniem. Własne kolory klawiatury \
                            zostały w jej pamięci.",
     use_keyboard_memory: "Używaj pamięci klawiatury",
     keep_control: "OK",
-    controlled_by_hint: "Kolory, klawisze G i pokrętło działają tylko wtedy, gdy klawiaturą steruje \
-                         MyGearPanel. Profile i makra zapisane w klawiaturze nie działają, dopóki \
-                         nie przełączysz z powrotem. MyGearPanel dostaje wtedy informację o każdym \
-                         naciśniętym klawiszu. Nie wysyła jej ani nie zapisuje, poza makrami, które \
-                         nagrasz. Profile na tej stronie, najwyżej 5, są zapisane w MyGearPanel, a \
-                         nie w klawiaturze. Każdy ma własne kolory, klawisze i pokrętło. Przycisk \
-                         profilu włącza następny. Niektóre gry nie pozwalają na programy, które \
-                         same naciskają klawisze.",
-    controlled_by_lights_hint: "Kolory pojedynczych klawiszy i efekty działają tylko wtedy, gdy \
-                                klawiaturą steruje MyGearPanel. Gdy przełączysz z powrotem, wraca \
-                                wcześniej wybrane podświetlenie; gdy zamkniesz MyGearPanel, wraca \
-                                własne podświetlenie klawiatury. Profile na tej stronie, najwyżej \
-                                5, są zapisane w MyGearPanel, a nie w klawiaturze; każdy ma \
-                                własne kolory i efekt.",
     profile: "Profil",
     profile_named,
     add_profile: "Dodaj profil",
@@ -912,13 +905,13 @@ pub(crate) const PL: Strings = Strings {
     switch_on: "włączone",
     switch_off: "wyłączone",
     lighting: "Podświetlenie",
-    lighting_onboard: "Wbudowane",
+    lighting_onboard: "Z pamięci",
     lighting_static: "Stały kolor",
     lighting_presets: "Gotowe kolory",
     lighting_last_colors: "Ostatnie",
     lighting_brightness: "Jasność",
     color_off: "Zgaszone",
-    lighting_hint: "Tryb wbudowany nie zmienia profilu podświetlenia klawiatury. Jasność skaluje \
+    lighting_hint: "„Z pamięci” zostawia podświetlenie zapisane w klawiaturze. Jasność skaluje \
                     stały kolor.",
     help_for,
     profile_options: "Opcje profilu",
@@ -1210,6 +1203,10 @@ fn keys_not_at_default(keys: &str) -> String {
 
 fn keys_need_control(keys: &str) -> String {
     format!("Tylko gdy MyGearPanel steruje klawiaturą: {keys}.")
+}
+
+fn held_back(app: &str) -> String {
+    format!("{app} jest uruchomiony. MyGearPanel zacznie sterować klawiaturą, gdy go zamkniesz.")
 }
 
 fn keys_by_signal(keys: &str) -> String {

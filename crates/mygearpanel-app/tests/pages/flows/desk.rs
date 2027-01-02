@@ -694,3 +694,45 @@ fn desk_warns_of_the_programs_that_may_overwrite_what_it_changes() {
     assert!(!app.shows(strings.icue_running));
     assert!(!app.shows(strings.turtle_beach_swarm_running));
 }
+
+/// Returns the page with all devices with the sample mouse and `keyboards`, while SteelSeries
+/// GG runs.
+fn desk_with_gg(keyboards: Vec<DeviceView>) -> TestApp {
+    let mut devices = vec![several().remove(0)];
+    devices.extend(keyboards);
+    let mut app = app_on_desk(devices);
+    app.worker(Msg::VendorAppsRunning(vec![VendorApp::SteelSeriesGg]));
+    app
+}
+
+#[test]
+fn desk_says_that_a_keyboard_waits_for_its_vendor_app() {
+    let keyboard = apex_pro_controlled();
+    let strings = Language::English.strings();
+    let held = (strings.held_back)("SteelSeries GG");
+
+    let mut app = desk_with_gg(vec![keyboard.clone()]);
+
+    assert!(app.shows(&held), "{:?}", app.texts());
+    assert!(!app.shows(strings.steelseries_gg_running));
+    assert!(!app.shows(strings.control_from_app));
+
+    let memory = ControlChange::Source(Source::Device);
+    app.worker(Msg::ChangeControl(keyboard.key, memory));
+
+    assert!(!app.shows(&held));
+    assert!(app.shows(strings.steelseries_gg_running));
+}
+
+#[test]
+fn desk_warns_when_only_one_of_two_keyboards_waits() {
+    let keyboard = apex_pro_controlled();
+    let mut other = twin(keyboard.clone());
+    other.control = None;
+
+    let app = desk_with_gg(vec![keyboard, other]);
+
+    let strings = app.strings();
+    assert!(app.shows(strings.steelseries_gg_running));
+    assert!(!app.shows(&(strings.held_back)("SteelSeries GG")));
+}
