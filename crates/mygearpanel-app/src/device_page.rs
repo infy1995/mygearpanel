@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use mygearpanel_core::{Connection, DeviceKind, KeyLayer};
+use mygearpanel_core::{Connection, DeviceKind, KeyLayer, Lighting};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::tell::Tone;
 use mygearpanel_ui::widget::{Badge, Banner, Button, Group, Groups, PageHead, PartMap, Tabs};
@@ -26,7 +26,7 @@ use crate::controlled_keys::ControlledKeys;
 use crate::data_file::FileProblem;
 use crate::device_tab::{self, DeviceTabState};
 use crate::device_tabs::{tab_name, tabs_of};
-use crate::devices::{DeviceView, MacrosState};
+use crate::devices::{DeviceView, MacrosState, VendorApp};
 use crate::headset_page;
 use crate::key_test_page;
 use crate::keyboard_page::{self, Drawing, lights_map, plain_drawing};
@@ -101,6 +101,17 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             let left_alone = is_left_alone(model, view);
             let why =
                 notice(view, active, left_alone, strings).or_else(|| buttons_note(model, view));
+            let on_memory = control
+                .as_ref()
+                .is_some_and(|control| control.source != Source::App);
+            // The banner about the program of its vendor says enough.
+            let memory = (on_memory && vendor_app_texts(model).is_empty())
+                .then(|| {
+                    let mode = shown_lighting(model, view).mode;
+                    let one_color = matches!(mode, Lighting::Static(_));
+                    device_tab::memory_bar(view, active, one_color, strings)
+                })
+                .flatten();
             let mut content = tab_content(model, view, control, active);
             // Nothing was read of it yet, and an empty panel would look broken.
             if content.groups.is_empty()
@@ -112,7 +123,7 @@ pub(crate) fn view(model: &Model, device: &DeviceSummary) -> Element<Msg> {
             let note = source_note(model, view).filter(|_| why.is_none());
             content.notice = match note {
                 Some(_) => None,
-                None => why.or(content.notice),
+                None => why.or(memory).or(content.notice),
             };
             on_panel.extend(source_line(model, view, note));
             let own = content.drawing.take();
@@ -267,8 +278,21 @@ pub(crate) fn profiles_of(model: &Model, view: &DeviceView) -> Option<ControlPro
 /// device of the list is said on its page alone; the line of the device with its state tells of it.
 pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> Vec<Element<Msg>> {
     let strings = model.strings();
+    let selected = model.device_views.get(model.selected_device);
+    let selected = selected.filter(|_| !shows_all_devices(model));
     let apps = vendor_app_texts(model).into_iter();
-    let mut banners: Vec<Element<Msg>> = apps.map(|text| place(Banner::warning(text))).collect();
+    let apps = apps.map(|(app, text)| {
+        if let Some(text) = text {
+            return Banner::warning(text);
+        }
+        // Not "still works": it waits for this program.
+        let held = (strings.held_back)(app.name());
+        match selected {
+            Some(view) => device_tab::control_bar(view.key, held, strings),
+            None => Banner::note(held),
+        }
+    });
+    let mut banners: Vec<Element<Msg>> = apps.map(place).collect();
     if let Some(problem) = model.file_problem {
         let text = match problem {
             FileProblem::Damaged => strings.file_damaged,
@@ -287,6 +311,18 @@ pub(crate) fn banners(model: &Model, place: fn(Banner<Msg>) -> Element<Msg>) -> 
     // Each has the same button.
     banners.extend(failure_banners(model).map(|(device, banner)| place(banner).key(device)));
     banners
+}
+
+/// Returns the program of its vendor because of which MyGearPanel leaves the keyboard `view` to
+/// itself: it runs, and nothing was ever chosen for the keyboard.
+pub(crate) fn held_back_by(model: &Model, view: &DeviceView) -> Option<VendorApp> {
+    view.control?;
+    view.connection?;
+    if model.preferences.control_source(view.key) != Source::Unchosen {
+        return None;
+    }
+    let mut apps = model.running_vendor_apps.iter().copied();
+    apps.find(|app| app.vendor_id() == view.key.vendor_id())
 }
 
 /// Returns whether the page shows all devices, and there are some.
@@ -406,7 +442,8 @@ fn source_note(model: &Model, view: &DeviceView) -> Option<Banner<Msg>> {
 }
 
 /// Returns the place of the [`source_note`] of the keyboard `view`: the `note`, or nothing to see,
-/// which tells who controls the keyboard once the note was answered.
+/// which tells who controls the keyboard once the user chose. A note that goes with its keyboard
+/// is no choice.
 fn source_line(
     model: &Model,
     view: &DeviceView,
@@ -420,8 +457,10 @@ fn source_line(
                 Source::App => strings.controlled_by_app,
                 Source::Device | Source::Unchosen => strings.keyboard_memory,
             };
-            let told = format!("{}: {source}", strings.settings_source);
-            Element::column(Vec::new()).announced(Tone::Over, Some(told))
+            let is_chosen = model.preferences.control_source(view.key) != Source::Unchosen
+                && model.answered_note != Some(view.key);
+            let told = is_chosen.then(|| format!("{}: {source}", strings.settings_source));
+            Element::column(Vec::new()).announced(Tone::Over, told)
         },
         |note| note.in_panel().into(),
     );
@@ -566,11 +605,7 @@ fn keys_tab(model: &Model, view: &DeviceView, control: Option<ControlConfig>) ->
         };
         keys_page::keys_tab(layout, &keys.view(), editor, state, strings)
     } else {
-        TabContent::new([keyboard_page::take_over_group(
-            view,
-            model.open_help,
-            strings,
-        )])
+        TabContent::new([])
     };
     if let Some((test, layout)) = state.tested.zip(view.layout) {
         let drawing = || key_test_page::drawing(test, layout, strings);

@@ -112,15 +112,16 @@ struct TestApp {
 impl TestApp {
     /// Starts the app in English on the main page, with `devices` reported.
     fn new(devices: Vec<DeviceView>) -> Self {
+        let preferences = Preferences::default();
+        Self::with_preferences(preferences, devices)
+    }
+
+    /// [Starts](Self::new) the app with `preferences` from its files.
+    fn with_preferences(preferences: Preferences, devices: Vec<DeviceView>) -> Self {
         let effects = Rc::new(RefCell::new(Vec::new()));
         let sink = Rc::clone(&effects);
         let update = move |model: &mut Model, msg| sink.borrow_mut().push(app::update(model, msg));
-        let model = Model::new(
-            Page::Main,
-            Language::English,
-            Vec::new(),
-            Preferences::default(),
-        );
+        let model = Model::new(Page::Main, Language::English, Vec::new(), preferences);
         let mut canvas = RecordingCanvas::new();
         let mut program = Program::new(model, update, app::view, Theme::dark());
         program.resize(WINDOW_SIZE, &mut canvas);
@@ -1764,7 +1765,7 @@ fn keyboard_gets_a_color_and_a_wheel_function_once_the_app_controls_it() {
     // The keyboard is in control: there is only the way to change that.
     assert_eq!(app.model().preferences.control_source(key), Source::Device);
     app.click(strings.keys);
-    assert!(app.shows(strings.keyboard_in_control));
+    assert!(app.shows(strings.memory_keys));
     // The drawing is only looked at.
     assert!(app.shows("Esc"));
     assert_eq!(app.clickables("Esc"), []);
@@ -2929,7 +2930,7 @@ fn keyboard_page_says_when_the_color_is_for_several_colors() {
     assert_eq!(text_color(&app, "W"), text_color(&app, "Q"));
     assert_eq!(app.clickables("W"), []);
     assert!(!app.shows(whole) && !app.shows_deselect());
-    assert!(app.shows(strings.keyboard_in_control));
+    assert!(app.shows(strings.memory_lights));
 }
 
 #[test]
@@ -3563,12 +3564,10 @@ fn keyboard_with_its_own_lighting_shows_no_colors_and_nothing_moves() {
 
     app.click(strings.lighting_onboard);
 
-    assert!(app.shows(strings.keyboard_in_control));
     assert!(!shows_code(&app));
     assert_ne!(text_color(&app, "W"), purple);
 
     app.click(strings.lighting_static);
-    assert!(!app.shows(strings.keyboard_in_control));
     assert_eq!(text_color(&app, "W"), purple);
 }
 
@@ -4693,31 +4692,17 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
         ControlChange::Source(Source::Device),
     ));
 
-    // Uncontrolled: take-over group plus onboard/static lighting below it.
-    assert!(app.shows(strings.keyboard_in_control));
-    assert!(app.shows(strings.take_control));
+    // Uncontrolled: the bar above the lighting from memory or one color.
+    assert!(app.shows(strings.memory_lights));
+    assert!(app.shows(strings.control_from_app));
     assert!(app.shows(strings.lighting_onboard));
     assert!(app.shows(strings.lighting_static));
     assert!(app.shows(strings.keys), "for their test");
     assert!(app.shows(strings.display));
     assert!(app.shows(strings.device));
-    // "The keyboard controls itself." appears only once (in the take-over group).
-    let in_control_count = app
-        .texts()
-        .into_iter()
-        .filter(|text| text == strings.keyboard_in_control)
-        .count();
-    assert_eq!(in_control_count, 1);
-
-    // Control help on take-over group uses the lights-only text.
-    app.worker(Msg::ToggleHelp(HelpTopic::Control));
-    assert!(app.shows(strings.controlled_by_lights_hint));
-    assert!(!app.shows(strings.controlled_by_hint));
-    app.worker(Msg::ToggleHelp(HelpTopic::Control));
-
     // Taking control switches to per-key colors with brightness slider even when
     // brightness was never reported by the keyboard.
-    app.click(strings.take_control);
+    app.click(strings.control_from_app);
     assert!(app.shows("WASD"));
     assert!(app.shows(strings.group_letters));
     assert!(app.shows(strings.group_arrows));
@@ -4750,16 +4735,13 @@ fn lights_only_keyboard_keeps_static_and_onboard_until_taken_over() {
     assert!(shown_help.contains("the note means the sound"));
     assert!(!shown_help.contains("small keyboard"));
 
-    // Device tab lets the user switch back and shows the lights-only control help.
+    // Device tab lets the user switch back.
     app.click(strings.device);
-    assert!(app.shows(strings.controlled_by));
-    app.worker(Msg::ToggleHelp(HelpTopic::Control));
-    assert!(app.shows(strings.controlled_by_lights_hint));
-    assert!(!app.shows(strings.controlled_by_hint));
+    assert!(app.shows(strings.settings_source));
 
-    app.click(strings.controlled_by_keyboard);
+    app.click(strings.keyboard_memory);
     app.click(strings.lighting);
-    assert!(app.shows(strings.take_control));
+    assert!(app.shows(strings.control_from_app));
     assert!(app.shows(strings.lighting_onboard));
 }
 

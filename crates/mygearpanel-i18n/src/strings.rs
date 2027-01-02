@@ -777,8 +777,8 @@ pub struct Strings {
     /// A device did not give its current value, with the setting: "Could
     /// not read the polling rate."
     pub failure_read: fn(&str) -> String,
-    /// A device that connected did not let MyGearPanel set its values: "Could
-    /// not take over the settings of the device."
+    /// A device that connected did not let MyGearPanel set its values: "MyGearPanel
+    /// cannot control the device."
     pub failure_take_control: &'static str,
     /// Saving pending changes to a device's own memory failed: "Could not save
     /// the settings on the device."
@@ -1126,36 +1126,46 @@ pub struct Strings {
     /// Explanation of the keyboard display: what its icons show, and in the second line
     /// when it is black.
     pub oled_stay_light_hint: &'static str,
-    /// The keyboard shows its own colors and does its own work now.
-    pub keyboard_in_control: &'static str,
-    /// Button that makes MyGearPanel control the keyboard.
-    pub take_control: &'static str,
-    /// Title of the group that says who controls a keyboard: "Controlled by".
-    pub controlled_by: &'static str,
-    /// The keyboard controls itself: "The keyboard".
-    pub controlled_by_keyboard: &'static str,
     /// MyGearPanel controls the keyboard: "MyGearPanel".
     pub controlled_by_app: &'static str,
     /// Who controls a keyboard, before the one that does, for a screen reader: "Settings source".
     pub settings_source: &'static str,
     /// The keyboard works from its own memory: "Keyboard memory".
     pub keyboard_memory: &'static str,
+    /// Explanation of the group "Settings source", for every keyboard that has both:
+    /// "MyGearPanel: what you set in the app works. Memory: what is stored in the device works.
+    /// Switching deletes no profiles."
+    pub settings_source_hint: &'static str,
+    /// Added to it where MyGearPanel controls the keys too: what it hears, and what turns off
+    /// when the user switches: "While MyGearPanel controls the keyboard, it is told about every key
+    /// press. It does not send or store them, except in macros you record. Some games do not allow
+    /// programs that press keys. A shortcut lock that is on turns off when you switch."
+    pub source_keys_hint: &'static str,
+    /// Bar above the lighting of a keyboard that works from its own memory: "The keyboard uses
+    /// the lighting in its own memory. These colors cannot be read."
+    pub memory_lights: &'static str,
+    /// The same where the user chose one color for the whole keyboard: "The whole keyboard has
+    /// the color chosen here."
+    pub memory_one_color: &'static str,
+    /// Bar above the keys of a keyboard that works from its own memory: "The keys do what is
+    /// stored in the keyboard's memory."
+    pub memory_keys: &'static str,
+    /// Button of those bars: "Control from MyGearPanel".
+    pub control_from_app: &'static str,
+    /// Bar that says why MyGearPanel does not control a keyboard yet, with the program of its
+    /// vendor: "SteelSeries GG is running. ...".
+    pub held_back: fn(&str) -> String,
     /// Note above the options of a keyboard that MyGearPanel controls although the user never
-    /// chose so. Its lights and its keys.
+    /// chose so. Its lights and its keys: "MyGearPanel now controls the lighting and keys.
+    /// The keyboard's own profiles and macros are still in its memory."
     pub first_control: &'static str,
-    /// The same for a keyboard of which only the lights can be controlled.
+    /// The same for a keyboard of which only the lights can be controlled: "MyGearPanel now
+    /// controls the lighting. The keyboard's own colors are still in its memory."
     pub first_control_lights: &'static str,
     /// Answer to that note that gives the keyboard back: "Use the keyboard's memory".
     pub use_keyboard_memory: &'static str,
     /// Answer to that note that leaves everything as it is: "OK".
     pub keep_control: &'static str,
-    /// Explanation of the group "Controlled by": what MyGearPanel does with the
-    /// keyboard, what stops working meanwhile, what it hears, whose the profiles
-    /// are and what the profile button does.
-    pub controlled_by_hint: &'static str,
-    /// Explanation of the group "Controlled by" for a keyboard whose lights are
-    /// all MyGearPanel controls (no G keys, wheel or key presses).
-    pub controlled_by_lights_hint: &'static str,
     /// Name before the joined numbers of the profiles of a keyboard: "Profile".
     pub profile: &'static str,
     /// A profile by its name, in the menu of the profiles and on its button:
@@ -1864,8 +1874,8 @@ pub struct Strings {
     pub switch_off: &'static str,
     /// Title of the lighting group on a keyboard page: "Lighting".
     pub lighting: &'static str,
-    /// Lighting mode that leaves the keyboard's own profile untouched:
-    /// "Onboard".
+    /// Lighting mode that keeps the lighting stored in the keyboard:
+    /// "From memory".
     pub lighting_onboard: &'static str,
     /// Lighting mode that sets one solid RGB color across the keyboard:
     /// "Static color".
@@ -1878,9 +1888,8 @@ pub struct Strings {
     pub lighting_brightness: &'static str,
     /// Name of the color black among the preset colors: "Off".
     pub color_off: &'static str,
-    /// Explanation of the keyboard lighting: "Onboard leaves the
-    /// keyboard's own lighting profile untouched. Brightness scales the static
-    /// color."
+    /// Explanation of the keyboard lighting: "“From memory” keeps the lighting
+    /// that is stored in the keyboard. Brightness scales the static color."
     pub lighting_hint: &'static str,
     /// Told in place of the "i" of an explanation, with the title that it explains:
     /// "Help: Lighting".

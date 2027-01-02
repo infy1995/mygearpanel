@@ -1,5 +1,5 @@
-//! The tab "Device", which is the same for every kind of device: who controls it, the
-//! settings that belong to no part of it, its backup, and how it is connected, where its
+//! The tab "Device", which is the same for every kind of device: where its settings come from,
+//! the settings that belong to no part of it, its backup, and how it is connected, where its
 //! settings are kept and the version of its firmware.
 //!
 //! Only the last group is always there, every other one when the device declares it. A new
@@ -9,14 +9,14 @@
 use mygearpanel_core::{DeviceKind, FirmwarePart, HeadsetSetting, Setting, SettingKind, SleepTime};
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::Element;
-use mygearpanel_ui::widget::{Choices, Group, Switch};
+use mygearpanel_ui::widget::{Banner, Choices, Group, Switch};
 
 use crate::app::{HelpTopic, Msg};
 use crate::control::{ControlChange, Source};
 use crate::device_page::TabContent;
+use crate::device_tabs::DeviceTab;
 use crate::devices::DeviceView;
 use crate::headset_page;
-use crate::keyboard_page::control_hint;
 use crate::restore_group::restore_group;
 use crate::setting_rows::{NumberSteps, muted, named_row, steps_row, warning, with_help};
 use crate::settings_store::DeviceKey;
@@ -59,7 +59,7 @@ pub(crate) fn device_tab(
     let own = [
         state
             .is_controlled
-            .map(|is_on| control_group(view, is_on, help, strings)),
+            .map(|is_on| source_group(view, is_on, help, strings)),
         polling_rate_group(view, enabled, help, strings),
         state
             .sleep
@@ -73,34 +73,71 @@ pub(crate) fn device_tab(
     TabContent::new(groups.chain([firmware]))
 }
 
-/// Returns the group that says who controls the keyboard `view`.
-fn control_group(
+/// Returns the group with which the user says where the settings of the keyboard `view` come
+/// from: MyGearPanel or its own memory.
+fn source_group(
     view: &DeviceView,
     is_controlled: bool,
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Element<Msg> {
     let options = [
-        (strings.controlled_by_keyboard, Source::Device),
         (strings.controlled_by_app, Source::App),
+        (strings.keyboard_memory, Source::Device),
     ]
-    .map(|(name, source)| {
-        (
-            name.to_owned(),
-            Msg::ChangeControl(view.key, ControlChange::Source(source)),
-        )
-    });
+    .map(|(name, source)| (name.to_owned(), choose_source(view.key, source)));
     let choices =
-        Choices::new(options, usize::from(is_controlled)).enabled(view.connection.is_some());
-    let group = Group::new().title(strings.controlled_by).child(choices);
+        Choices::new(options, usize::from(!is_controlled)).enabled(view.connection.is_some());
+    let group = Group::new().title(strings.settings_source).child(choices);
+    let mut hint = strings.settings_source_hint.to_owned();
+    if view.control.is_some_and(|can| can.keys) {
+        hint = format!("{hint} {}", strings.source_keys_hint);
+    }
     with_help(
         group,
         HelpTopic::Control,
-        (strings.help_for)(strings.controlled_by),
-        control_hint(view, strings),
+        (strings.help_for)(strings.settings_source),
+        hint,
         help,
     )
     .into()
+}
+
+/// Returns the message that takes the settings of `device` from `source`.
+pub(crate) fn choose_source(device: DeviceKey, source: Source) -> Msg {
+    Msg::ChangeControl(device, ControlChange::Source(source))
+}
+
+/// Returns the bar above the `tab` of the keyboard `view`, which works from its own memory, if
+/// something of that tab needs MyGearPanel. `one_color` says whether the user chose one color
+/// for the whole keyboard.
+pub(crate) fn memory_bar(
+    view: &DeviceView,
+    tab: DeviceTab,
+    one_color: bool,
+    strings: &Strings,
+) -> Option<Banner<Msg>> {
+    let can = view.control?;
+    // Away, the page says that instead.
+    view.connection?;
+    let text = match tab {
+        DeviceTab::Lighting if one_color => strings.memory_one_color,
+        DeviceTab::Lighting => strings.memory_lights,
+        DeviceTab::Keys if can.keys => strings.memory_keys,
+        _ => return None,
+    };
+    Some(control_bar(view.key, text, strings))
+}
+
+/// Returns a bar with `text` and the button that lets MyGearPanel control `device`.
+pub(crate) fn control_bar(
+    device: DeviceKey,
+    text: impl Into<String>,
+    strings: &Strings,
+) -> Banner<Msg> {
+    let button = choose_source(device, Source::App);
+    let bar = Banner::note(text).button(strings.control_from_app, button);
+    bar.leaves_focus_next()
 }
 
 /// Returns the polling rate group with the rates the device reported for the

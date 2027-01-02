@@ -198,7 +198,7 @@ fn keyboard_with_debounce_alone_has_it_on_its_tab_with_the_keys() {
         app.click(strings.keys);
 
         assert!(app.shows(strings.debounce_of_all_keys));
-        assert!(!app.shows(strings.take_control), "nothing to take over");
+        assert!(!app.shows(strings.control_from_app), "nothing to take over");
         assert!(levels(&app).is_some() && is_last(&app));
     }
 }
@@ -211,6 +211,6 @@ fn keyboard_that_can_be_taken_over_offers_that_above_its_debounce() {
     let app = app_with(&view);
     let strings = app.strings();
 
-    assert!(app.shows(strings.take_control));
+    assert!(app.shows(strings.control_from_app));
     assert!(levels(&app).is_some() && is_last(&app));
 }

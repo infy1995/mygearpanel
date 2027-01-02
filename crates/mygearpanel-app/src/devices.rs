@@ -192,6 +192,17 @@ impl VendorApp {
         Self::CorsairIcue,
     ];
 
+    /// Returns the name of the application, the same in every language.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::LogitechGHub => "Logitech G HUB",
+            Self::SteelSeriesGg => "SteelSeries GG",
+            Self::TurtleBeachSwarm => "Turtle Beach Swarm II",
+            Self::CorsairIcue => "Corsair iCUE",
+        }
+    }
+
     /// Returns the USB vendor ID of the devices this application talks to.
     #[must_use]
     pub const fn vendor_id(self) -> u16 {

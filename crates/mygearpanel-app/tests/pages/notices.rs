@@ -43,6 +43,8 @@ note: The keyboard does not tell its color. Choose one, and the other options wo
   ALU104 Onionite, Connected: Lighting in keyboard-light-unknown and keyboard-light-asleep
 note: The keyboard shows the effect "Wave" now. It shows these colors when you turn them on or choose a color. [Turn on]
   ALU104 Onionite, Connected: Lighting in keyboard-light-keys-note
+note: The whole keyboard has the color chosen here. [Control from MyGearPanel]
+  Apex Pro, Connected: Lighting in keyboard-memory
 nothing
   ALU104 Onionite, Connected: Lighting, Keys, Snap Tap, Battery, Device
   ALU104 Onionite, Away: Lighting, Keys, Snap Tap, Battery, Device
@@ -267,8 +269,9 @@ fn message_at(calls: &[DrawCall], theme: &Theme, strings: &Strings) -> Option<(P
         strings.turtle_beach_swarm_running,
         strings.icue_running,
     ];
+    let held = (strings.held_back)(VendorApp::SteelSeriesGg.name());
     // No notice is about a failure.
-    if *glyph == Glyph::ERROR || banners.contains(&text.as_str()) {
+    if *glyph == Glyph::ERROR || banners.contains(&text.as_str()) || *text == held {
         return Some((Part::Banner, *rect));
     }
     let tone = match *glyph {

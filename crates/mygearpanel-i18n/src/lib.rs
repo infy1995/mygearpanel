@@ -295,16 +295,17 @@ mod tests {
     fn strings_pl_and_en_have_key_texts() {
         assert_translated(|strings| {
             [
-                strings.keyboard_in_control,
-                strings.take_control,
                 strings.settings_source,
                 strings.keyboard_memory,
+                strings.settings_source_hint,
+                strings.source_keys_hint,
+                strings.memory_lights,
+                strings.memory_one_color,
+                strings.memory_keys,
+                strings.control_from_app,
                 strings.first_control,
                 strings.first_control_lights,
                 strings.use_keyboard_memory,
-                strings.controlled_by,
-                strings.controlled_by_keyboard,
-                strings.controlled_by_hint,
                 strings.profile,
                 strings.add_profile,
                 strings.keyboard_profiles_stay,
@@ -819,8 +820,8 @@ mod tests {
     fn strings_pl_and_en_have_lights_control_texts() {
         let texts = |strings: &Strings| {
             [
-                strings.controlled_by_hint,
-                strings.controlled_by_lights_hint,
+                strings.settings_source_hint,
+                strings.source_keys_hint,
                 strings.effects_hint,
                 strings.effects_lights_hint,
             ]
