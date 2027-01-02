@@ -780,6 +780,9 @@ pub struct Strings {
     /// A device that connected did not let MyGearPanel set its values: "MyGearPanel
     /// cannot control the device."
     pub failure_take_control: &'static str,
+    /// A device did not go back to the settings in its own memory: "The device did not go
+    /// back to its own memory."
+    pub failure_release_control: &'static str,
     /// Saving pending changes to a device's own memory failed: "Could not save
     /// the settings on the device."
     pub failure_save: &'static str,

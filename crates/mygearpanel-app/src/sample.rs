@@ -587,6 +587,7 @@ pub fn sample_mouse() -> DeviceView {
         },
         control: None,
         is_controlled: false,
+        has_memory: false,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -782,6 +783,7 @@ fn asleep(device: DeviceView) -> DeviceView {
     DeviceView {
         connection: None,
         is_controlled: false,
+        has_memory: false,
         ..device
     }
 }
@@ -1832,6 +1834,7 @@ fn headset_simple(connection: Option<Connection>) -> DeviceView {
         parts: DeviceParts::default(),
         control: None,
         is_controlled: false,
+        has_memory: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),
@@ -1940,6 +1943,7 @@ fn other_device(
         parts: DeviceParts::default(),
         control: None,
         is_controlled: false,
+        has_memory: false,
         capabilities: Capabilities {
             dpi: None,
             polling_rates: Vec::new(),

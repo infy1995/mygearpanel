@@ -707,6 +707,7 @@ mod tests {
                 strings.in_use,
                 strings.dismiss,
                 strings.failure_take_control,
+                strings.failure_release_control,
                 strings.failure_save,
                 strings.failure_change_key,
                 strings.reason_not_connected,

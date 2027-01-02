@@ -426,6 +426,13 @@ impl Preferences {
             if profiles.active() > 0 {
                 let _ = writeln!(text, "{start}.profile = {}", profiles.active() + 1);
             }
+            if let [only] = profiles.all()
+                && profiles.source() != Source::Unchosen
+                && *only == ControlConfig::default().with(ControlChange::Source(only.source))
+            {
+                // The choice alone: all that a mouse has.
+                continue;
+            }
             for (number, config) in (1..).zip(profiles.all()) {
                 write_profile(&mut text, &profile_start(*device, number), config);
             }
@@ -479,11 +486,15 @@ impl Preferences {
     /// [lost](Self::are_choices_lost).
     #[must_use]
     pub fn control_source(&self, device: DeviceKey) -> Source {
-        let source = self
-            .control
-            .get(&device)
-            .map_or_default(ControlProfiles::source);
-        source.or_memory_if(self.are_choices_lost)
+        self.stored_source(device)
+            .or_memory_if(self.are_choices_lost)
+    }
+
+    /// Returns who controls `device`, as it is stored: never chosen also if that choice may be
+    /// [lost](Self::are_choices_lost).
+    pub(crate) fn stored_source(&self, device: DeviceKey) -> Source {
+        let profiles = self.control.get(&device);
+        profiles.map_or_default(ControlProfiles::source)
     }
 
     /// Returns whether choices about the keyboards were lost with a file that was damaged or could
@@ -529,12 +540,17 @@ impl Preferences {
         self.control.entry(device).or_default().set_current(config);
     }
 
-    /// Returns for every keyboard with stored choices those in force.
+    /// Returns for every device with stored choices those in force, each with its source as it is
+    /// stored: what a [lost](Self::are_choices_lost) one means, the worker decides.
     #[must_use]
     pub fn control_configs(&self) -> BTreeMap<DeviceKey, ControlConfig> {
         let devices = self.control.keys();
         devices
-            .map(|&device| (device, self.control_config(device)))
+            .map(|&device| {
+                let source = self.stored_source(device);
+                let config = self.control_config(device);
+                (device, ControlConfig { source, ..config })
+            })
             .collect()
     }
 
@@ -1221,6 +1237,41 @@ mod tests {
 
         assert!(text.contains("control.1b1c:1b7d.color = #ff0000\n"));
         assert!(!text.contains("enabled"), "{text}");
+    }
+
+    /// A mouse has nothing else to choose, so its entry names no colors and no wheel.
+    #[test]
+    fn choice_alone_is_one_line() {
+        for (source, line) in [(Source::Device, "false"), (Source::App, "true")] {
+            let mouse = DeviceKey::new(0x046D, 0x40A9);
+            let mut preferences = Preferences::default();
+            let chosen = ControlConfig::default().with(ControlChange::Source(source));
+            preferences.set_control_config(mouse, chosen.clone());
+
+            let text = preferences.to_text();
+
+            let lines: Vec<&str> = text
+                .lines()
+                .filter(|it| it.starts_with("control."))
+                .collect();
+            assert_eq!(lines, [format!("control.046d:40a9.enabled = {line}")]);
+            assert_eq!(Preferences::parse(&text).control_config(mouse), chosen);
+        }
+    }
+
+    /// What a lost choice means differs by kind of device, which only the worker knows.
+    #[test]
+    fn worker_gets_the_choices_as_they_are_stored() {
+        let text = "choices_lost = true\ncontrol.046d:40a9.color = #ff0000\n";
+
+        let preferences = Preferences::parse(text);
+
+        let mouse = DeviceKey::new(0x046D, 0x40A9);
+        assert_eq!(preferences.control_source(mouse), Source::Device);
+        assert_eq!(
+            preferences.control_configs()[&mouse].source,
+            Source::Unchosen
+        );
     }
 
     #[test]

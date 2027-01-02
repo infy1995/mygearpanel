@@ -4423,6 +4423,7 @@ mod tests {
             parts: DeviceParts::default(),
             control: None,
             is_controlled: false,
+            has_memory: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -4560,6 +4561,7 @@ mod tests {
             parts: DeviceParts::default(),
             control: None,
             is_controlled: false,
+            has_memory: false,
             capabilities: Capabilities {
                 dpi: Some(
                     DpiRange::new(vec![DpiSegment {
@@ -4696,6 +4698,7 @@ mod tests {
             parts: DeviceParts::default(),
             control: None,
             is_controlled: false,
+            has_memory: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -4798,6 +4801,7 @@ mod tests {
             parts: DeviceParts::default(),
             control: None,
             is_controlled: false,
+            has_memory: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -7145,6 +7149,7 @@ mod tests {
             parts: DeviceParts::default(),
             control: None,
             is_controlled: false,
+            has_memory: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),
@@ -7216,6 +7221,7 @@ mod tests {
             parts: DeviceParts::default(),
             control: None,
             is_controlled: false,
+            has_memory: false,
             capabilities: mygearpanel_core::Capabilities {
                 dpi: None,
                 polling_rates: Vec::new(),

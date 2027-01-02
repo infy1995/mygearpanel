@@ -609,7 +609,7 @@ impl Controlled {
 
 /// Returns what the user chose for the keyboard `key`, of which `configs` has nothing until the
 /// first choice.
-fn choices_of(
+pub(super) fn choices_of(
     configs: &BTreeMap<DeviceKey, ControlConfig>,
     key: DeviceKey,
 ) -> Cow<'_, ControlConfig> {
