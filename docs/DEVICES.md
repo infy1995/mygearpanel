@@ -55,12 +55,18 @@ Change these settings in the app, or with the `mygearpanel-cli` command
 ([CLI.md](CLI.md)). The protocol behind them:
 [protocols/logitech.md](protocols/logitech.md).
 
-The mouse stores the surface mode and the switch mode itself. It does not store the
-other settings: MyGearPanel saves them and sends them again every time the mouse
-connects, so keep it running. The first time, it takes the sensitivity, the lift-off distance,
+The mouse stores the surface mode and the switch mode itself. What you set for the other
+settings is not written into the mouse: MyGearPanel saves it and sends it again every time the
+mouse connects, so keep it running. The first time, it takes the sensitivity, the lift-off distance,
 the polling rate of the wireless connection and the scroll step filter over from the memory of
 the mouse. Buttons that you assigned there work as from the factory while MyGearPanel controls
 the mouse; the assignments stay in its memory.
+
+On the tab "Device", "Settings source" lets you choose "Mouse memory" instead. The mouse then
+uses the settings and the buttons stored in it, also while MyGearPanel runs. MyGearPanel sends it
+no setting and writes nothing to its memory; it shows the values that the mouse tells, without a
+way to change them. Your values in MyGearPanel stay saved, and are sent again when you choose
+"MyGearPanel".
 
 ### SteelSeries
 

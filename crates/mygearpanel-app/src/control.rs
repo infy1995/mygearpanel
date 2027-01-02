@@ -151,7 +151,7 @@ impl FromStr for WheelAction {
     }
 }
 
-/// Who controls a keyboard, as the user chose it.
+/// Who controls a keyboard, or whose settings a mouse uses, as the user chose it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Source {
     /// The user never chose. It is not written to `app.ini`, so it is no choice of theirs there.
@@ -159,7 +159,7 @@ pub enum Source {
     Unchosen,
     /// MyGearPanel, while it runs.
     App,
-    /// The keyboard itself, from its own memory.
+    /// The device itself, from its own memory.
     Device,
 }
 
@@ -187,7 +187,7 @@ impl Source {
     }
 }
 
-/// The user's choices for one keyboard.
+/// The user's choices for one keyboard. For a mouse only the source counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlConfig {
     /// Who controls the keyboard.

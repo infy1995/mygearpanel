@@ -335,11 +335,13 @@ fn page_is_told_in_its_order() {
     );
 }
 
-/// Returns the news of the state `state` in English, with the place of each.
+/// Returns the news of the state `state` in English, with the place of each. A place with an
+/// empty text says nothing.
 fn news_of(state: &str) -> Vec<(NodeId, Tone, String)> {
     let nodes = page_of(state).nodes.into_iter();
     nodes
         .filter_map(|node| node.news.map(|news| (node.id, news.tone, news.text)))
+        .filter(|(_, _, text)| !text.is_empty())
         .collect()
 }
 
@@ -389,10 +391,8 @@ fn recording_is_news_but_its_keys_are_not() {
     let strings = Language::English.strings();
     let told = |state| {
         let news = news_of(state).into_iter();
-        // How the keyboard is and who controls it stand on every tab.
-        let is_usual =
-            |text: &str| text.ends_with(": connected") || text.starts_with(strings.settings_source);
-        let news = news.filter(|news| news.1 != Tone::Over || !is_usual(&news.2));
+        // How the keyboard is stands on every tab.
+        let news = news.filter(|news| news.1 != Tone::Over || !news.2.ends_with(": connected"));
         news.collect::<Vec<_>>()
     };
 

@@ -90,7 +90,8 @@ pub(crate) fn dpi_xy(view: &DeviceView) -> Option<(Dpi, Dpi)> {
 /// Returns the levels of the DPI of `view`: the saved ones, or else the starting ones. The
 /// one in use always has the DPI in force. Where an older version or the command line changed
 /// that alone, it is the level with this DPI, or else the one in use gets it.
-/// A mouse for which the app keeps no levels has that one.
+/// A mouse for which the app keeps no levels has that one, and so has one whose own memory
+/// tells none.
 pub(crate) fn dpi_levels(view: &DeviceView) -> Option<DpiLevels> {
     let in_force = dpi_xy(view)?;
     let range = view.capabilities.dpi.as_ref();
@@ -109,6 +110,9 @@ pub(crate) fn dpi_levels(view: &DeviceView) -> Option<DpiLevels> {
         Setting::DpiLevels(levels) => Some(levels),
         _ => None,
     });
+    if saved.is_none() && view.shows_memory() {
+        return DpiLevels::new(&[in_force], 0).ok();
+    }
     let (mut levels, used): (Vec<_>, _) = if let Some(saved) = saved {
         let levels = saved.levels().iter().copied().map(nearest);
         (levels.collect(), Some(saved.used()))
@@ -177,7 +181,7 @@ pub(crate) fn drawing(model: &Model, view: &DeviceView) -> Drawing {
         let note = Note::Callout { from, name, value };
         (part, DeviceTab::Buttons, note)
     };
-    let wheel = supports(SettingKind::ScrollGuard).then(|| {
+    let wheel = has_scroll_guard(view).then(|| {
         let time = shown_scroll_guard(model, view).guard.ms();
         let value = time.map_or_else(|| strings.snap_tap_off.to_owned(), |ms| format!("{ms} ms"));
         callout(mouse::WHEEL, mouse::ON_WHEEL, strings.wheel_bhop, value)
@@ -343,6 +347,7 @@ pub(crate) fn failure_text(
         FailedAction::Restore => (strings.failure_restore)(setting),
         FailedAction::Read => (strings.failure_read)(setting),
         FailedAction::TakeControl => strings.failure_take_control.to_owned(),
+        FailedAction::ReleaseControl => strings.failure_release_control.to_owned(),
         FailedAction::Save => strings.failure_save.to_owned(),
         FailedAction::ChangeKeyColors => (strings.failure_apply)(strings.setting_key_colors),
         FailedAction::ChangeKeyPair => (strings.failure_apply)(strings.setting_snap_tap),
@@ -388,7 +393,7 @@ pub(crate) fn level_choices(
     });
     let choices = Choices::new(options, levels.used())
         .told(levels.levels().iter().map(|&level| told_level(level)))
-        .enabled(view.connection.is_some());
+        .enabled(view.can_change());
     let title = format!("{} ({})", strings.sensitivity, strings.unit_dpi);
     Some(Element::from(choices).told_group(title))
 }
@@ -418,7 +423,7 @@ fn levels_row(view: &DeviceView, levels: DpiLevels, strings: &Strings) -> Option
     let choices = level_choices(view, levels, strings)?;
     let button = |glyph, hint: &str, change| {
         let button = Button::square(glyph).hint(hint);
-        let can = view.connection.is_some() && changed_levels(view, levels, change).is_some();
+        let can = view.can_change() && changed_levels(view, levels, change).is_some();
         let button = if can {
             button.on_click(Msg::DpiLevel(view.key, change))
         } else {
@@ -447,6 +452,16 @@ fn is_separate(view: &DeviceView, (x, y): (Dpi, Dpi), separate_xy: bool) -> bool
     view.supported.contains(&SettingKind::DpiXy) && (separate_xy || x != y)
 }
 
+/// Returns the sentence that MyGearPanel keeps the values of `view`; empty while the mouse works
+/// with its own.
+const fn kept_by_app(view: &DeviceView, strings: &Strings) -> &'static str {
+    if view.shows_memory() {
+        ""
+    } else {
+        strings.values_kept_by_app
+    }
+}
+
 /// Returns the sensitivity group: the levels, one slider for the one in use (two with separate X
 /// and Y) and the X/Y switch.
 fn dpi_group(
@@ -461,7 +476,7 @@ fn dpi_group(
         return None;
     }
     let (x, y) = levels.in_use();
-    let enabled = view.connection.is_some();
+    let enabled = view.can_change();
     let range = Rc::new(view.capabilities.dpi.clone()?);
     let key = view.key;
     let has_xy = view.supported.contains(&SettingKind::DpiXy);
@@ -522,7 +537,7 @@ fn dpi_group(
         } else {
             ""
         },
-        strings.values_kept_by_app,
+        kept_by_app(view, strings),
     ];
     let text = text.into_iter().filter(|part| !part.is_empty());
     let text = text.collect::<Vec<_>>().join(" ");
@@ -629,7 +644,7 @@ fn setting_choices<const N: usize>(
     let options =
         options.map(|(name, setting)| (name.to_owned(), Msg::ApplySetting(view.key, setting)));
     let choices = Choices::new(options, selected.unwrap_or(N));
-    Some(choices.enabled(view.connection.is_some()))
+    Some(choices.enabled(view.can_change()))
 }
 
 /// Returns the group about the mouse pad: how the mouse reads it, and how high it can be
@@ -639,7 +654,7 @@ fn surface_group(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    let enabled = view.connection.is_some();
+    let enabled = view.can_change();
     let modes = [
         SurfaceMode::Auto,
         SurfaceMode::Gaming,
@@ -698,6 +713,13 @@ pub(crate) struct ScrollGuardState {
     pub last: ScrollGuard,
 }
 
+/// Tells whether the filter for a single scroll step of `view` is shown: not if its own memory,
+/// with which it works, does not tell it.
+fn has_scroll_guard(view: &DeviceView) -> bool {
+    let is_known = !view.shows_memory() || scroll_guard(view).is_some();
+    is_known && view.supported.contains(&SettingKind::ScrollGuard)
+}
+
 /// Returns the filter for a single scroll step that `view` reported.
 pub(crate) fn scroll_guard(view: &DeviceView) -> Option<ScrollGuard> {
     view.settings.iter().find_map(|setting| match setting {
@@ -751,11 +773,11 @@ fn scroll_guard_group(
     help: Option<HelpTopic>,
     strings: &Strings,
 ) -> Option<Element<Msg>> {
-    if !view.supported.contains(&SettingKind::ScrollGuard) {
+    if !has_scroll_guard(view) {
         return None;
     }
     let key = view.key;
-    let enabled = view.connection.is_some();
+    let enabled = view.can_change();
     let is_on = state.guard.ms().is_some();
     let other = if is_on { ScrollGuard::OFF } else { state.last };
     let switch = Switch::new(strings.scroll_guard, is_on).once_per_press();
@@ -780,7 +802,8 @@ fn scroll_guard_group(
     let group = Group::new().switch(switch).child(time);
     let text = format!(
         "{} {}",
-        strings.scroll_guard_help, strings.values_kept_by_app
+        strings.scroll_guard_help,
+        kept_by_app(view, strings)
     );
     Some(
         with_help(

@@ -73,8 +73,16 @@ pub(crate) fn device_tab(
     TabContent::new(groups.chain([firmware]))
 }
 
-/// Returns the group with which the user says where the settings of the keyboard `view` come
-/// from: MyGearPanel or its own memory.
+/// Returns the name of the own memory of `view`.
+pub(crate) const fn memory_name(view: &DeviceView, strings: &Strings) -> &'static str {
+    match view.info.kind {
+        DeviceKind::Mouse => strings.mouse_memory,
+        DeviceKind::Keyboard | DeviceKind::Headset => strings.keyboard_memory,
+    }
+}
+
+/// Returns the group with which the user says where the settings of `view` come from:
+/// MyGearPanel or its own memory.
 fn source_group(
     view: &DeviceView,
     is_controlled: bool,
@@ -83,7 +91,7 @@ fn source_group(
 ) -> Element<Msg> {
     let options = [
         (strings.controlled_by_app, Source::App),
-        (strings.keyboard_memory, Source::Device),
+        (memory_name(view, strings), Source::Device),
     ]
     .map(|(name, source)| (name.to_owned(), choose_source(view.key, source)));
     let choices =
@@ -108,22 +116,23 @@ pub(crate) fn choose_source(device: DeviceKey, source: Source) -> Msg {
     Msg::ChangeControl(device, ControlChange::Source(source))
 }
 
-/// Returns the bar above the `tab` of the keyboard `view`, which works from its own memory, if
-/// something of that tab needs MyGearPanel. `one_color` says whether the user chose one color
-/// for the whole keyboard.
+/// Returns the bar above the `tab` of `view`, which works from its own memory, if something of
+/// that tab needs MyGearPanel. `one_color` says whether the user chose one color
+/// for a whole keyboard.
 pub(crate) fn memory_bar(
     view: &DeviceView,
     tab: DeviceTab,
     one_color: bool,
     strings: &Strings,
 ) -> Option<Banner<Msg>> {
-    let can = view.control?;
     // Away, the page says that instead.
     view.connection?;
+    let has_keys = view.control.is_some_and(|can| can.keys);
     let text = match tab {
+        DeviceTab::Sensor | DeviceTab::Buttons => strings.memory_mouse,
         DeviceTab::Lighting if one_color => strings.memory_one_color,
         DeviceTab::Lighting => strings.memory_lights,
-        DeviceTab::Keys if can.keys => strings.memory_keys,
+        DeviceTab::Keys if has_keys => strings.memory_keys,
         _ => return None,
     };
     Some(control_bar(view.key, text, strings))

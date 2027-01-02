@@ -508,6 +508,23 @@ pub fn decode_dpi(params: &[u8]) -> Result<(Dpi, Dpi)> {
     ))
 }
 
+/// Reads the new X and Y DPI out of the 0x2202 event that follows a change.
+///
+/// # Errors
+///
+/// Returns [`Error::Protocol`] if the event is too short or a value is outside what [`Dpi`]
+/// accepts.
+// [0] sensor  [1..3] X DPI  [3..5] Y DPI (big endian)  [5] lift-off distance
+// The same order as in setDpi, seen in our capture (logitech.md).
+pub fn decode_dpi_event(params: &[u8]) -> Result<(Dpi, Dpi)> {
+    let params = require(params, 6, "DPI event")?;
+    let dpi = |high, low| {
+        let value = u16::from_be_bytes([high, low]);
+        Dpi::new(u32::from(value)).map_err(|error| protocol_error(error.to_string()))
+    };
+    Ok((dpi(params[1], params[2])?, dpi(params[3], params[4])?))
+}
+
 /// Builds the parameters of the 0x2202 setDpi request.
 ///
 /// The request carries the lift-off distance too, and the mouse refuses 0
@@ -1233,6 +1250,28 @@ mod tests {
         let mut report = bytes.to_vec();
         report.resize(20, 0);
         report
+    }
+
+    #[test]
+    fn decode_dpi_event_reads_both_axes() {
+        // capture: docs/protocols/captures/logitech-pro-x-superlight-2.md, `set dpi-xy 1600 800`
+        let params = [0x00, 0x06, 0x40, 0x03, 0x20, 0x02, 0x00, 0x00];
+        let both = (Dpi::new(1600).unwrap(), Dpi::new(800).unwrap());
+        assert_eq!(decode_dpi_event(&params).unwrap(), both);
+
+        // Built here: no capture shows a cut event or a DPI of 0.
+        for broken in [
+            &params[..5],
+            &[],
+            &[0x00, 0x00, 0x00, 0x03, 0x20, 0x02],
+            &[0x00, 0x06, 0x40, 0x00, 0x00, 0x02],
+        ] {
+            let result = decode_dpi_event(broken);
+            assert!(
+                matches!(result, Err(Error::Protocol { .. })),
+                "{broken:02x?}: {result:?}"
+            );
+        }
     }
 
     #[test]

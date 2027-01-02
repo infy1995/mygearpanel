@@ -720,6 +720,10 @@ pub struct Strings {
     /// "Logitech G HUB is running. MyGearPanel still works, but G HUB may
     /// overwrite these values."
     pub g_hub_running: &'static str,
+    /// The same on the page of a mouse that works from its own memory, with a button that takes
+    /// control: "Logitech G HUB is running. The mouse will go back to its own memory once you
+    /// close it."
+    pub g_hub_keeps_mouse: &'static str,
     /// Warning shown while SteelSeries GG runs (SteelSeries GG is a product
     /// name): "SteelSeries GG is running. MyGearPanel still works, but
     /// SteelSeries GG may overwrite lighting and the OLED display."
@@ -780,6 +784,9 @@ pub struct Strings {
     /// A device that connected did not let MyGearPanel set its values: "MyGearPanel
     /// cannot control the device."
     pub failure_take_control: &'static str,
+    /// A device did not go back to the settings in its own memory: "The device did not go
+    /// back to its own memory."
+    pub failure_release_control: &'static str,
     /// Saving pending changes to a device's own memory failed: "Could not save
     /// the settings on the device."
     pub failure_save: &'static str,
@@ -1126,13 +1133,16 @@ pub struct Strings {
     /// Explanation of the keyboard display: what its icons show, and in the second line
     /// when it is black.
     pub oled_stay_light_hint: &'static str,
-    /// MyGearPanel controls the keyboard: "MyGearPanel".
+    /// The settings of a device come from MyGearPanel: "MyGearPanel".
     pub controlled_by_app: &'static str,
-    /// Who controls a keyboard, before the one that does, for a screen reader: "Settings source".
+    /// Where the settings of a device come from, as a title and before the answer for a screen
+    /// reader: "Settings source".
     pub settings_source: &'static str,
     /// The keyboard works from its own memory: "Keyboard memory".
     pub keyboard_memory: &'static str,
-    /// Explanation of the group "Settings source", for every keyboard that has both:
+    /// The mouse works with the settings in its own memory: "Mouse memory".
+    pub mouse_memory: &'static str,
+    /// Explanation of the group "Settings source", for every device that has both:
     /// "MyGearPanel: what you set in the app works. Memory: what is stored in the device works.
     /// Switching deletes no profiles."
     pub settings_source_hint: &'static str,
@@ -1150,7 +1160,10 @@ pub struct Strings {
     /// Bar above the keys of a keyboard that works from its own memory: "The keys do what is
     /// stored in the keyboard's memory."
     pub memory_keys: &'static str,
-    /// Button of those bars: "Control from MyGearPanel".
+    /// Bar above the settings of a mouse that works from its own memory: "The mouse uses the
+    /// settings in its own memory."
+    pub memory_mouse: &'static str,
+    /// Button of these bars: "Control from MyGearPanel".
     pub control_from_app: &'static str,
     /// Bar that says why MyGearPanel does not control a keyboard yet, with the program of its
     /// vendor: "SteelSeries GG is running. ...".
@@ -1164,6 +1177,9 @@ pub struct Strings {
     pub first_control_lights: &'static str,
     /// Answer to that note that gives the keyboard back: "Use the keyboard's memory".
     pub use_keyboard_memory: &'static str,
+    /// Answer to the note about the buttons of a mouse that gives the mouse back: "Use the
+    /// mouse's memory".
+    pub use_mouse_memory: &'static str,
     /// Answer to that note that leaves everything as it is: "OK".
     pub keep_control: &'static str,
     /// Name before the joined numbers of the profiles of a keyboard: "Profile".

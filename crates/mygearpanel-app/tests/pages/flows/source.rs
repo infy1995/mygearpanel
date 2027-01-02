@@ -235,7 +235,7 @@ fn note_is_told_once_and_its_answer_tells_the_source() {
     app.click(strings.use_keyboard_memory);
 
     let answer = "Settings source: Keyboard memory".to_owned();
-    assert_eq!(told(&app), (note.0, Tone::Over, answer));
+    assert_eq!(told(&app), (note.0, Tone::Polite, answer));
 }
 
 #[test]
@@ -326,7 +326,6 @@ fn source_group_lists_the_app_first() {
 #[test]
 fn device_with_one_way_has_no_source_group() {
     for sample in [
-        SampleState::Connected,
         SampleState::Headset,
         SampleState::HeadsetSimple,
         SampleState::HeadsetAttention,
@@ -495,7 +494,31 @@ fn click_in_the_bar_tells_the_source() {
     let told = "Settings source: MyGearPanel";
     let page = app.program.describe();
     let mut news = page.nodes.into_iter().filter_map(|node| node.news);
-    assert!(news.any(|news| news.text == told && news.tone == Tone::Over));
+    assert!(news.any(|news| news.text == told && news.tone == Tone::Polite));
+}
+
+/// Without a note before it too; only the choice is told, not each look at the page.
+#[test]
+fn each_choice_of_the_source_is_told_while_its_page_is_open() {
+    let device = k100();
+    let mut app = on_memory(&device);
+    let strings = app.strings();
+    app.click(strings.device);
+    assert!(!tells_source(&app), "another tab");
+
+    for (button, expected) in [
+        (strings.controlled_by_app, "Settings source: MyGearPanel"),
+        (strings.keyboard_memory, "Settings source: Keyboard memory"),
+    ] {
+        app.click(button);
+
+        let (_, tone, text) = told(&app);
+        assert_eq!((tone, text.as_str()), (Tone::Polite, expected));
+    }
+
+    app.worker(Msg::ShowPage(Page::Settings));
+    app.worker(Msg::OpenDevice(device.key));
+    assert!(!tells_source(&app), "another page");
 }
 
 #[test]
