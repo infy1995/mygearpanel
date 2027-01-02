@@ -765,6 +765,12 @@ pub trait Environment {
         false
     }
 
+    /// Returns the mouse button that opens things: the right one where the user swapped the
+    /// buttons.
+    fn main_button(&self) -> PointerButton {
+        PointerButton::Left
+    }
+
     /// Tells whether the user lets Windows show animations.
     fn shows_animations(&self) -> bool {
         true
@@ -1041,6 +1047,11 @@ impl Environment for SystemEnvironment {
     #[cfg(windows)]
     fn is_caps_lock_on(&self) -> bool {
         mygearpanel_win::is_caps_lock_on()
+    }
+
+    #[cfg(windows)]
+    fn main_button(&self) -> PointerButton {
+        mygearpanel_win::main_button()
     }
 
     #[cfg(windows)]
@@ -4614,6 +4625,7 @@ mod tests {
     mod key_pairs;
     mod key_test;
     mod memory;
+    mod mouse_actions;
     mod own_settings;
     mod stored_keys;
 
@@ -5177,6 +5189,7 @@ mod tests {
         is_behind: bool,
         /// Whether Caps Lock is on.
         caps_lock: bool,
+        has_swapped_buttons: bool,
         /// How often that was asked.
         caps_lock_reads: Cell<usize>,
         /// Whether Windows shows no animations.
@@ -5311,6 +5324,14 @@ mod tests {
         fn is_caps_lock_on(&self) -> bool {
             self.caps_lock_reads.update(|reads| reads + 1);
             self.caps_lock
+        }
+
+        fn main_button(&self) -> PointerButton {
+            if self.has_swapped_buttons {
+                PointerButton::Right
+            } else {
+                PointerButton::Left
+            }
         }
 
         fn shows_animations(&self) -> bool {
@@ -15535,6 +15556,7 @@ mod tests {
                 stored_keys: (!state.stored_keys.is_empty()).then_some(StoredKeysSpec {
                     kinds: &[],
                     functions: &[],
+                    mouse: &[],
                     has_fn_layer: state.stored_keys.contains_key(&KeyLayer::WithFn),
                     fixed: &[],
                     macros: None,

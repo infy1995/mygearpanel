@@ -1259,6 +1259,12 @@ pub struct Strings {
     pub mouse_wheel_up: &'static str,
     /// Turning the wheel of a mouse down.
     pub mouse_wheel_down: &'static str,
+    /// Tilting the wheel of a mouse to the left: "Wheel left".
+    pub mouse_wheel_left: &'static str,
+    /// Tilting the wheel of a mouse to the right: "Wheel right".
+    pub mouse_wheel_right: &'static str,
+    /// Two quick clicks of the button of a mouse that opens things: "Double click".
+    pub mouse_double_click: &'static str,
     /// Function of a keyboard on a button, like all of these: brighter keys. Four stand in one row, so all of them are short.
     pub function_brighter: &'static str,
     /// Function of a keyboard: dimmer keys.

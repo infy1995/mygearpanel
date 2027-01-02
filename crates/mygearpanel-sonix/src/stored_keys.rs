@@ -45,6 +45,15 @@ pub const ONIONITE_KEYS: StoredKeysSpec = StoredKeysSpec {
         KeyboardFunction::LockWindowsKey,
         KeyboardFunction::SwitchPairs,
     ],
+    mouse: &[
+        MouseAction::Left,
+        MouseAction::Right,
+        MouseAction::Middle,
+        MouseAction::Back,
+        MouseAction::Forward,
+        MouseAction::WheelUp,
+        MouseAction::WheelDown,
+    ],
     has_fn_layer: true,
     fixed: &[
         (KeyLayer::Plain, FN),
@@ -269,7 +278,8 @@ fn is_offered(work: KeyWork) -> bool {
             is_kind_offered && ONIONITE_KEYS.functions.contains(&function)
         }
         KeyWork::Macro(StoredMacro { id, .. }) => is_kind_offered && id.0 < ONIONITE_MACROS.count,
-        KeyWork::Media(_) | KeyWork::Mouse(_) | KeyWork::Nothing => is_kind_offered,
+        KeyWork::Mouse(action) => is_kind_offered && ONIONITE_KEYS.mouse.contains(&action),
+        KeyWork::Media(_) | KeyWork::Nothing => is_kind_offered,
     }
 }
 
@@ -343,7 +353,7 @@ fn decode_key_work(record: Record) -> Option<KeyWork> {
         [MOUSE, kind, value, 0x00] => {
             let mut actions = MouseAction::ALL.into_iter();
             actions
-                .find(|&action| mouse_bytes(action) == [kind, value])
+                .find(|&action| mouse_bytes(action) == Some([kind, value]))
                 .map(KeyWork::Mouse)
         }
         [FUNCTION, 0x00, 0x00, code] => function_of(code).map(KeyWork::Keyboard),
@@ -369,10 +379,10 @@ const fn encode_work(work: KeyWork) -> Option<Record> {
             let [low, high] = consumer_usage(key).to_le_bytes();
             [MEDIA, low, high, 0x00]
         }
-        KeyWork::Mouse(action) => {
-            let [kind, value] = mouse_bytes(action);
-            [MOUSE, kind, value, 0x00]
-        }
+        KeyWork::Mouse(action) => match mouse_bytes(action) {
+            Some([kind, value]) => [MOUSE, kind, value, 0x00],
+            None => return None,
+        },
         KeyWork::Keyboard(function) => match code_of(function) {
             Some(code) => [FUNCTION, 0x00, 0x00, code],
             None => return None,
@@ -419,10 +429,11 @@ const fn consumer_usage(key: MediaKey) -> u16 {
     }
 }
 
-/// Returns the two bytes that name `action` in the record of the mouse.
+/// Returns the two bytes that name `action` in the record of the mouse, or `None` if the
+/// keyboard does not have it.
 // [0] 0x01 a button, 0x03 the wheel  [1] bit of the button, or direction
-const fn mouse_bytes(action: MouseAction) -> [u8; 2] {
-    match action {
+const fn mouse_bytes(action: MouseAction) -> Option<[u8; 2]> {
+    Some(match action {
         MouseAction::Left => [0x01, 0x01],
         MouseAction::Right => [0x01, 0x02],
         MouseAction::Middle => [0x01, 0x04],
@@ -430,7 +441,10 @@ const fn mouse_bytes(action: MouseAction) -> [u8; 2] {
         MouseAction::Forward => [0x01, 0x10],
         MouseAction::WheelUp => [0x03, 0x01],
         MouseAction::WheelDown => [0x03, 0xFF],
-    }
+        MouseAction::WheelLeft | MouseAction::WheelRight | MouseAction::DoubleClick => {
+            return None;
+        }
+    })
 }
 
 /// Returns the function with `code`, or `None` if it is not known.
@@ -800,14 +814,23 @@ mod tests {
         }
     }
 
+    /// What the keyboard cannot do as a mouse.
+    const WITHOUT_A_CODE: [MouseAction; 3] = [
+        MouseAction::WheelLeft,
+        MouseAction::WheelRight,
+        MouseAction::DoubleClick,
+    ];
+
     #[test]
-    fn function_without_a_code_is_refused_and_writes_nothing() {
+    fn work_without_a_code_is_refused_and_writes_nothing() {
         let without: Vec<KeyWork> = [
             KeyboardFunction::ShortcutLock,
             KeyboardFunction::NextProfile,
         ]
         .map(KeyWork::Keyboard)
-        .into();
+        .into_iter()
+        .chain(WITHOUT_A_CODE.map(KeyWork::Mouse))
+        .collect();
         for layer in LAYERS {
             let current = captured_table(layer);
             for work in &without {
@@ -824,6 +847,16 @@ mod tests {
         let others = KeyboardFunction::ALL.map(KeyWork::Keyboard);
         let others = others.iter().filter(|work| !without.contains(work));
         assert!(others.clone().all(|&work| encode_work(work).is_some()));
+    }
+
+    #[test]
+    fn onionite_offers_no_action_without_a_code() {
+        for action in MouseAction::ALL {
+            let has_code = encode_work(KeyWork::Mouse(action)).is_some();
+
+            assert_eq!(has_code, !WITHOUT_A_CODE.contains(&action), "{action:?}");
+            assert_eq!(ONIONITE_KEYS.mouse.contains(&action), has_code);
+        }
     }
 
     #[test]

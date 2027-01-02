@@ -95,7 +95,7 @@ impl PartWork {
     }
 
     /// Tells whether a part or a macro holds `wanted`.
-    fn holds(&self, wanted: Held) -> bool {
+    pub(super) fn holds(&self, wanted: Held) -> bool {
         self.held.iter().any(|(.., held)| held.contains(&wanted))
     }
 

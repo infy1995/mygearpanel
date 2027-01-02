@@ -10,7 +10,7 @@ use mygearpanel_core::{
     Modifiers, PartId, PartKind, PartLabel, Shortcut,
 };
 
-use crate::keyboard_macros::{MEDIA_KEYS, name_in, named_in};
+use crate::keyboard_macros::{MEDIA_KEYS, MOUSE_ACTIONS, name_in, named_in};
 
 /// How long a key is held before it repeats.
 pub const REPEAT_AFTER: Duration = Duration::from_millis(500);
@@ -49,10 +49,11 @@ pub(crate) const WINDOWS_KEYS: [u16; 2] = [0x5B, 0x5C];
 const NUMBER_PAD: std::ops::RangeInclusive<u16> = 0x60..=0x6F;
 
 /// The kinds of work that MyGearPanel can do for a key.
-pub const KINDS: [KeyWorkKind; 5] = [
+pub const KINDS: [KeyWorkKind; 6] = [
     KeyWorkKind::Press,
     KeyWorkKind::Macro,
     KeyWorkKind::Media,
+    KeyWorkKind::Mouse,
     KeyWorkKind::Keyboard,
     KeyWorkKind::Nothing,
 ];
@@ -149,9 +150,9 @@ pub const fn needs_windows(action: KeyAction) -> bool {
     !matches!(action, KeyAction::Keyboard(_) | KeyAction::Nothing)
 }
 
-/// Returns `action` as in `app.ini`: `nothing`, `mute`, `macro`, `key:ctrl+shift+43`; the
-/// last part is a virtual-key code in hexadecimal. What MyGearPanel cannot do gets a text
-/// that [`parse_action`] does not know.
+/// Returns `action` as in `app.ini`: `nothing`, `mute`, `macro`, `mouse:left`,
+/// `key:ctrl+shift+43`; the last part is a virtual-key code in hexadecimal. What MyGearPanel
+/// cannot do gets a text that [`parse_action`] does not know.
 #[must_use]
 pub fn action_text(action: KeyAction) -> String {
     match action {
@@ -159,7 +160,7 @@ pub fn action_text(action: KeyAction) -> String {
         KeyAction::Macro(()) => "macro".to_owned(),
         KeyAction::Media(key) => name_in(&MEDIA_KEYS, &key).to_owned(),
         KeyAction::Keyboard(function) => name_in(&FUNCTION_WORDS, &function).to_owned(),
-        KeyAction::Mouse(_) => "unknown".to_owned(),
+        KeyAction::Mouse(action) => format!("mouse:{}", name_in(&MOUSE_ACTIONS, &action)),
         KeyAction::Press { modifiers, key } => {
             let held = ModifierKey::among(modifiers).flat_map(|held| [held.word, "+"]);
             let code = code_of_usage(key).unwrap_or_default();
@@ -171,6 +172,9 @@ pub fn action_text(action: KeyAction) -> String {
 /// Returns the action with this [`action_text`]; `None` if MyGearPanel cannot do it.
 #[must_use]
 pub fn parse_action(text: &str) -> Option<KeyAction> {
+    if let Some(action) = text.strip_prefix("mouse:") {
+        return named_in(&MOUSE_ACTIONS, action).map(KeyAction::Mouse);
+    }
     let Some(keys) = text.strip_prefix("key:") else {
         return match text {
             "nothing" => Some(KeyAction::Nothing),
@@ -479,19 +483,22 @@ mod tests {
             "brighter",
             "next_effect",
             "left",
+            "mouse:",
+            "mouse:warp",
         ] {
             assert!(parse_action(wrong).is_none(), "{wrong}");
         }
     }
 
     #[test]
-    fn everything_that_can_be_done_is_read_back_from_its_text() {
+    fn every_action_is_read_and_written() {
         let key = KeyUsage(0x06);
         let modifiers = Modifiers::WIN.toggled(Modifiers::CTRL);
         let shortcut = KeyAction::Press { modifiers, key };
         assert_eq!(action_text(shortcut), "key:ctrl+win+43");
         let mut actions = vec![KeyAction::Nothing, KeyAction::Macro(()), shortcut];
         actions.extend(MediaKey::ALL.map(KeyAction::Media));
+        actions.extend(MouseAction::ALL.map(KeyAction::Mouse));
         actions.extend(FUNCTIONS.map(KeyAction::Keyboard));
         for action in &actions {
             let text = action_text(*action);
@@ -500,7 +507,6 @@ mod tests {
         }
         let functions = KeyboardFunction::ALL.map(KeyAction::Keyboard);
         let others = functions.into_iter().filter(|it| !actions.contains(it));
-        let others = others.chain(MouseAction::ALL.map(KeyAction::Mouse));
         for other in others {
             assert_eq!(parse_action(&action_text(other)), None, "{other:?}");
         }

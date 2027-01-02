@@ -470,6 +470,7 @@ mod tests {
             KeyWorkKind::Macro,
         ],
         functions: &[],
+        mouse: &[],
         has_fn_layer: true,
         fixed: &[(KeyLayer::Plain, DELETE)],
         macros: Some(MacroSpec {

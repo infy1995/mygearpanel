@@ -54,7 +54,7 @@ pub(crate) const MEDIA_KEYS: [(MediaKey, &str); 7] = [
 ];
 
 /// The names of what a key does as a mouse.
-const MOUSE_ACTIONS: [(MouseAction, &str); 7] = [
+pub(crate) const MOUSE_ACTIONS: [(MouseAction, &str); 10] = [
     (MouseAction::Left, "left"),
     (MouseAction::Right, "right"),
     (MouseAction::Middle, "middle"),
@@ -62,6 +62,9 @@ const MOUSE_ACTIONS: [(MouseAction, &str); 7] = [
     (MouseAction::Forward, "forward"),
     (MouseAction::WheelUp, "wheel_up"),
     (MouseAction::WheelDown, "wheel_down"),
+    (MouseAction::WheelLeft, "wheel_left"),
+    (MouseAction::WheelRight, "wheel_right"),
+    (MouseAction::DoubleClick, "double_click"),
 ];
 
 /// The names of the functions of the keyboard itself.

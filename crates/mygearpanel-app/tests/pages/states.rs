@@ -29,8 +29,9 @@ use mygearpanel_app::updates::{UpdateResult, UpdateStatus};
 use mygearpanel_core::{
     Battery, Brightness, BrightnessControl, Capabilities, Connection, ControlCapabilities,
     DeviceInfo, DeviceKind, DeviceParts, Equalizer, GamePreset, HalfPair, HeadsetSetting, KeyLayer,
-    KeyPair, KeyPairs, LiftOff, Lighting, LightingCapabilities, OledSpec, PairRule, PartId,
-    PlayCount, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect, StoredWork,
+    KeyPair, KeyPairs, LiftOff, Lighting, LightingCapabilities, MouseAction, OledSpec, PairRule,
+    PartId, PlayCount, RgbColor, ScrollGuard, Setting, SettingKind, SleepTime, StoredEffect,
+    StoredWork,
 };
 use mygearpanel_devices::ALU104_LAYOUT;
 use mygearpanel_i18n::Language;
@@ -1360,7 +1361,14 @@ fn macro_states(language: Language) -> Vec<(&'static str, Model)> {
         let msgs = std::iter::once(Msg::DevicesChanged(vec![view])).chain(msgs);
         model(Page::Main, language, msgs)
     };
+    let click_twice = Some(KeyAction::Mouse(MouseAction::DoubleClick));
+    let work = ControlChange::Key(G1, click_twice);
+    let mouse = vec![Msg::ChangeControl(corsair_keyboard().key, work)];
     vec![
+        (
+            "keyboard-controlled-mouse",
+            keyboard(corsair_keyboard(), macro_steps(mouse)),
+        ),
         (
             "keyboard-macro-empty",
             keyboard(corsair_keyboard(), macro_steps(Vec::new())),

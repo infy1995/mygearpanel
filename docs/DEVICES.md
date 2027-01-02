@@ -171,9 +171,12 @@ nothing. While Corsair iCUE runs, MyGearPanel leaves the keyboard alone: only on
 of the two programs can control it.
 
 The colors of the lights and other work for keys (another key, a shortcut, a
-macro, the sound, the music, the calculator), each picked on a drawing of the US keyboard, the
+macro, the sound, the music, the calculator, a button or the wheel of a mouse), each picked on a drawing of the US keyboard, the
 function of the wheel, the G keys (as the keys F13 to F18 until you change them)
-and the lock of Windows shortcuts work while MyGearPanel controls the keyboard. On
+and the lock of Windows shortcuts work while MyGearPanel controls the keyboard. A key that is a mouse
+button holds it until you let go of the key, so you can drag with it. "Left" and "Right" are the buttons
+on that side of a mouse, also where they are swapped in Windows: "Left" then opens a menu. "Double click"
+always double-clicks the button that opens things, and does nothing while a key holds that button. The wheel turns one step for each press. On
 an ISO keyboard the two extra keys cannot be picked, and Fn cannot be changed.
 MyGearPanel controls the keyboard from the first start, unless you switched that off in an
 earlier version. So its lights change then: they show the colors of MyGearPanel, no longer those

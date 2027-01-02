@@ -61,7 +61,8 @@ use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
     Brightness, ComputerControl, ControlCapabilities, Device, Error, InputEvent, KeyboardFunction,
-    KeyboardLayout, LightFrame, Lighting, MediaKey, PartId, Result, Setting, SettingKind, Shortcut,
+    KeyboardLayout, LightFrame, Lighting, MediaKey, MouseAction, PartId, PointerButton, Result,
+    Setting, SettingKind, Shortcut,
 };
 use mygearpanel_ui::shell::SessionState;
 
@@ -1123,6 +1124,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             }
             KeyAction::Media(key) => self.press_media_key(key),
             KeyAction::Keyboard(function) => self.do_function(index, function, HELD_KEY_STEPS),
+            // They do not repeat.
             KeyAction::Mouse(_) | KeyAction::Nothing | KeyAction::Macro(()) => {}
         }
     }
@@ -1574,8 +1576,8 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             every,
         });
         match action {
-            // The app cannot send the buttons of a mouse.
-            KeyAction::Mouse(_) | KeyAction::Nothing => {}
+            KeyAction::Nothing => {}
+            KeyAction::Mouse(mouse) => self.do_mouse(index, part, mouse),
             KeyAction::Press { .. } => {
                 let held = codes.into_iter().map(Held::Key).collect();
                 let downs = slot.work.press(part, action, held);
@@ -1609,6 +1611,39 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
     fn press_media_key(&mut self, key: MediaKey) {
         let code = media_code(key);
         self.send_to_windows(&[Output::KeyDown(code), Output::KeyUp(code)]);
+    }
+
+    /// Does what `part` does as a mouse. It holds a button as long as it is held itself.
+    fn do_mouse(&mut self, index: usize, part: PartId, action: MouseAction) {
+        let button = match action {
+            MouseAction::Left => PointerButton::Left,
+            MouseAction::Right => PointerButton::Right,
+            MouseAction::Middle => PointerButton::Middle,
+            MouseAction::Back => PointerButton::Back,
+            MouseAction::Forward => PointerButton::Forward,
+            MouseAction::WheelUp => return self.send_to_windows(&[Output::Scroll(1)]),
+            MouseAction::WheelDown => return self.send_to_windows(&[Output::Scroll(-1)]),
+            MouseAction::WheelLeft => {
+                return self.send_to_windows(&[Output::ScrollSideways(-1)]);
+            }
+            MouseAction::WheelRight => {
+                return self.send_to_windows(&[Output::ScrollSideways(1)]);
+            }
+            MouseAction::DoubleClick => {
+                let main = self.environment.main_button();
+                let held = Held::Button(main);
+                // It would end what is dragged with it.
+                if self.slots.iter().any(|slot| slot.work.holds(held)) {
+                    return;
+                }
+                let click = [Output::ButtonDown(main), Output::ButtonUp(main)];
+                return self.send_to_windows(&click.repeat(2));
+            }
+        };
+        let held = vec![Held::Button(button)];
+        let work = &mut self.slots[index].work;
+        let downs = work.press(part, KeyAction::Mouse(action), held);
+        self.send_to_windows(&downs);
     }
 
     /// Does the work of a key that is for the keyboard itself; the brightness changes by

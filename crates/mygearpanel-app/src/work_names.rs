@@ -83,6 +83,9 @@ pub(crate) const fn mouse_name(action: MouseAction, strings: &Strings) -> &'stat
         MouseAction::Forward => strings.mouse_forward,
         MouseAction::WheelUp => strings.mouse_wheel_up,
         MouseAction::WheelDown => strings.mouse_wheel_down,
+        MouseAction::WheelLeft => strings.mouse_wheel_left,
+        MouseAction::WheelRight => strings.mouse_wheel_right,
+        MouseAction::DoubleClick => strings.mouse_double_click,
     }
 }
 
