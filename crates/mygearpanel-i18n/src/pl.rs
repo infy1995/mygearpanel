@@ -326,6 +326,8 @@ pub(crate) const PL: Strings = Strings {
     rates_depend: "Dostępne wartości zależą od połączenia.",
     g_hub_running: "Logitech G HUB jest uruchomiony. MyGearPanel nadal działa, ale G HUB może \
                     nadpisać te wartości.",
+    g_hub_keeps_mouse: "Logitech G HUB jest uruchomiony. Mysz wróci do własnej pamięci, gdy go \
+                        zamkniesz.",
     steelseries_gg_running: "SteelSeries GG jest uruchomiony. MyGearPanel nadal działa, ale \
                              SteelSeries GG może nadpisywać podświetlenie i ekran OLED.",
     turtle_beach_swarm_running: "Turtle Beach Swarm II jest uruchomiony. Ze słuchawkami może \
@@ -533,6 +535,7 @@ pub(crate) const PL: Strings = Strings {
     controlled_by_app: "MyGearPanel",
     settings_source: "Źródło ustawień",
     keyboard_memory: "Pamięć klawiatury",
+    mouse_memory: "Pamięć myszy",
     settings_source_hint: "MyGearPanel: działa to, co ustawisz w aplikacji. Pamięć: działa to, co \
                            jest zapisane w urządzeniu. Przełączenie nie kasuje profili.",
     source_keys_hint: "Gdy steruje MyGearPanel, dostaje informację o każdym naciśniętym klawiszu. \
@@ -542,6 +545,7 @@ pub(crate) const PL: Strings = Strings {
     memory_lights: "Klawiatura świeci z własnej pamięci. Nie da się odczytać tych kolorów.",
     memory_one_color: "Cała klawiatura świeci kolorem wybranym tutaj.",
     memory_keys: "Klawisze działają tak, jak zapisano w pamięci klawiatury.",
+    memory_mouse: "Mysz używa ustawień z własnej pamięci.",
     control_from_app: "Steruj z MyGearPanel",
     held_back,
     first_control: "MyGearPanel steruje teraz podświetleniem i klawiszami. Profile i makra \
@@ -549,6 +553,7 @@ pub(crate) const PL: Strings = Strings {
     first_control_lights: "MyGearPanel steruje teraz podświetleniem. Własne kolory klawiatury \
                            zostały w jej pamięci.",
     use_keyboard_memory: "Używaj pamięci klawiatury",
+    use_mouse_memory: "Używaj pamięci myszy",
     keep_control: "OK",
     profile: "Profil",
     profile_named,

@@ -137,6 +137,8 @@ pub enum SampleState {
     /// The sample mouse with five levels of the DPI that need the widest row, the one in use
     /// with different axes.
     MouseLevels,
+    /// The sample mouse after the user chose its own memory, with the values of that.
+    MouseMemory,
     /// A mouse, a keyboard and a headset.
     Several,
     /// The same devices after the headset did not take a value.
@@ -310,7 +312,7 @@ pub enum SampleState {
 
 impl SampleState {
     /// Every state, in the order of the documentation.
-    pub const ALL: [Self; 128] = [
+    pub const ALL: [Self; 129] = [
         Self::Connected,
         Self::NoDevices,
         Self::LowBattery,
@@ -318,6 +320,7 @@ impl SampleState {
         Self::NotConnected,
         Self::MouseButtonsLeftOut,
         Self::MouseLevels,
+        Self::MouseMemory,
         Self::Several,
         Self::Failure,
         Self::StartBlocked,
@@ -452,6 +455,7 @@ impl SampleState {
             Self::NotConnected => "not-connected",
             Self::MouseButtonsLeftOut => "mouse-buttons-left-out",
             Self::MouseLevels => "mouse-levels",
+            Self::MouseMemory => "mouse-memory",
             Self::Several => "several",
             Self::Failure => "failure",
             Self::StartBlocked => "start-blocked",
@@ -587,7 +591,7 @@ pub fn sample_mouse() -> DeviceView {
         },
         control: None,
         is_controlled: false,
-        has_memory: false,
+        has_memory: true,
         capabilities: Capabilities {
             dpi: sample_dpi(),
             // The receiver of the Superlight 2 reports every rate, 125 to
@@ -645,6 +649,27 @@ fn set_levels(mouse: &mut DeviceView, text: &str) {
     }
 }
 
+/// Gives `mouse` the levels of `state`: the widest ones, or those in its own memory.
+fn use_levels(mouse: &mut DeviceView, state: SampleState) {
+    if state == SampleState::MouseLevels {
+        set_levels(mouse, "12000 16000 [20000,32000] 32000 44000");
+    } else {
+        use_memory(mouse);
+    }
+}
+
+/// Lets `mouse` work with its own memory, as the worker tells of it then: with other
+/// values.
+fn use_memory(mouse: &mut DeviceView) {
+    mouse.takes_settings = false;
+    set_levels(mouse, "800 1200 [2400]");
+    for setting in &mut mouse.settings {
+        if let Setting::PollingRate(rate) = setting {
+            *rate = PollingRate::Hz1000;
+        }
+    }
+}
+
 fn firmware(part: FirmwarePart, version: &str) -> FirmwareVersion {
     FirmwareVersion {
         part,
@@ -674,7 +699,7 @@ pub fn devices_in(state: SampleState) -> Vec<DeviceView> {
         SampleState::LowBattery => mouse.battery = Battery::new(15, false).ok(),
         SampleState::Charging => mouse.battery = Battery::new(60, true).ok(),
         SampleState::NotConnected => mouse.connection = None,
-        SampleState::MouseLevels => set_levels(&mut mouse, "12000 16000 [20000,32000] 32000 44000"),
+        SampleState::MouseMemory | SampleState::MouseLevels => use_levels(&mut mouse, state),
         SampleState::Several | SampleState::Failure => return vec![mouse, keyboard(), headset()],
         SampleState::Headset => return vec![headset_with_settings()],
         SampleState::HeadsetAttention => return vec![headset_that_needs_attention()],
@@ -882,6 +907,10 @@ fn standalone_steps(state: SampleState) -> Option<Vec<Msg>> {
     Some(match state {
         SampleState::KeyboardOneColor | SampleState::KeyboardLightsFirst => oled_steps(),
         SampleState::KeyboardNowPlaying => now_playing_steps(),
+        SampleState::MouseMemory => {
+            let memory = ControlChange::Source(Source::Device);
+            vec![Msg::ChangeControl(sample_mouse().key, memory)]
+        }
         SampleState::KeyboardMemory => {
             let memory = ControlChange::Source(Source::Device);
             vec![Msg::ChangeControl(keyboard_with_lights().key, memory)]

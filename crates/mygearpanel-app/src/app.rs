@@ -234,6 +234,9 @@ pub struct Model {
     /// The keyboard whose note that it is controlled now was answered by a change of its
     /// settings. The note stays until the tab or the page changes, so nothing moves meanwhile.
     pub answered_note: Option<DeviceKey>,
+    /// The device whose source of settings the user just chose, until the tab or the page
+    /// changes, so that it is told by itself only then.
+    pub told_source: Option<DeviceKey>,
     /// A saved file that was damaged or unreadable at start, until the user
     /// hides the message.
     pub file_problem: Option<FileProblem>,
@@ -1292,6 +1295,7 @@ fn close_what_is_open(model: &mut Model) {
     model.both_arrive = None;
     model.setting_undo = None;
     model.answered_note = None;
+    model.told_source = None;
 }
 
 /// Forgets where the user was on the picker for a color, for another device or profile.
@@ -1888,9 +1892,7 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
     // that went away or is not connected shows what it has.
     model.pending_dpi.retain(|&(key, expected)| {
         views.iter().any(|view| {
-            view.key == key
-                && view.connection.is_some()
-                && mouse_page::dpi_levels(view) != Some(expected)
+            view.key == key && view.can_change() && mouse_page::dpi_levels(view) != Some(expected)
         })
     });
     model.pending_lighting.retain(|&(key, expected)| {
@@ -1916,9 +1918,7 @@ fn forget_answered_requests(model: &mut Model, views: &[DeviceView]) {
     });
     model.pending_scroll_guard.retain(|&(key, expected)| {
         views.iter().any(|view| {
-            view.key == key
-                && view.connection.is_some()
-                && mouse_page::scroll_guard(view) != Some(expected)
+            view.key == key && view.can_change() && mouse_page::scroll_guard(view) != Some(expected)
         })
     });
     model.pending_debounce.retain(|&(key, expected)| {
@@ -2806,7 +2806,9 @@ pub(crate) fn change_control_by(
     }
     let before = model.preferences.control_config(device);
     let mut config = before.clone().with(change.clone());
-    if config == before {
+    // A click on the source that only stands in for a lost choice is a choice.
+    let is_new = is_choice && config.source != model.preferences.stored_source(device);
+    if config == before && !is_new {
         return Effect::None;
     }
     if !is_choice {
@@ -2822,6 +2824,9 @@ pub(crate) fn change_control_by(
     }
     let blend = UsedBlend::of(model, device);
     model.selection.remember(&before, change, steps, blend);
+    if is_choice {
+        model.told_source = Some(device);
+    }
     let source = source_in_use(model, device);
     model.preferences.set_control_config(device, config.clone());
     if source_in_use(model, device) != source {
@@ -3398,11 +3403,31 @@ fn selected_device_tab_count(model: &Model) -> usize {
         .map_or(0, |view| tabs_of(view).len())
 }
 
-/// Returns who controls the keyboard `device` now.
+/// Returns whether `device` is one that MyGearPanel leaves alone when in doubt: a keyboard that
+/// it can control, and not a mouse.
+fn is_cautious_with(model: &Model, device: DeviceKey) -> bool {
+    let mut views = model.device_views.iter();
+    let view = views.find(|view| view.key == device);
+    view.is_none_or(|view| view.control.is_some())
+}
+
+/// Returns where the settings of `device` come from, as the user chose it. Only for a keyboard a
+/// choice that may be lost counts as its memory.
+fn chosen_source(model: &Model, device: DeviceKey) -> Source {
+    if is_cautious_with(model, device) {
+        model.preferences.control_source(device)
+    } else {
+        model.preferences.stored_source(device)
+    }
+}
+
+/// Returns where the settings of `device` come from now. Only a keyboard waits for the
+/// application of its vendor while the user never chose.
 pub(crate) fn source_in_use(model: &Model, device: DeviceKey) -> Source {
-    let source = model.preferences.control_source(device);
+    let waits = is_cautious_with(model, device);
     let mut apps = model.running_vendor_apps.iter();
-    source.in_use(apps.any(|app| app.vendor_id() == device.vendor_id()))
+    let is_running = apps.any(|app| app.vendor_id() == device.vendor_id());
+    chosen_source(model, device).in_use(waits && is_running)
 }
 
 /// Returns the choices in force for the keyboard `device`, with who controls it now as their

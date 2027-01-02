@@ -566,6 +566,20 @@ impl DeviceView {
         self.connection.is_some() && self.takes_settings
     }
 
+    /// Tells whether the user chooses where its settings come from: MyGearPanel or its own
+    /// memory.
+    #[must_use]
+    pub const fn has_two_sources(&self) -> bool {
+        self.control.is_some() || self.has_memory
+    }
+
+    /// Tells whether its settings are those [in its own memory](Self::has_memory), which can
+    /// only be seen.
+    #[must_use]
+    pub const fn shows_memory(&self) -> bool {
+        self.has_memory && !self.takes_settings
+    }
+
     /// Returns the layout of a keyboard that MyGearPanel can control.
     #[must_use]
     pub fn controlled_layout(&self) -> Option<&'static KeyboardLayout> {
