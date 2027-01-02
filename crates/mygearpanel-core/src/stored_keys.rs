@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::{Action, KeyWorkKind, KeyboardFunction, MacroId, MacroPlay, MacroSpec, PartId};
+use crate::{
+    Action, KeyWorkKind, KeyboardFunction, MacroId, MacroPlay, MacroSpec, MouseAction, PartId,
+};
 
 /// Which presses of a key something is about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -101,6 +103,8 @@ pub struct StoredKeysSpec {
     /// The functions that can be chosen, for [`KeyWorkKind::Keyboard`]. A key can have
     /// others from the factory; they come back only as its default.
     pub functions: &'static [KeyboardFunction],
+    /// What a key can do as a mouse, for [`KeyWorkKind::Mouse`].
+    pub mouse: &'static [MouseAction],
     /// Whether it has [`KeyLayer::WithFn`] too.
     pub has_fn_layer: bool,
     /// The keys that cannot be changed.

@@ -8,7 +8,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
     MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CAPITAL, VK_NUMLOCK,
 };
-use windows::Win32::UI::WindowsAndMessaging::{XBUTTON1, XBUTTON2};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_SWAPBUTTON, XBUTTON1, XBUTTON2,
+};
 
 /// How far Windows scrolls for one step of a wheel (`WHEEL_DELTA`).
 const STEP: i32 = 120;
@@ -59,6 +61,19 @@ pub fn is_caps_lock_on() -> bool {
     // SAFETY: plain query without memory of ours.
     let state = unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) };
     is_toggled(state)
+}
+
+/// Returns the mouse button that opens things: the left one, or the right one where the user
+/// swapped the buttons.
+#[must_use]
+pub fn main_button() -> PointerButton {
+    // SAFETY: plain query without memory of ours.
+    let is_swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    if is_swapped {
+        PointerButton::Right
+    } else {
+        PointerButton::Left
+    }
 }
 
 /// Tells whether Num Lock is on, as far as this thread has read its messages.

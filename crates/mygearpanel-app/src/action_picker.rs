@@ -33,6 +33,8 @@ pub(crate) struct ActionPicker<'a, M> {
     pub kinds: &'a [KeyWorkKind],
     /// The functions of the keyboard that it can get, in the order of the page.
     pub functions: &'a [KeyboardFunction],
+    /// What it can do as a mouse, in the order of the page.
+    pub mouse: &'a [MouseAction],
     /// What it does now, whose button is marked.
     pub action: Option<Action<M>>,
     /// The kind whose options are shown; `None` if what it does is not known.
@@ -74,7 +76,7 @@ impl<M: Copy + PartialEq> ActionPicker<'_, M> {
                 );
             }
             Some(ActionKind::Mouse) => {
-                let actions = MouseAction::ALL.iter();
+                let actions = self.mouse.iter();
                 rows.push(
                     self.buttons(actions.map(|&it| (Action::Mouse(it), mouse_name(it, strings)))),
                 );
@@ -109,7 +111,7 @@ impl<M: Copy + PartialEq> ActionPicker<'_, M> {
     }
 
     /// Returns a button for each of these actions with its name. They have signs only if
-    /// each has its own: seven times a mouse would say nothing.
+    /// each has its own: ten times a mouse would say nothing.
     fn buttons(&self, actions: impl Iterator<Item = (Action<M>, &'static str)>) -> KeyRow {
         let actions: Vec<_> = actions.collect();
         let signs: HashSet<_> = actions.iter().map(|&(it, _)| work_glyph(it)).collect();
@@ -163,6 +165,7 @@ mod tests {
         let picker = ActionPicker {
             kinds,
             functions: &[KeyboardFunction::Dimmer, KeyboardFunction::Brighter],
+            mouse: &MouseAction::ALL,
             action,
             open,
             press: None,

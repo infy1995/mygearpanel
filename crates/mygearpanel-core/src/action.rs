@@ -131,6 +131,9 @@ pub enum PointerButton {
 pub enum MouseAction {
     /// The left button.
     Left,
+    /// Two clicks of the button that opens things, the left one unless the user swapped
+    /// the two.
+    DoubleClick,
     /// The right button.
     Right,
     /// The middle button.
@@ -143,18 +146,25 @@ pub enum MouseAction {
     WheelUp,
     /// One step of the wheel down.
     WheelDown,
+    /// One step of the wheel to the left.
+    WheelLeft,
+    /// One step of the wheel to the right.
+    WheelRight,
 }
 
 impl MouseAction {
-    /// Every one of them.
-    pub const ALL: [Self; 7] = [
+    /// Every one of them in the order of the page.
+    pub const ALL: [Self; 10] = [
         Self::Left,
+        Self::DoubleClick,
         Self::Right,
         Self::Middle,
         Self::Back,
         Self::Forward,
         Self::WheelUp,
         Self::WheelDown,
+        Self::WheelLeft,
+        Self::WheelRight,
     ];
 }
 

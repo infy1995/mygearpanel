@@ -526,6 +526,7 @@ fn page_offers_only_what_another_keyboard_can_do() {
     other.capabilities.stored_keys = Some(StoredKeysSpec {
         kinds: &[KeyWorkKind::Media],
         functions: &[],
+        mouse: &[],
         has_fn_layer: false,
         fixed: &[],
         macros: None,

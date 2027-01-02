@@ -311,6 +311,7 @@ impl ProgrammedKeys<'_> {
         let picker = ActionPicker {
             kinds: self.spec.kinds,
             functions: self.spec.functions,
+            mouse: self.spec.mouse,
             action: works.work(part),
             open: kind,
             press: works.press(part),
@@ -335,6 +336,7 @@ impl ProgrammedKeys<'_> {
         spec.kinds.contains(&work.kind())
             && match work {
                 KeyWork::Keyboard(function) => spec.functions.contains(&function),
+                KeyWork::Mouse(action) => spec.mouse.contains(&action),
                 KeyWork::Macro { .. } => self.macros.is_some_and(|macros| macros.are_ours()),
                 _ => true,
             }

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use mygearpanel_core::{
-    KeyboardFunction, KeyboardLayout, KeyboardPart, PartId, PartKind, Shortcut,
+    KeyboardFunction, KeyboardLayout, KeyboardPart, MouseAction, PartId, PartKind, Shortcut,
 };
 use mygearpanel_i18n::Strings;
 use mygearpanel_ui::theme::Glyph;
@@ -179,6 +179,7 @@ impl ControlledKeys<'_> {
         let picker = ActionPicker {
             kinds: &KINDS,
             functions: &functions.collect::<Vec<_>>(),
+            mouse: &MouseAction::ALL,
             action: own,
             open: Some(kind),
             press: match own {
@@ -402,13 +403,38 @@ mod tests {
         };
         assert_eq!(chosen_in(kinds), ["Nothing"]);
         let names: Vec<_> = kinds.iter().map(|kind| kind.name).collect();
-        let all = ["Default", "Key", "Macro", "Media", "Keyboard", "Nothing"];
+        let all = [
+            "Default", "Key", "Macro", "Media", "Mouse", "Keyboard", "Nothing",
+        ];
         assert_eq!(names, all);
         assert_eq!(change_in(&kinds[0].msg), &ControlChange::Key(A, None));
         assert_eq!(kinds[1].msg, Msg::Keys(KeysMsg::Choose(true)));
         // One click gives the key its macro.
         let plays = ControlChange::Key(A, Some(KeyAction::Macro(())));
         assert_eq!(change_in(&kinds[2].msg), &plays);
+    }
+
+    #[test]
+    fn double_click_stands_beside_the_left_button() {
+        let picked = picked_of(&changed(A, "mouse:left"), A, None);
+
+        let [_, KeyRow::Buttons(options)] = &picked.rows[..] else {
+            panic!("{:?}", picked.rows);
+        };
+        let names: Vec<_> = options.iter().map(|option| option.name).collect();
+        let all = [
+            "Left",
+            "Double click",
+            "Right",
+            "Middle",
+            "Back",
+            "Forward",
+            "Wheel up",
+            "Wheel down",
+            "Wheel left",
+            "Wheel right",
+        ];
+        assert_eq!(names, all);
     }
 
     #[test]
