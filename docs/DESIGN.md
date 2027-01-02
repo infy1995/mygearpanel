@@ -510,7 +510,8 @@ trimmed with an ellipsis (`Canvas::text_trimmed`); everything else wraps.
   one color.
 - **A drawing is the menu**: on the page of a keyboard one picks a key, the
   wheel or the lock on the drawing, and the options belong to the
-  picked part: names in a column on the left, controls beside them. A part with
+  picked part: names in a column on the left, controls beside them. A second click on a picked
+  part drops it, as Escape does. A part with
   a common sign (play, mute, a padlock) shows the glyph instead of its word; the
   word stands in the options and is its accessible name. On a lit drawing
   what is on a key shines in the color of the key over a dark face, lightened
