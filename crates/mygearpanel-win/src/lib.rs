@@ -28,7 +28,7 @@
 //! - tells when a HID device of one vendor arrives (`DeviceArrivals`),
 //! - sleeps until a HID report arrives or another thread sets a
 //!   `WakeEvent` (`wait_for_any`),
-//! - sends keys and scrolling as if the user had made them (`send_input`),
+//! - sends keys, mouse buttons and scrolling as if the user had made them (`send_input`),
 //! - tells whether Caps Lock is on (`is_caps_lock_on`),
 //! - passes on the sound that the computer plays (`OutputSound`), never that
 //!   of a microphone,

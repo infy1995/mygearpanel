@@ -9,8 +9,8 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use mygearpanel_core::{
-    KeyboardFunction, KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, RgbColor,
-    Shortcut,
+    KeyboardFunction, KeyboardLayout, KeyboardPart, LightFrame, PartId, PartKind, PointerButton,
+    RgbColor, Shortcut,
 };
 
 use crate::effects::{
@@ -50,6 +50,10 @@ pub enum Output {
     KeyDown(u16),
     /// The key with this virtual-key code goes up.
     KeyUp(u16),
+    /// The button of the mouse goes down.
+    ButtonDown(PointerButton),
+    /// The button of the mouse goes up.
+    ButtonUp(PointerButton),
     /// The mouse wheel turns; positive is away from the user.
     Scroll(i32),
     /// The mouse wheel tilts; positive is to the right.

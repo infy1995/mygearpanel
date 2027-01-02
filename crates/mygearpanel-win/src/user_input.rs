@@ -1,23 +1,32 @@
-//! Keys and scrolling sent to Windows as if the user had made them.
+//! Keys, mouse buttons and scrolling sent to Windows as if the user had made them.
 
+use mygearpanel_core::PointerButton;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CAPITAL, VK_NUMLOCK,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
+    MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CAPITAL, VK_NUMLOCK,
 };
-
-use crate::Error;
+use windows::Win32::UI::WindowsAndMessaging::{XBUTTON1, XBUTTON2};
 
 /// How far Windows scrolls for one step of a wheel (`WHEEL_DELTA`).
 const STEP: i32 = 120;
 
-/// One thing the user could have done with a keyboard or a mouse wheel.
+/// One thing the user could have done with a keyboard or a mouse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserInput {
     /// The key with this virtual-key code goes down.
     KeyDown(u16),
     /// The key with this virtual-key code goes up.
     KeyUp(u16),
+    /// The button of the mouse goes down.
+    ///
+    /// Where the user swapped the buttons, Windows swaps this one too, as it does for a
+    /// real mouse: the left one then opens a menu.
+    ButtonDown(PointerButton),
+    /// The button of the mouse goes up.
+    ButtonUp(PointerButton),
     /// The wheel turns by this many steps; positive is away from the user.
     Scroll(i32),
     /// The wheel tilts by this many steps; positive is to the right.
@@ -25,24 +34,16 @@ pub enum UserInput {
 }
 
 /// Sends `inputs` to the program the user works with, with nothing else in
-/// between.
+/// between. Returns how many of them Windows took, the first ones.
 ///
-/// Windows keeps them from programs that run as administrator, without an
-/// error.
-///
-/// # Errors
-///
-/// Returns [`Error::Windows`] if Windows took none or only some of them.
-pub fn send_input(inputs: &[UserInput]) -> Result<(), Error> {
+/// Windows keeps them from programs that run as administrator, and the number
+/// does not tell that.
+pub fn send_input(inputs: &[UserInput]) -> usize {
     let inputs: Vec<INPUT> = inputs.iter().copied().map(native).collect();
     let size = i32::try_from(size_of::<INPUT>()).unwrap_or(0);
     // SAFETY: the slice holds initialized `INPUT`s of the size passed.
     let sent = unsafe { SendInput(&inputs, size) };
-    if usize::try_from(sent) == Ok(inputs.len()) {
-        Ok(())
-    } else {
-        Err(windows::core::Error::from_thread().into())
-    }
+    usize::try_from(sent).unwrap_or(0)
 }
 
 /// Tells whether Caps Lock is on, as far as Windows has told the calling thread.
@@ -78,6 +79,8 @@ fn native(input: UserInput) -> INPUT {
     match input {
         UserInput::KeyDown(code) => key(code, KEYBD_EVENT_FLAGS(0)),
         UserInput::KeyUp(code) => key(code, KEYEVENTF_KEYUP),
+        UserInput::ButtonDown(it) => button(it, true),
+        UserInput::ButtonUp(it) => button(it, false),
         UserInput::Scroll(steps) => wheel(steps, MOUSEEVENTF_WHEEL),
         UserInput::ScrollSideways(steps) => wheel(steps, MOUSEEVENTF_HWHEEL),
     }
@@ -105,15 +108,30 @@ fn key(code: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
+fn button(button: PointerButton, is_down: bool) -> INPUT {
+    let (down, up, data) = match button {
+        PointerButton::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        PointerButton::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        PointerButton::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        PointerButton::Back => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON1),
+        PointerButton::Forward => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON2),
+    };
+    mouse(u32::from(data), if is_down { down } else { up })
+}
+
 fn wheel(steps: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    // Windows reads a signed number in this field.
+    mouse(steps.saturating_mul(STEP).cast_unsigned(), flags)
+}
+
+fn mouse(data: u32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
                 dx: 0,
                 dy: 0,
-                // Windows reads a signed number in this field.
-                mouseData: steps.saturating_mul(STEP).cast_unsigned(),
+                mouseData: data,
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
@@ -163,7 +181,7 @@ mod tests {
         unsafe { native.Anonymous.ki }
     }
 
-    fn wheel_data(input: UserInput) -> MOUSEINPUT {
+    fn mouse_data(input: UserInput) -> MOUSEINPUT {
         let native = native(input);
         assert_eq!(native.r#type, INPUT_MOUSE);
         // SAFETY: the type says that the mouse field is the one in use.
@@ -243,13 +261,32 @@ mod tests {
     }
 
     #[test]
+    fn native_buttons_have_their_flags() {
+        // Source: Microsoft, `MOUSEINPUT`.
+        for (button, down, up, data) in [
+            (PointerButton::Left, 0x0002, 0x0004, 0),
+            (PointerButton::Right, 0x0008, 0x0010, 0),
+            (PointerButton::Middle, 0x0020, 0x0040, 0),
+            (PointerButton::Back, 0x0080, 0x0100, 1),
+            (PointerButton::Forward, 0x0080, 0x0100, 2),
+        ] {
+            let pressed = mouse_data(UserInput::ButtonDown(button));
+            let released = mouse_data(UserInput::ButtonUp(button));
+
+            assert_eq!(pressed.dwFlags, MOUSE_EVENT_FLAGS(down), "{button:?}");
+            assert_eq!(released.dwFlags, MOUSE_EVENT_FLAGS(up), "{button:?}");
+            assert_eq!([pressed.mouseData, released.mouseData], [data; 2]);
+        }
+    }
+
+    #[test]
     fn native_scroll_down_is_a_negative_number() {
-        let data = wheel_data(UserInput::Scroll(-2));
+        let data = mouse_data(UserInput::Scroll(-2));
 
         assert_eq!(data.mouseData.cast_signed(), -240);
         assert_eq!(data.dwFlags, MOUSEEVENTF_WHEEL);
         assert_eq!(
-            wheel_data(UserInput::ScrollSideways(1)).dwFlags,
+            mouse_data(UserInput::ScrollSideways(1)).dwFlags,
             MOUSEEVENTF_HWHEEL
         );
     }

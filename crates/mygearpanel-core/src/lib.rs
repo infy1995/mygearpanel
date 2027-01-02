@@ -53,6 +53,7 @@ mod transport;
 
 pub use action::{
     Action, KeyUsage, KeyWorkKind, KeyboardFunction, MediaKey, Modifiers, MouseAction,
+    PointerButton,
 };
 pub use backup::{Backup, BackupContents, KeyTable, KeyTableChanges, backup_text, is_whole_backup};
 pub use battery::Battery;

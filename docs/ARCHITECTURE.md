@@ -624,7 +624,8 @@ rebuilt after every change; nothing in the element tree is mutated by hand.
   app owns the profiles (`ControlProfiles` in `profiles.rs`): a key for the next
   profile is only reported (`Msg::Profile`), and the app switches, saves and sends
   the new choices back (`Command::SwitchProfile`), also while the window is closed
-  to the tray. The worker then lets go of every key that a button holds, stops the
+  to the tray. The worker then lets go of everything that a key holds (`PartWork` in
+  `devices/part_work.rs`: keys and mouse buttons of Windows), stops the
   macros, forgets the wheel steps gathered so far and ends a recording, which the
   app throws away. Other timers run only for a moment after the user did
   something: the steps of the wheel are gathered for 30 ms after a turn

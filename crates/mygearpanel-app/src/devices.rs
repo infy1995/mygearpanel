@@ -71,8 +71,8 @@ use std::{fmt, fs, io, mem};
 use mygearpanel_core::{
     Battery, Capabilities, Connection, ControlCapabilities, DebounceLevel, Device, DeviceEvent,
     DeviceInfo, DeviceParts, DpiLevels, Equalizer, Error, FirmwareVersion, KeyChange, KeyColors,
-    KeyLayer, KeyPairs, KeyboardLayout, Lighting, PartId, Setting, SettingKind, SpareBattery,
-    StoredKeys, StoredMacros, WaitHandle,
+    KeyLayer, KeyPairs, KeyboardLayout, Lighting, PartId, PointerButton, Setting, SettingKind,
+    SpareBattery, StoredKeys, StoredMacros, WaitHandle,
 };
 use mygearpanel_ui::Proxy;
 use mygearpanel_ui::shell::SessionState;
@@ -113,6 +113,7 @@ mod key_colors;
 mod key_macros;
 mod key_pairs;
 mod memory;
+mod part_work;
 mod restore;
 mod stored_keys;
 mod stored_light;
@@ -135,6 +136,7 @@ pub use key_macros::{
     UnfinishedChange,
 };
 pub use key_pairs::PairChange;
+use part_work::{Held, PartWork};
 use restore::Restore;
 pub use restore::{
     BackupState, Comparison, LightNote, RestoreFailure, RestorePart, RestoreProblem, RestoreState,
@@ -744,11 +746,11 @@ pub trait Environment {
     /// limit).
     fn wait(&mut self, handles: &[WaitHandle], timeout: Option<Duration>) -> WaitOutcome;
 
-    /// Sends `outputs` to Windows as if the user had done them. Returns
-    /// whether Windows took them all; it does not while the desktop is
+    /// Sends `outputs` to Windows as if the user had done them. Returns how
+    /// many of them Windows took, the first ones; none while the desktop is
     /// locked. The default drops them.
-    fn send_output(&mut self, _outputs: &[Output]) -> bool {
-        true
+    fn send_output(&mut self, outputs: &[Output]) -> usize {
+        outputs.len()
     }
 
     /// Tells whether what the user types goes to a window of this program. The
@@ -1014,7 +1016,7 @@ impl Environment for SystemEnvironment {
     }
 
     #[cfg(windows)]
-    fn send_output(&mut self, outputs: &[Output]) -> bool {
+    fn send_output(&mut self, outputs: &[Output]) -> usize {
         use mygearpanel_win::UserInput;
 
         let inputs: Vec<UserInput> = outputs
@@ -1022,12 +1024,13 @@ impl Environment for SystemEnvironment {
             .map(|&output| match output {
                 Output::KeyDown(code) => UserInput::KeyDown(code),
                 Output::KeyUp(code) => UserInput::KeyUp(code),
+                Output::ButtonDown(button) => UserInput::ButtonDown(button),
+                Output::ButtonUp(button) => UserInput::ButtonUp(button),
                 Output::Scroll(steps) => UserInput::Scroll(steps),
                 Output::ScrollSideways(steps) => UserInput::ScrollSideways(steps),
             })
             .collect();
-        // The log must not tell of keys, so the error goes no further.
-        mygearpanel_win::send_input(&inputs).is_ok()
+        mygearpanel_win::send_input(&inputs)
     }
 
     #[cfg(windows)]
@@ -1443,6 +1446,8 @@ struct Slot {
     parts: DeviceParts,
     /// The control over it.
     controlled: Controlled,
+    /// What its parts do for the user now.
+    work: PartWork,
     /// Last 128×40 OLED bitmap sent to this device; identical frames are skipped.
     oled_last_frame: Option<[u8; OLED_BITMAP_LEN]>,
     /// Whether MyGearPanel is currently showing a picture on this device's OLED.
@@ -1484,6 +1489,12 @@ fn kept_kinds_of(device: &dyn Device) -> Vec<SettingKind> {
 }
 
 impl Slot {
+    /// Returns when the control over the device or the work of its parts has something to do.
+    fn work_wakes_at(&self) -> Option<Instant> {
+        let due = [self.controlled.wakes_at(), self.work.wakes_at()];
+        due.into_iter().flatten().min()
+    }
+
     /// Tells whether the device gets no settings now: it does not take them on its connection,
     /// or it uses its own.
     fn is_closed(&self) -> bool {
@@ -1817,9 +1828,11 @@ pub struct Worker<E, S> {
     is_listening: bool,
     /// Whether that may be started, or started anew in silence.
     may_listen: bool,
-    /// Virtual-key codes of the keys whose release Windows did not take. They
-    /// are sent again after an unlock and before anything else is sent.
-    unsent_ups: Vec<u16>,
+    /// The keys and mouse buttons whose release Windows did not take. It is sent
+    /// again after an unlock and before anything else is sent.
+    unsent_ups: Vec<Held>,
+    /// The mouse buttons that Windows took as pressed and not yet as let go.
+    buttons_down: Vec<PointerButton>,
     /// Cached OS telemetry sample reused on event-only redraws between polls.
     last_telemetry: WorkerTelemetrySample,
     /// Index of the connected battery device currently shown on OLED displays.
@@ -1937,6 +1950,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             is_listening: false,
             may_listen: true,
             unsent_ups: Vec::new(),
+            buttons_down: Vec::new(),
             last_telemetry: WorkerTelemetrySample::default(),
             oled_battery_index: 0,
             oled_battery_cycle_due: None,
@@ -2293,7 +2307,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
         .into_iter()
         .chain(self.slots.iter().map(Slot::forget_at))
         .chain(self.slots.iter().map(|slot| slot.oled_next_due))
-        .chain(self.slots.iter().map(|slot| slot.controlled.wakes_at()))
+        .chain(self.slots.iter().map(Slot::work_wakes_at))
         .chain(self.slots.iter().map(|slot| slot.company.read_at))
         .chain(self.slots.iter().map(|slot| slot.look_at))
         .chain(self.slots.iter().map(|slot| slot.ask_if_awake_at))
@@ -3217,6 +3231,7 @@ impl<E: Environment, S: FnMut(Msg) -> bool> Worker<E, S> {
             controlled: old
                 .map_or(&Controlled::default(), |old| &old.controlled)
                 .for_new_slot(control),
+            work: PartWork::default(),
             oled_last_frame: None,
             oled_shown: false,
             oled_next_due: None,
@@ -5156,6 +5171,8 @@ mod tests {
         outputs: Vec<Output>,
         /// Whether Windows takes nothing.
         refuses_output: bool,
+        /// How many of the outputs sent at once Windows takes, if not all.
+        takes_only: Option<usize>,
         /// Whether another program has the keyboard focus.
         is_behind: bool,
         /// Whether Caps Lock is on.
@@ -5276,11 +5293,15 @@ mod tests {
             outcome
         }
 
-        fn send_output(&mut self, outputs: &[Output]) -> bool {
-            if !self.refuses_output {
-                self.outputs.extend_from_slice(outputs);
-            }
-            !self.refuses_output
+        fn send_output(&mut self, outputs: &[Output]) -> usize {
+            let all = if self.refuses_output {
+                0
+            } else {
+                outputs.len()
+            };
+            let taken = self.takes_only.map_or(all, |most| all.min(most));
+            self.outputs.extend_from_slice(&outputs[..taken]);
+            taken
         }
 
         fn is_app_in_front(&self) -> bool {
@@ -11264,7 +11285,7 @@ mod tests {
         harness.turn_at(Duration::from_secs(1));
         assert_eq!(take_control_calls(&state), ["start", "show"]);
 
-        assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+        assert_eq!(harness.worker.slots[0].work_wakes_at(), None);
         harness.turn_at(Duration::from_secs(3600));
 
         assert_eq!(take_control_calls(&state), [""; 0]);
@@ -11588,7 +11609,7 @@ mod tests {
         harness.turn_at(started + SIGN_OF_LIFE);
 
         assert_eq!(
-            harness.worker.slots[0].controlled.wakes_at(),
+            harness.worker.slots[0].work_wakes_at(),
             Some(harness.start + started + SIGN_OF_LIFE * 2)
         );
         state.lock().unwrap().control_lost = true;
@@ -11642,7 +11663,7 @@ mod tests {
             harness.commands.send(Command::WindowShown).unwrap();
             harness.turn_at(Duration::from_secs(2));
 
-            assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+            assert_eq!(harness.worker.slots[0].work_wakes_at(), None);
         }
     }
 
@@ -11720,7 +11741,7 @@ mod tests {
         );
         let repeats_at = Duration::from_millis(3500);
         assert_eq!(
-            harness.worker.slots[0].controlled.wakes_at(),
+            harness.worker.slots[0].work_wakes_at(),
             Some(harness.start + repeats_at)
         );
         harness.turn_at(repeats_at);
@@ -11732,8 +11753,7 @@ mod tests {
             [Output::KeyUp(0x43), Output::KeyUp(0xA2)]
         );
         assert!(
-            harness.worker.slots[0].controlled.wakes_at()
-                > Some(harness.start + Duration::from_secs(5))
+            harness.worker.slots[0].work_wakes_at() > Some(harness.start + Duration::from_secs(5))
         );
     }
 
@@ -11989,6 +12009,123 @@ mod tests {
     }
 
     #[test]
+    fn button_up_that_windows_refused_is_sent_later() {
+        let dir = TempDir::new("control-unsent-button");
+        let (mut harness, _state) = controlled_harness(&dir, WheelAction::Nothing);
+        let up = Output::ButtonUp(PointerButton::Left);
+        let down = Output::ButtonDown(PointerButton::Left);
+        harness.worker.send_to_windows(&[down]);
+        assert_eq!(harness.take_outputs(), [down]);
+
+        harness.worker.environment.refuses_output = true;
+        harness.worker.send_to_windows(&[up]);
+        harness.worker.send_to_windows(&[up]);
+        harness.worker.environment.refuses_output = false;
+        harness.worker.send_unsent_ups();
+
+        assert_eq!(harness.take_outputs(), [up]);
+        harness.worker.send_to_windows(&[down, up]);
+        assert_eq!(harness.take_outputs(), [down, up], "it is up again");
+    }
+
+    #[test]
+    fn button_whose_press_windows_refused_is_never_let_go() {
+        let dir = TempDir::new("control-refused-button");
+        let (mut harness, _state) = controlled_harness(&dir, WheelAction::Nothing);
+        let up = Output::ButtonUp(PointerButton::Right);
+        let down = Output::ButtonDown(PointerButton::Right);
+
+        for is_refused_later in [true, false] {
+            harness.worker.environment.refuses_output = true;
+            harness.worker.send_to_windows(&[down]);
+            harness.worker.environment.refuses_output = is_refused_later;
+            harness.worker.send_to_windows(&[up]);
+            harness.worker.environment.refuses_output = false;
+            harness.worker.send_unsent_ups();
+
+            assert_eq!(harness.take_outputs(), [], "{is_refused_later}");
+        }
+    }
+
+    #[test]
+    fn button_that_is_down_is_not_pressed_again() {
+        let dir = TempDir::new("control-button-twice");
+        let (mut harness, _state) = controlled_harness(&dir, WheelAction::Nothing);
+        let down = Output::ButtonDown(PointerButton::Left);
+
+        harness.worker.send_to_windows(&[down]);
+        harness.worker.send_to_windows(&[down]);
+
+        assert_eq!(harness.take_outputs(), [down]);
+    }
+
+    #[test]
+    fn held_keys_are_let_go_when_their_part_gets_other_work() {
+        let dir = TempDir::new("control-other-work");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        for (millis, part) in [(2000, G1), (2100, G2)] {
+            let press = [InputEvent::Down(part)];
+            play(&mut harness, &state, &press, Duration::from_millis(millis));
+        }
+        assert_eq!(
+            harness.take_outputs(),
+            [Output::KeyDown(0x7C), Output::KeyDown(0x7D)]
+        );
+
+        harness.send_control(with_key(G1, "mute"));
+        harness.turn_at(Duration::from_millis(2200));
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x7C)]);
+
+        for (millis, part) in [(2300, G1), (2400, G2)] {
+            let release = [InputEvent::Up(part)];
+            play(
+                &mut harness,
+                &state,
+                &release,
+                Duration::from_millis(millis),
+            );
+        }
+        assert_eq!(harness.take_outputs(), [Output::KeyUp(0x7D)]);
+    }
+
+    #[test]
+    fn held_key_repeats_no_more_when_it_gets_other_work() {
+        let dir = TempDir::new("control-repeat-other-work");
+        let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
+        harness.send_control(with_key(G1, "volume_up"));
+        harness.turn_at(Duration::from_secs(2));
+        let press = [InputEvent::Down(G1)];
+        play(&mut harness, &state, &press, Duration::from_secs(3));
+        harness.take_outputs();
+
+        harness.send_control(with_key(G1, "mute"));
+        harness.turn_at(Duration::from_secs(4));
+        harness.turn_at(Duration::from_secs(5));
+
+        assert_eq!(harness.take_outputs(), []);
+    }
+
+    #[test]
+    fn button_is_let_go_later_when_windows_took_only_a_part() {
+        let dir = TempDir::new("control-cut-batch");
+        let (mut harness, _state) = controlled_harness(&dir, WheelAction::Nothing);
+        let up = Output::ButtonUp(PointerButton::Left);
+        let down = Output::ButtonDown(PointerButton::Left);
+        let double_click = [down, up, down, up];
+
+        for (taken, later) in [(1, &[up][..]), (2, &[]), (3, &[up])] {
+            harness.worker.environment.takes_only = Some(taken);
+            harness.worker.send_to_windows(&double_click);
+            harness.worker.environment.takes_only = None;
+            assert_eq!(harness.take_outputs(), double_click[..taken]);
+
+            harness.worker.send_unsent_ups();
+
+            assert_eq!(harness.take_outputs(), later, "{taken}");
+        }
+    }
+
+    #[test]
     fn key_up_that_windows_did_not_take_is_sent_before_the_next_key() {
         let dir = TempDir::new("control-unsent-next");
         let (mut harness, state) = controlled_harness(&dir, WheelAction::Nothing);
@@ -12157,7 +12294,7 @@ mod tests {
         harness.turn_at(Duration::from_secs(60));
         assert_eq!(take_control_calls(&state), ["start"; 3]);
         assert_eq!(control_reports(&harness), 1);
-        assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+        assert_eq!(harness.worker.slots[0].work_wakes_at(), None);
         harness.set_control(true, WheelAction::Nothing);
         harness.turn_at(Duration::from_secs(61));
 
@@ -12235,7 +12372,7 @@ mod tests {
             match *output {
                 Output::KeyDown(code) => down.push(code),
                 Output::KeyUp(code) => down.retain(|&held| held != code),
-                Output::Scroll(_) | Output::ScrollSideways(_) => {}
+                _ => {}
             }
         }
         down
@@ -12558,14 +12695,14 @@ mod tests {
         assert_eq!(take_recorded(&harness), [""; 0]);
         let ends_at = started + MAX_RECORDING;
         assert_eq!(
-            harness.worker.slots[0].controlled.wakes_at(),
+            harness.worker.slots[0].work_wakes_at(),
             Some(harness.start + ends_at)
         );
         harness.turn_at(ends_at);
 
         assert_eq!(take_recorded(&harness), ["once quick"]);
         assert_eq!(state.lock().unwrap().taken, Some(vec![]));
-        assert!(harness.worker.slots[0].controlled.wakes_at() > Some(harness.start + ends_at));
+        assert!(harness.worker.slots[0].work_wakes_at() > Some(harness.start + ends_at));
     }
 
     #[test]
@@ -12809,7 +12946,7 @@ mod tests {
         play(&mut harness, &state, &press, Duration::from_millis(3050));
         assert_eq!(harness.take_outputs(), []);
         assert_eq!(
-            harness.worker.slots[0].controlled.wakes_at(),
+            harness.worker.slots[0].work_wakes_at(),
             Some(harness.start + Duration::from_millis(3100))
         );
         for millis in [3100, 3150, 3170] {
@@ -12826,7 +12963,7 @@ mod tests {
         );
         // The timer ends with it.
         assert_eq!(
-            harness.worker.slots[0].controlled.wakes_at(),
+            harness.worker.slots[0].work_wakes_at(),
             Some(harness.start + Duration::from_secs(1) + SIGN_OF_LIFE)
         );
         play(&mut harness, &state, &press, Duration::from_secs(4));
@@ -12881,7 +13018,7 @@ mod tests {
         assert_eq!(harness.take_outputs(), tap.repeat(3));
         // The timer ends with it.
         assert_eq!(
-            harness.worker.slots[0].controlled.wakes_at(),
+            harness.worker.slots[0].work_wakes_at(),
             Some(harness.start + Duration::from_secs(1) + SIGN_OF_LIFE)
         );
         // The next press plays all of them again.
@@ -12911,7 +13048,7 @@ mod tests {
         );
         // Only the sign of life is left to wake the worker.
         assert_eq!(
-            harness.worker.slots[0].controlled.wakes_at(),
+            harness.worker.slots[0].work_wakes_at(),
             Some(harness.start + Duration::from_secs(1) + SIGN_OF_LIFE)
         );
         harness.turn_at(Duration::from_secs(20));
@@ -13278,8 +13415,7 @@ mod tests {
         let end = harness.start + Duration::from_millis(to);
         harness.turn_at(Duration::from_millis(from));
         while let Some(at) = harness.worker.slots[0]
-            .controlled
-            .wakes_at()
+            .work_wakes_at()
             .filter(|&at| at < end)
         {
             harness.turn_at(at - harness.start);
@@ -13393,7 +13529,7 @@ mod tests {
             for until in [3000, 5000] {
                 run_timers(&mut harness, &state, until - 900, until);
                 let before = color_of_a(&state);
-                let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+                let next = harness.worker.slots[0].work_wakes_at().unwrap();
                 let next = next - harness.start;
 
                 let typed = [InputEvent::Typed(A)];
@@ -13418,7 +13554,7 @@ mod tests {
             harness.turn_at(Duration::from_millis(2010));
 
             assert_eq!(
-                harness.worker.slots[0].controlled.wakes_at(),
+                harness.worker.slots[0].work_wakes_at(),
                 Some(harness.start + Duration::from_secs(1) + SIGN_OF_LIFE),
                 "{effect}: only the sign of life"
             );
@@ -13445,7 +13581,7 @@ mod tests {
         harness.turn_at(Duration::from_secs(3));
 
         assert!(harness.worker.events_waiting, "the keys come first");
-        let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+        let next = harness.worker.slots[0].work_wakes_at().unwrap();
         assert!(next >= harness.start + Duration::from_millis(3120));
     }
 
@@ -13508,7 +13644,7 @@ mod tests {
             let starts = state.lock().unwrap().starts;
             assert_eq!(starts, 3, "{name}");
             assert_eq!(control_reports(&harness), 1, "{name}");
-            assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+            assert_eq!(harness.worker.slots[0].work_wakes_at(), None);
 
             // The user tries another one.
             state.lock().unwrap().moving_error = None;
@@ -13562,7 +13698,7 @@ mod tests {
             if take_control_calls(&state).contains(&"alive") {
                 alive_at.push(at);
             }
-            let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+            let next = harness.worker.slots[0].work_wakes_at().unwrap();
             at = next - harness.start;
         }
 
@@ -13691,7 +13827,7 @@ mod tests {
         play(&mut harness, &state, &typed, Duration::from_millis(3510));
 
         assert_eq!(take_control_calls(&state), [""; 0]);
-        let next = harness.worker.slots[0].controlled.wakes_at().unwrap();
+        let next = harness.worker.slots[0].work_wakes_at().unwrap();
         let pause = next - (harness.start + Duration::from_millis(3500));
         assert!(pause >= Duration::from_millis(120), "{pause:?}");
         harness.turn_at(next - harness.start);
@@ -13711,7 +13847,7 @@ mod tests {
                 continue;
             }
             take_control_calls(&state);
-            let session_is_over = harness.worker.slots[0].controlled.wakes_at().is_none();
+            let session_is_over = harness.worker.slots[0].work_wakes_at().is_none();
             assert!(session_is_over, "{way:?}");
             if way != WayOut::Exit {
                 harness.turn_at(Duration::from_secs(60));
@@ -13746,7 +13882,7 @@ mod tests {
         assert_eq!(harness.take_outputs(), []);
         assert_eq!(harness.take_messages(), []);
         assert_eq!(fs::read_to_string(&log).unwrap(), before);
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life), "the timer ended");
     }
@@ -13770,11 +13906,11 @@ mod tests {
         assert!((15..=18).contains(&shown), "{shown}");
         assert_eq!(state.lock().unwrap().frame, own);
         // The ring is over; one more turn forgets the key.
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let forgotten = harness.start + Duration::from_millis(3000 + 2620);
         assert_eq!(next, Some(forgotten));
         assert_eq!(run_timers(&mut harness, &state, 5001, 6000), 0);
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life), "the timer ended");
         assert_eq!(harness.take_outputs(), []);
@@ -13848,7 +13984,7 @@ mod tests {
         }
 
         assert_eq!(color_of_a(&state), ControlConfig::default().color);
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life));
     }
@@ -13882,7 +14018,7 @@ mod tests {
 
         assert!((17..=21).contains(&shown), "{shown}");
         assert_eq!(state.lock().unwrap().frame, own);
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life), "the timer ended");
     }
@@ -14273,7 +14409,7 @@ mod tests {
             for at in (from..to).step_by(50) {
                 self.worker.environment.levels = Levels::all(level(at));
                 let is_awaited = mem::take(&mut self.worker.environment.is_sound_awaited);
-                let wakes_at = self.worker.slots[0].controlled.wakes_at();
+                let wakes_at = self.worker.slots[0].work_wakes_at();
                 let now = self.start + Duration::from_millis(at);
                 if is_awaited || wakes_at.is_some_and(|due| due <= now) {
                     shown += run_timers(self, state, at, at + 50);
@@ -14397,7 +14533,7 @@ mod tests {
 
         assert_eq!(run_timers(&mut harness, &state, 2100, 40_000), 0);
 
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life));
         assert!(harness.worker.environment.is_sound_awaited);
@@ -18220,7 +18356,7 @@ mod tests {
         play(&mut harness, &state, &released, Duration::from_secs(10));
         let shown = run_timers(&mut harness, &state, 10_001, 12_000);
         assert_eq!((shown, harness.take_caps_lock_reads()), (0, 1));
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(1) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life), "no timer stays");
         assert_eq!(harness.take_outputs().len(), 2, "only G1");
@@ -18247,7 +18383,7 @@ mod tests {
 
         assert_eq!((shown, harness.take_caps_lock_reads()), (1, 1));
         assert_eq!(color_of_caps_lock(&state), Indicator::CapsLock.color());
-        let next = harness.worker.slots[0].controlled.wakes_at();
+        let next = harness.worker.slots[0].work_wakes_at();
         let sign_of_life = harness.start + Duration::from_secs(5) + SIGN_OF_LIFE;
         assert_eq!(next, Some(sign_of_life), "no timer stays");
 
@@ -20289,7 +20425,7 @@ mod tests {
         let (mut harness, state) = apex_harness(&dir, Source::Unchosen, false);
         harness.turn_at(LATE_VENDOR_CHECK);
 
-        assert_eq!(harness.worker.slots[0].controlled.wakes_at(), None);
+        assert_eq!(harness.worker.slots[0].work_wakes_at(), None);
         assert_eq!(harness.worker.next_deadline(), None);
         assert_eq!(counts(&state), [1, 0, 0]);
     }
