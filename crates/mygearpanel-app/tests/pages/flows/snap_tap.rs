@@ -974,7 +974,7 @@ fn key_of_a_new_pair_does_not_drop_it_when_it_is_held() {
     // Another key still works on the drawing.
     down(&mut app, ScanCode::new(0x1C));
     app.key(Key::Activate);
-    assert!(app.shows(strings.pick_two_keys));
+    assert!(app.shows(strings.pick_second_key), "B stays");
 }
 
 /// Plays the example that has just begun; returns what it showed one after the other, and
