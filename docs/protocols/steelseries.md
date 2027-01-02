@@ -162,7 +162,13 @@ measured them or compared them with the keyboard yet.
   places are estimated from a photo taken at an angle. Source: photo in [S7].
 - Checked on real US `1038:1610` hardware (2026-12-26): sending
   `00 3A 01 FB FF 00 00` left the media key white and lit no visible RGB LED,
-  so the media key stays in `scenery` without an RGB part on the drawing.
+  so the media key stays in `unlit`, without an RGB part on the drawing.
+- **Not confirmed by us** [S9]: turning the roller changes the volume, pressing it
+  mutes the sound; the media key pauses and plays when pressed once, skips to the
+  next track when pressed twice and back when pressed three times. The layout
+  takes the roller as `PartKind::Roller` and the media key as play / pause. Their
+  numbers in the layout (`0xF1`, `0xFB`) are our own names for the drawing;
+  nothing is sent to the keyboard under them.
 - There are no G keys and no lights round the edge (seen in [S6] and [S7]).
 
 ### Open questions (Apex)
@@ -531,3 +537,7 @@ from it.
 - [S8] SteelSeries, Arctis Nova 7 Wireless product specifications,
   <https://steelseries.com/gaming-headsets/arctis-nova-7> (38-hour battery life
   over 2.4 GHz wireless).
+- [S9] SteelSeries, "Apex Pro/Apex Pro TKL Features & User Manual", article
+  360030177951 on support.steelseries.com. **The page was not opened** (it and
+  copies of the manual answered 403): this is what the summary of a search over
+  several manuals said (2027-01-02).

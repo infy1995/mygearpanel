@@ -88,7 +88,9 @@ const fn media_key(name: PartName) -> Option<ScanCode> {
         | PartName::Wheel
         | PartName::WheelRing
         | PartName::Lock
-        | PartName::Logo => return None,
+        | PartName::Logo
+        // It sends two keys, not one.
+        | PartName::VolumeRoller => return None,
     };
     Some(ScanCode::extended(code))
 }
@@ -182,7 +184,7 @@ mod tests {
     fn every_key_that_windows_hears_of_has_a_scan_code_of_its_own() {
         for layout in LAYOUTS {
             let mut codes = Vec::new();
-            for part in layout.parts() {
+            for part in layout.parts().chain(layout.unlit) {
                 let is_named = |names: &[PartName]| {
                     names
                         .iter()

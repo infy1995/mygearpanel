@@ -43,6 +43,8 @@ pub enum PartKind {
     Light,
     /// A piece of the light around the keyboard.
     Edge,
+    /// A roller that is turned, without a light: that for the volume.
+    Roller,
 }
 
 /// What a part is called when nothing that everybody knows is printed on it.
@@ -74,6 +76,8 @@ pub enum PartName {
     Play,
     /// The button for the next track.
     Next,
+    /// The roller that changes the volume.
+    VolumeRoller,
 }
 
 /// The text on a part of a drawing.
@@ -129,6 +133,19 @@ impl KeyboardPart {
         self.short = short;
         self
     }
+
+    /// Creates a part without a light that is called `name`.
+    #[must_use]
+    pub const fn unlit(id: u8, kind: PartKind, name: PartName, place: Place) -> Self {
+        Self {
+            id: PartId(id),
+            lights: 0,
+            kind,
+            label: PartLabel::Named(name),
+            place,
+            short: &[],
+        }
+    }
 }
 
 /// What a keyboard looks like, for the drawing on its page.
@@ -139,9 +156,10 @@ pub struct KeyboardLayout {
     /// Every part, row by row. The rows are kept apart so a driver can put a
     /// keyboard together from rows that others share.
     pub rows: &'static [&'static [KeyboardPart]],
-    /// What is only drawn, below the parts: it has no light and cannot be
-    /// changed. A light can lie on it.
-    pub scenery: &'static [Place],
+    /// The keys and rollers without a light, each with `lights: 0`. They are on the
+    /// drawing of the keys and not among [`parts`](Self::parts), so whatever colors
+    /// lights does not see them.
+    pub unlit: &'static [KeyboardPart],
     /// The small screen on it, if it has one.
     pub screen: Option<Place>,
     /// The keys without a meaning of their own (G keys), in their order.

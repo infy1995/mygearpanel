@@ -22,8 +22,8 @@ const MEDIA: Place = Place {
     height: 80,
 };
 
-/// The volume roller above the number pad. It has no light, and its keys come
-/// from the keyboard as they are.
+/// The volume roller above the number pad. It has no light; Windows hears it as
+/// the volume keys.
 const ROLLER: Place = Place {
     x: NUMBERS + 45,
     y: TOP + 10,
@@ -230,7 +230,13 @@ pub const K100_LAYOUT: KeyboardLayout = KeyboardLayout {
         LOWER_ROW,
         BOTTOM_ROW,
     ],
-    scenery: &[ROLLER],
+    // 103 is the number of the key that the roller sends to turn the volume up.
+    unlit: &[KeyboardPart::unlit(
+        103,
+        PartKind::Roller,
+        PartName::VolumeRoller,
+        ROLLER,
+    )],
     screen: None,
     macro_keys: &[
         PartId(131),
@@ -275,7 +281,7 @@ mod tests {
 
     #[test]
     fn k100_parts_do_not_overlap_and_lie_on_the_drawing() {
-        let parts: Vec<_> = K100_LAYOUT.parts().collect();
+        let parts: Vec<_> = K100_LAYOUT.parts().chain(K100_LAYOUT.unlit).collect();
         let is_apart = |a: Place, b: Place| {
             a.x + a.width <= b.x
                 || b.x + b.width <= a.x
@@ -291,8 +297,22 @@ mod tests {
                 let is_wheel = (id, other.id) == (PartId(137), PartId(182));
                 assert!(apart || is_wheel, "{id:?} and {:?}", other.id);
             }
-            assert!(is_apart(a, ROLLER), "{id:?} and the roller");
         }
+    }
+
+    #[test]
+    fn k100_has_a_roller_without_a_light() {
+        let [roller] = K100_LAYOUT.unlit else {
+            panic!("{:?}", K100_LAYOUT.unlit);
+        };
+
+        // 103 is the key that turns the volume up, and a light that stays dark.
+        assert_eq!((roller.id, roller.lights), (PartId(103), 0));
+        assert_eq!(roller.kind, PartKind::Roller);
+        assert_eq!(roller.label, PartLabel::Named(PartName::VolumeRoller));
+        assert_eq!(roller.place, ROLLER);
+        let mut lit = K100_LAYOUT.parts();
+        assert!(lit.all(|part| !(part.id.0..part.id.0 + part.lights).contains(&103)));
     }
 
     #[test]

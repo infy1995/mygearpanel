@@ -302,11 +302,13 @@ impl ControlConfig {
     }
 
     /// Returns what `part` of a keyboard with `layout` does; `None` if it
-    /// types as usual, does nothing or cannot be given work, such as Fn.
+    /// types as usual, does nothing or cannot be given work, such as Fn or a roller.
     #[must_use]
     pub fn action_of(&self, layout: &KeyboardLayout, part: PartId) -> Option<KeyAction> {
-        let is_fixed = |it: &KeyboardPart| it.id == part && it.kind == PartKind::Fixed;
-        if layout.parts().any(is_fixed) {
+        let takes_no_work = |it: &KeyboardPart| {
+            it.id == part && matches!(it.kind, PartKind::Fixed | PartKind::Roller)
+        };
+        if key_parts(layout).any(takes_no_work) {
             return None;
         }
         let own = self.keys.get(&part).copied();
@@ -555,6 +557,17 @@ mod tests {
             usual.action_of(layout, PartId(131)),
             default_action(layout, PartId(131))
         );
+    }
+
+    #[test]
+    fn control_config_gives_the_volume_roller_no_work() {
+        let layout = &mygearpanel_devices::K100_LAYOUT;
+        let roller = PartId(103);
+        let config =
+            ControlConfig::default().with(ControlChange::Key(roller, Some(KeyAction::Nothing)));
+
+        assert_eq!(config.action_of(layout, roller), None);
+        assert_eq!(config.taken_keys(layout), []);
     }
 
     #[test]

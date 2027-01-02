@@ -237,11 +237,12 @@ pub(crate) const fn media_code(key: MediaKey) -> u16 {
 }
 
 /// Returns the parts of `layout` on the drawing of the keys: all but those
-/// that are only lights.
+/// that are only lights, then those without a light.
 pub fn key_parts(layout: &KeyboardLayout) -> impl Iterator<Item = &'static KeyboardPart> + use<> {
     layout
         .parts()
         .filter(|part| matches!(part.kind, PartKind::Key | PartKind::Fixed))
+        .chain(layout.unlit)
 }
 
 /// Returns what `part` of `layout` does until the user changes it; `None`

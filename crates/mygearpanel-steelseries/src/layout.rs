@@ -4,7 +4,9 @@
 //! `docs/protocols/steelseries.md`, "Layout of the Apex Pro". They are our own
 //! drawing of the US keyboard, not measured: a letter key is 100 wide.
 
-use mygearpanel_core::{FullSizeKeys, KeyboardLayout, KeyboardPart, PartId, PartKind, Place};
+use mygearpanel_core::{
+    FullSizeKeys, KeyboardLayout, KeyboardPart, PartId, PartKind, PartName, Place,
+};
 
 /// The keys that this keyboard has like any other. The keys are at the edge of
 /// the drawing, because nothing is around them.
@@ -70,7 +72,11 @@ pub const APEX_PRO_LAYOUT: KeyboardLayout = KeyboardLayout {
         BOTTOM_LEFT,
         &KEYS.bottom_right(),
     ],
-    scenery: &[ROLLER, MEDIA_KEY],
+    // The numbers are our own: the keyboard tells none for these two.
+    unlit: &[
+        KeyboardPart::unlit(0xF1, PartKind::Roller, PartName::VolumeRoller, ROLLER),
+        KeyboardPart::unlit(0xFB, PartKind::Key, PartName::Play, MEDIA_KEY),
+    ],
     screen: Some(OLED),
     macro_keys: &[],
     wheel_button: None,
@@ -82,6 +88,8 @@ pub const APEX_PRO_LAYOUT: KeyboardLayout = KeyboardLayout {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use mygearpanel_core::PartLabel;
 
     use super::*;
     use crate::models::MODELS;
@@ -101,7 +109,8 @@ mod tests {
 
     #[test]
     fn apex_pro_parts_do_not_overlap_and_lie_on_the_drawing() {
-        let parts: Vec<_> = APEX_PRO_LAYOUT.parts().collect();
+        let parts = APEX_PRO_LAYOUT.parts().chain(APEX_PRO_LAYOUT.unlit);
+        let parts: Vec<_> = parts.collect();
 
         for (index, part) in parts.iter().enumerate() {
             let (place, id) = (part.place, part.id);
@@ -110,11 +119,33 @@ mod tests {
             for other in &parts[index + 1..] {
                 assert!(!place.overlaps(other.place), "{id:?} and {:?}", other.id);
             }
-            for shape in APEX_PRO_LAYOUT.scenery {
-                assert!(!place.overlaps(*shape), "{id:?} and {shape:?}");
-            }
             assert!(!place.overlaps(OLED), "{id:?} and the screen");
         }
-        assert!(!OLED.overlaps(ROLLER) && !ROLLER.overlaps(MEDIA_KEY));
+    }
+
+    #[test]
+    fn apex_pro_has_a_roller_and_a_media_key_without_a_light() {
+        let parts: Vec<_> = APEX_PRO_LAYOUT
+            .unlit
+            .iter()
+            .map(|part| (part.id.0, part.lights, part.kind, part.label, part.place))
+            .collect();
+        let named = PartLabel::Named;
+
+        assert_eq!(
+            parts,
+            [
+                (
+                    0xF1,
+                    0,
+                    PartKind::Roller,
+                    named(PartName::VolumeRoller),
+                    ROLLER
+                ),
+                (0xFB, 0, PartKind::Key, named(PartName::Play), MEDIA_KEY),
+            ]
+        );
+        let mut lit = APEX_PRO_LAYOUT.parts();
+        assert!(lit.all(|part| part.id != PartId(0xF1) && part.id != PartId(0xFB)));
     }
 }
